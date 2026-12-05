@@ -202,7 +202,9 @@ void WaveViewport::moveTo (juce::Point<float> point)
 }
 
 void WaveViewport::mouseMove (const juce::MouseEvent& e)   { moveTo (e.position); }
-void WaveViewport::mouseDrag (const juce::MouseEvent& e)   { moveTo (e.position); }
+// Holding the mouse button down lets the pointer move without moving the wavefronts; they follow it again once it's let
+// go and the pointer moves.
+void WaveViewport::mouseDrag (const juce::MouseEvent&)     {}
 void WaveViewport::mouseExit (const juce::MouseEvent&)     { pointer.reset(); }
 
 void WaveViewport::paint (juce::Graphics& g)
