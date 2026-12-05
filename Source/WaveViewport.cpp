@@ -1,0 +1,183 @@
+#include "WaveViewport.h"
+
+namespace Look
+{
+juce::Colour oscColour (int osc, float position, float brightness)
+{
+    // Oscillator 1 runs cyan, through violet, to pink; oscillator 2 from ember, through gold, to green.
+    const auto hue = osc == 0 ? 0.52f + 0.40f * position : 0.02f + 0.36f * position;
+    return juce::Colour::fromHSV (hue - std::floor (hue), 0.72f, juce::jlimit (0.0f, 1.0f, 0.95f * brightness), 1.0f);
+}
+
+namespace
+{
+    juce::Path framePath (const float* values, const Projection& projection, float depth, int stride)
+    {
+        juce::Path path;
+        const auto points = Wavetables::displayPoints;
+
+        for (int i = 0; i <= points; i += stride)
+        {
+            const auto point = projection.at ((float) i / points, values[i % points], depth);
+            if (i == 0)
+                path.startNewSubPath (point);
+            else
+                path.lineTo (point);
+        }
+
+        return path;
+    }
+}
+
+void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Projection& projection,
+                int osc, float position, float glow, float lineScale, int stride)
+{
+    const auto last = Wavetables::numFrames - 1;
+    const auto current = position * last;
+    const juce::PathStrokeType thin (1.3f * lineScale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
+    // From the back of the table to the front, so nearer frames are drawn over farther ones. Each frame's colour leans
+    // a little along the table, and frames near the position are brighter.
+    for (int f = last; f >= 0; --f)
+    {
+        const auto distance = std::abs ((float) f - current);
+        const auto nearness = std::exp (-distance / 5.0f);
+        const auto colour = oscColour (osc, juce::jlimit (0.0f, 1.0f, position + ((float) f / last - position) * 0.25f),
+                                       0.55f + 0.45f * nearness);
+
+        g.setColour (colour.withAlpha (0.20f + 0.45f * nearness));
+        g.strokePath (framePath (table.displayFrame (f), projection, (float) f / last, stride), thin);
+    }
+
+    // The frame being played, between the two either side of the position, in a glow.
+    const auto below = juce::jmin ((int) current, last - 1);
+    const auto mix = current - (float) below;
+    const auto* a = table.displayFrame (below);
+    const auto* b = table.displayFrame (below + 1);
+    std::array<float, Wavetables::displayPoints> values;
+
+    for (int i = 0; i < Wavetables::displayPoints; ++i)
+        values[(size_t) i] = a[i] + mix * (b[i] - a[i]);
+
+    const auto path = framePath (values.data(), projection, position, 1);
+    const auto colour = oscColour (osc, position);
+
+    constexpr std::pair<float, float> layers[] { { 14.0f, 0.06f }, { 8.0f, 0.12f }, { 4.5f, 0.30f } };
+
+    for (auto [width, alpha] : layers)
+    {
+        g.setColour (colour.withAlpha (juce::jmin (1.0f, alpha * (1.0f + 1.5f * glow))));
+        g.strokePath (path, juce::PathStrokeType (width * lineScale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    g.setColour (colour.brighter (0.6f));
+    g.strokePath (path, juce::PathStrokeType (2.2f * lineScale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+}
+
+WaveViewport::WaveViewport (CrosswaveProcessor& p)
+    : processor (p),
+      shape1 (p.parameters.getParameter (ParamIDs::shape1)),
+      shape2 (p.parameters.getParameter (ParamIDs::shape2)),
+      position1 (p.parameters.getParameter (ParamIDs::position1)),
+      position2 (p.parameters.getParameter (ParamIDs::position2))
+{
+    setOpaque (true);
+    setMouseCursor (juce::MouseCursor::CrosshairCursor);
+    setWantsKeyboardFocus (false);
+    setMouseClickGrabsKeyboardFocus (false);
+    startTimerHz (60);
+}
+
+void WaveViewport::timerCallback()
+{
+    // The glow swells with the sound and fades after it.
+    glow = juce::jmax (juce::jmin (1.0f, processor.getOutputLevel() * 3.0f), glow * 0.9f);
+
+    if (isShowing())
+        repaint();
+}
+
+void WaveViewport::moveTo (juce::Point<float> point)
+{
+    pointer = point;
+    const auto bounds = getLocalBounds().toFloat();
+    processor.setParameterValue (ParamIDs::position1, juce::jlimit (0.0f, 1.0f, 1.0f - point.y / bounds.getHeight()));
+    processor.setParameterValue (ParamIDs::position2, juce::jlimit (0.0f, 1.0f, point.x / bounds.getWidth()));
+}
+
+void WaveViewport::mouseMove (const juce::MouseEvent& e)   { moveTo (e.position); }
+void WaveViewport::mouseDrag (const juce::MouseEvent& e)   { moveTo (e.position); }
+void WaveViewport::mouseExit (const juce::MouseEvent&)     { pointer.reset(); }
+
+void WaveViewport::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    const auto w = bounds.getWidth(), h = bounds.getHeight();
+    const auto p1 = position1->convertFrom0to1 (position1->getValue());
+    const auto p2 = position2->convertFrom0to1 (position2->getValue());
+
+    g.setGradientFill (juce::ColourGradient (Look::background.brighter (0.06f), w * 0.5f, h * 0.45f,
+                                             Look::background.darker (0.4f), 0.0f, 0.0f, true));
+    g.fillAll();
+
+    drawPositionGuides (g, p1, p2);
+
+    const auto& table1 = Wavetables::get ((int) shape1->convertFrom0to1 (shape1->getValue()));
+    const auto& table2 = Wavetables::get ((int) shape2->convertFrom0to1 (shape2->getValue()));
+    const auto scale = juce::jlimit (0.8f, 1.6f, std::min (w, h) / 520.0f);
+
+    // Oscillator 1 lies along the screen, its frames stepping back up and to the right.
+    const Look::Projection lying { { w * 0.10f, h * 0.70f }, { w * 0.58f, 0.0f }, { 0.0f, -h * 0.075f }, { w * 0.20f, -h * 0.32f } };
+
+    // Oscillator 2 stands up, rising from the bottom, its frames stepping back to the right and up.
+    const Look::Projection standing { { w * 0.30f, h * 0.88f }, { 0.0f, -h * 0.66f }, { w * 0.045f, 0.0f }, { w * 0.42f, -h * 0.12f } };
+
+    Look::drawTable (g, table2, standing, 1, p2, glow, scale, 2);
+    Look::drawTable (g, table1, lying, 0, p1, glow, scale, 2);
+
+    drawLabels (g, p1, p2);
+}
+
+void WaveViewport::drawPositionGuides (juce::Graphics& g, float p1, float p2)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    const auto w = bounds.getWidth(), h = bounds.getHeight();
+    const auto y = (1.0f - p1) * h;
+    const auto x = p2 * w;
+
+    // Faint lines across the pad where the two positions are, and a bright tick at each edge.
+    g.setColour (Look::oscColour (0, p1).withAlpha (0.10f));
+    g.drawHorizontalLine ((int) y, 0.0f, w);
+    g.setColour (Look::oscColour (1, p2).withAlpha (0.10f));
+    g.drawVerticalLine ((int) x, 0.0f, h);
+
+    g.setColour (Look::oscColour (0, p1));
+    g.fillRoundedRectangle (0.0f, y - 14.0f, 4.0f, 28.0f, 2.0f);
+    g.setColour (Look::oscColour (1, p2));
+    g.fillRoundedRectangle (x - 14.0f, h - 4.0f, 28.0f, 4.0f, 2.0f);
+}
+
+void WaveViewport::drawLabels (juce::Graphics& g, float p1, float p2)
+{
+    auto area = getLocalBounds().reduced (18, 14);
+    const auto line = [&] (int osc, juce::RangedAudioParameter* shape, float position)
+    {
+        auto row = area.removeFromTop (22);
+        g.setColour (Look::oscColour (osc, position));
+        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.drawText ("OSC " + juce::String (osc + 1), row.removeFromLeft (52), juce::Justification::centredLeft);
+        g.setColour (Look::text);
+        g.setFont (juce::FontOptions (14.0f));
+        g.drawText (shape->getCurrentValueAsText() + "   " + juce::String (juce::roundToInt (position * 100.0f)) + "%",
+                    row, juce::Justification::centredLeft);
+    };
+
+    line (0, shape1, p1);
+    line (1, shape2, p2);
+
+    g.setColour (Look::dimText);
+    g.setFont (juce::FontOptions (12.5f));
+    g.drawText (juce::CharPointer_UTF8 ("Move across the pad  \xe2\x80\x94  up/down: Osc 1    left/right: Osc 2"),
+                getLocalBounds().reduced (18, 14), juce::Justification::topRight);
+}
