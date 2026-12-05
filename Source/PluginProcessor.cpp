@@ -31,7 +31,8 @@ namespace
         bool appliesToChannel (int) override    { return true; }
     };
 
-    /** One note: both oscillators reading their tables at the positions the controls give, sample by sample. */
+    /** One note: both oscillators reading their tables at the positions the controls give, sample by sample, each
+        into its own pair of channels (0 and 1 for oscillator 1, 2 and 3 for oscillator 2), for its own effects. */
     class Voice final : public juce::SynthesiserVoice
     {
     public:
@@ -75,16 +76,19 @@ namespace
 
             const auto& table1 = *controls.table1;
             const auto& table2 = *controls.table2;
-            const auto numChannels = output.getNumChannels();
+            jassert (output.getNumChannels() == 4);
+            auto* const* channels = output.getArrayOfWritePointers();
 
             for (int i = startSample; i < startSample + numSamples; ++i)
             {
-                const auto a = read (table1, controls.position1[(size_t) i]);
-                const auto b = read (table2, controls.position2[(size_t) i]);
-                const auto sample = (a * controls.gain1[(size_t) i] + b * controls.gain2[(size_t) i]) * gain * envelope.getNextSample();
+                const auto amount = gain * envelope.getNextSample();
+                const auto a = read (table1, controls.position1[(size_t) i]) * controls.gain1[(size_t) i] * amount;
+                const auto b = read (table2, controls.position2[(size_t) i]) * controls.gain2[(size_t) i] * amount;
 
-                for (int channel = 0; channel < numChannels; ++channel)
-                    output.addSample (channel, i, sample);
+                channels[0][i] += a;
+                channels[1][i] += a;
+                channels[2][i] += b;
+                channels[3][i] += b;
 
                 phase += increment;
                 if (phase >= 1.0)
@@ -148,11 +152,11 @@ WavefrontsProcessor::WavefrontsProcessor()
 
     const auto find = [this] (const char* id) { return parameters.getRawParameterValue (id); };
     fx = { find (ParamIDs::chorusOn), find (ParamIDs::chorusRate), find (ParamIDs::chorusDepth), find (ParamIDs::chorusDelay),
-           find (ParamIDs::chorusFeedback), find (ParamIDs::chorusMix),
+           find (ParamIDs::chorusFeedback), { find (ParamIDs::chorusMix1), find (ParamIDs::chorusMix2) },
            find (ParamIDs::delayOn), find (ParamIDs::delaySync), find (ParamIDs::delayTime), find (ParamIDs::delayDivision),
-           find (ParamIDs::delayFeedback), find (ParamIDs::delayMix),
+           find (ParamIDs::delayFeedback), { find (ParamIDs::delayMix1), find (ParamIDs::delayMix2) },
            find (ParamIDs::reverbOn), find (ParamIDs::reverbDelay), find (ParamIDs::reverbSize), find (ParamIDs::reverbDecay),
-           find (ParamIDs::reverbMix) };
+           { find (ParamIDs::reverbMix1), find (ParamIDs::reverbMix2) } };
 
     for (int i = 0; i < numVoices; ++i)
         synth.addVoice (new Voice (controls));
@@ -213,7 +217,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                                .withValueFromStringFunction (number)));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusFeedback, 1 }, "Chorus Feedback",
                                                            NormalisableRange<float> (0.0f, Chorus::mostFeedback), 0.0f, asPercentage()));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix, 1 }, "Chorus Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix1, 1 }, "Chorus Osc 1 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix2, 1 }, "Chorus Osc 2 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
     }
 
     {
@@ -233,7 +238,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::delayDivision, 1 }, "Delay Note",
                                                             Delay::getDivisionNames(), Delay::quarterDivision));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayFeedback, 1 }, "Delay Feedback", NormalisableRange<float> (0.0f, 1.0f), 0.35f, asPercentage()));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix, 1 }, "Delay Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix1, 1 }, "Delay Osc 1 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix2, 1 }, "Delay Osc 2 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
     }
 
     {
@@ -262,7 +268,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                                    const auto value = text.retainCharacters ("0123456789.").getFloatValue();
                                                                    return text.containsIgnoreCase ("ms") ? value / 1000.0f : value;
                                                                })));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix, 1 }, "Reverb Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix1, 1 }, "Reverb Osc 1 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix2, 1 }, "Reverb Osc 2 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
     }
 
     return layout;
@@ -290,10 +297,14 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto* list : { &controls.position1, &controls.position2, &controls.gain1, &controls.gain2 })
         list->assign ((size_t) samplesPerBlock, 0.0f);
 
-    chorus.prepare (sampleRate, 1);
-    delay.prepare (sampleRate);
-    reverb.prepare (sampleRate);
-    effectsBuffer.setSize (2, samplesPerBlock);
+    for (int osc = 0; osc < 2; ++osc)
+    {
+        chorus[(size_t) osc].prepare (sampleRate, 1);
+        delay[(size_t) osc].prepare (sampleRate);
+        reverb[(size_t) osc].prepare (sampleRate);
+    }
+
+    effectsBuffer.setSize (4, samplesPerBlock);
 }
 
 void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -334,29 +345,39 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         controls.gain2[(size_t) i] = level2.getNextValue() * amount;
     }
 
-    // The voices play in stereo for the effects, whatever the output's channels.
+    // The voices play each oscillator in stereo for the effects, whatever the output's channels.
     if (effectsBuffer.getNumSamples() < numSamples)
-        effectsBuffer.setSize (2, numSamples, false, false, true);
+        effectsBuffer.setSize (4, numSamples, false, false, true);
 
     effectsBuffer.clear (0, numSamples);
-    juce::AudioBuffer<float> voices (effectsBuffer.getArrayOfWritePointers(), 2, numSamples);
+    juce::AudioBuffer<float> voices (effectsBuffer.getArrayOfWritePointers(), 4, numSamples);
     synth.renderNextBlock (voices, midi, 0, numSamples);
 
-    // Then through the effects, in a chain: chorus, delay, reverb. The delay syncs to the host's tempo if it has one.
+    // Then each oscillator through its own chain of effects: chorus, delay, reverb. The effects' settings are shared,
+    // but each oscillator has its own mix of each. The delay syncs to the host's tempo if it has one.
     if (auto* playHead = getPlayHead())
         if (const auto position = playHead->getPosition())
             if (const auto bpm = position->getBpm(); bpm.hasValue() && *bpm > 0.0)
                 tempo = *bpm;
 
-    auto* left = voices.getWritePointer (0);
-    auto* right = voices.getWritePointer (1);
-    const Chorus::Pair pair { left, right };
+    const auto delayTime = getDelayTime();
 
-    chorus.process (&pair, 1, numSamples, { fx.chorusRate->load(), fx.chorusDepth->load(), fx.chorusDelay->load(),
-                                            fx.chorusFeedback->load(), mixOf (fx.chorusOn, fx.chorusMix) });
-    delay.process (left, right, numSamples, { getDelayTime(), fx.delayFeedback->load(), mixOf (fx.delayOn, fx.delayMix) });
-    reverb.process (left, right, numSamples, { fx.reverbDelay->load(), fx.reverbSize->load(), fx.reverbDecay->load(),
-                                               mixOf (fx.reverbOn, fx.reverbMix) });
+    for (int osc = 0; osc < 2; ++osc)
+    {
+        auto* left = voices.getWritePointer (osc * 2);
+        auto* right = voices.getWritePointer (osc * 2 + 1);
+        const Chorus::Pair pair { left, right };
+
+        chorus[(size_t) osc].process (&pair, 1, numSamples, { fx.chorusRate->load(), fx.chorusDepth->load(), fx.chorusDelay->load(),
+                                                              fx.chorusFeedback->load(), mixOf (fx.chorusOn, fx.chorusMix[osc]) });
+        delay[(size_t) osc].process (left, right, numSamples, { delayTime, fx.delayFeedback->load(), mixOf (fx.delayOn, fx.delayMix[osc]) });
+        reverb[(size_t) osc].process (left, right, numSamples, { fx.reverbDelay->load(), fx.reverbSize->load(), fx.reverbDecay->load(),
+                                                                 mixOf (fx.reverbOn, fx.reverbMix[osc]) });
+    }
+
+    // The two oscillators together, after their effects.
+    voices.addFrom (0, 0, voices, 2, 0, numSamples);
+    voices.addFrom (1, 0, voices, 3, 0, numSamples);
 
     if (buffer.getNumChannels() == 1)
     {

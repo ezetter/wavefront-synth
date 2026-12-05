@@ -7,6 +7,7 @@ namespace
 
     constexpr int leftColumnWidth = 200;
     constexpr int dialGap = 14;
+    constexpr int mixGap = 40;      // at least this between the settings and the mixes
 
     enum { chorusSection, delaySection, reverbSection };
 }
@@ -46,13 +47,13 @@ EffectsPage::EffectsPage (WavefrontsProcessor& p) : processor (p)
     addDial (chorus, ParamIDs::chorusDepth, "Depth");
     addDial (chorus, ParamIDs::chorusDelay, "Delay");
     addDial (chorus, ParamIDs::chorusFeedback, "Feedback");
-    addDial (chorus, ParamIDs::chorusMix, "Mix");
+    addMixes (chorus, ParamIDs::chorusMix1, ParamIDs::chorusMix2);
 
     auto& delay = addSection ("Delay", "Repeats, each quieter than the last", effectColour (0.76f), ParamIDs::delayOn);
     delayTime = &addDial (delay, ParamIDs::delayTime, "Time");
     delayNote = &addDial (delay, ParamIDs::delayDivision, "Note");
     addDial (delay, ParamIDs::delayFeedback, "Feedback");
-    addDial (delay, ParamIDs::delayMix, "Mix");
+    addMixes (delay, ParamIDs::delayMix1, ParamIDs::delayMix2);
 
     delaySync = std::make_unique<Switch> (processor.parameters, ParamIDs::delaySync, "Sync to tempo", delay.colour);
     addAndMakeVisible (*delaySync);
@@ -64,7 +65,7 @@ EffectsPage::EffectsPage (WavefrontsProcessor& p) : processor (p)
     addDial (reverb, ParamIDs::reverbDelay, "Pre-delay");
     addDial (reverb, ParamIDs::reverbSize, "Size");
     addDial (reverb, ParamIDs::reverbDecay, "Decay");
-    addDial (reverb, ParamIDs::reverbMix, "Mix");
+    addMixes (reverb, ParamIDs::reverbMix1, ParamIDs::reverbMix2);
 
     roomButton.onClick = [this] { showRoomMenu(); };
     addAndMakeVisible (roomButton);
@@ -102,6 +103,16 @@ Dial& EffectsPage::addDial (Section& section, const char* parameterID, const juc
     return *section.dials.back();
 }
 
+void EffectsPage::addMixes (Section& section, const char* mix1ID, const char* mix2ID)
+{
+    // In each oscillator's own colour, as it is on the pad and the Oscillators screen.
+    section.mixes[0] = std::make_unique<Dial> (processor.parameters, mix1ID, "Osc 1 Mix", Look::oscColour (0, 0.5f));
+    section.mixes[1] = std::make_unique<Dial> (processor.parameters, mix2ID, "Osc 2 Mix", Look::oscColour (1, 0.5f));
+
+    for (auto& mix : section.mixes)
+        addAndMakeVisible (*mix);
+}
+
 void EffectsPage::showOnOff (Section& section)
 {
     // Switched off, an effect's settings show faintly, still there to change, ready for when it's switched on.
@@ -109,6 +120,10 @@ void EffectsPage::showOnOff (Section& section)
 
     for (auto& dial : section.dials)
         dial->setAlpha (alpha);
+
+    for (auto& mix : section.mixes)
+        if (mix != nullptr)
+            mix->setAlpha (alpha);
 
     if (&section == &sections[delaySection] && delaySync != nullptr)
         delaySync->setAlpha (alpha);
@@ -188,6 +203,14 @@ void EffectsPage::paint (juce::Graphics& g)
         g.setColour (Look::dimText);
         g.setFont (juce::FontOptions (12.5f));
         g.drawFittedText (section.description, text.removeFromTop (34), juce::Justification::topLeft, 2, 0.9f);
+
+        // A faint line setting the mixes apart from the settings.
+        if (section.mixDividerX >= 0)
+        {
+            const auto& mix = *section.mixes[0];
+            g.setColour (Look::outline.withAlpha (0.8f));
+            g.drawVerticalLine (section.mixDividerX, (float) mix.getY() + 6.0f, (float) mix.getBottom() - 6.0f);
+        }
     }
 
     // The order the sound goes through them.
@@ -230,17 +253,42 @@ void EffectsPage::resized()
         else if (i == reverbSection)
             roomButton.setBounds (left.removeFromTop (28).withWidth (170));
 
-        // The dials in a row, centred on the panel's height.
-        auto x = inside.getX() + 10;
-        const auto y = section.area.getCentreY() - Dial::preferredHeight / 2;
-
+        // The settings' dials in a row from the left, and the two mix dials together at the right, all centred on
+        // the panel's height. When the window is too narrow to keep them apart, they close up into one row.
+        std::vector<Dial*> settings;
         for (auto& dial : section.dials)
-        {
-            if (! dial->isVisible())
-                continue;
+            if (dial->isVisible())
+                settings.push_back (dial.get());
 
+        const auto y = section.area.getCentreY() - Dial::preferredHeight / 2;
+        const auto rowWidth = [] (size_t count, int gapBetween) { return (int) count * Dial::preferredWidth + ((int) count - 1) * gapBetween; };
+        inside.removeFromLeft (10);
+
+        const auto mixesWidth = rowWidth (2, dialGap);
+        const auto mixesX = inside.getRight() - mixesWidth;
+        const auto apart = inside.getX() + rowWidth (settings.size(), dialGap) + mixGap <= mixesX;
+
+        // Closed up: the gaps shrink to fit everything in, but never below nothing.
+        const auto count = settings.size() + 2;
+        const auto squeezedGap = juce::jlimit (0, dialGap, (inside.getWidth() - (int) count * Dial::preferredWidth) / ((int) count - 1));
+        const auto gapBetween = apart ? dialGap : squeezedGap;
+
+        auto x = inside.getX();
+        for (auto* dial : settings)
+        {
             dial->setBounds (x, y, Dial::preferredWidth, Dial::preferredHeight);
-            x += Dial::preferredWidth + dialGap;
+            x += Dial::preferredWidth + gapBetween;
+        }
+
+        if (apart)
+            x = mixesX;
+
+        section.mixDividerX = apart ? mixesX - mixGap / 2 : -1;
+
+        for (auto& mix : section.mixes)
+        {
+            mix->setBounds (x, y, Dial::preferredWidth, Dial::preferredHeight);
+            x += Dial::preferredWidth + gapBetween;
         }
     }
 }

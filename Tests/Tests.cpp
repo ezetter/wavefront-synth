@@ -120,6 +120,7 @@ namespace
             processor.setParameterValue (id, 1.0f);
 
         processor.setReverbRoom (5);
+        processor.setParameterValue (ParamIDs::chorusMix2, 0.0f);   // the oscillators mixed differently
 
         juce::AudioBuffer<float> buffer (2, 512);
         juce::MidiBuffer midi;
@@ -151,6 +152,45 @@ namespace
         check (tail > 1.0e-4f, "the reverb doesn't ring on after the note");
         std::cout << "Effects: peak " << loudest << ", tail " << tail << "\n";
     }
+
+    /** Each oscillator's mix of an effect applies to it alone: oscillator 2 sounding alone, with the reverb all on
+        oscillator 1, plays dry, so it stops dead after its note. */
+    void checkSeparateMixes()
+    {
+        const auto tailWith = [] (float mix2)
+        {
+            // Set before preparing, so oscillator 1's level starts at nothing rather than gliding down to it.
+            WavefrontsProcessor processor;
+            processor.setParameterValue (ParamIDs::level1, 0.0f);
+            processor.setParameterValue (ParamIDs::reverbOn, 1.0f);
+            processor.setParameterValue (ParamIDs::reverbMix1, 1.0f);
+            processor.setParameterValue (ParamIDs::reverbMix2, mix2);
+            processor.prepareToPlay (48000.0, 512);
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+            float tail = 0.0f;
+
+            for (int block = 0; block < 200; ++block)
+            {
+                if (block == 30)
+                    midi.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+
+                processor.processBlock (buffer, midi);
+                midi.clear();
+
+                if (block >= 100)
+                    tail = juce::jmax (tail, buffer.getMagnitude (0, 512));
+            }
+
+            return tail;
+        };
+
+        const auto dry = tailWith (0.0f), wet = tailWith (1.0f);
+        check (dry < 1.0e-6f, "oscillator 2 rings on in oscillator 1's reverb, at " + juce::String (dry));
+        check (wet > 1.0e-4f, "oscillator 2's own reverb mix doesn't ring on");
+    }
 }
 
 int main()
@@ -159,6 +199,7 @@ int main()
 
     checkPlaying();
     checkEffects();
+    checkSeparateMixes();
     checkTables();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");

@@ -31,13 +31,13 @@ Play notes with:
 
 ### Effects
 
-The sound goes through three effects in turn: chorus, then delay, then reverb. Each has an **On** switch; an effect that's switched off shows faintly, and its settings are kept for when it's switched back on.
+The sound goes through three effects in turn: chorus, then delay, then reverb. Each oscillator goes through its own chain of them, so you can, say, keep oscillator 1 dry while oscillator 2 sits deep in the reverb. Each has an **On** switch; an effect that's switched off shows faintly, and its settings are kept for when it's switched back on.
 
 - **Chorus** thickens the sound with slowly swept copies of it. **Rate** sets how fast they sweep, **Depth** how far, **Delay** how far behind the sound they sit, and **Feedback** how much of them is fed back in.
 - **Delay** repeats the sound, each repeat quieter than the last. **Time** sets the gap in milliseconds; with **Sync to tempo** on, **Note** sets it as a note length at the tempo instead (the host's, or 120 BPM in the standalone app). **Feedback** sets how slowly the repeats die away.
 - **Reverb** puts a room around the sound. **Pre-delay** sets the gap before the room answers, **Size** the room's size, and **Decay** how long it rings. The **Room** menu sets all three at once to one of six rooms, from Metal Tank to Cathedral; it shows *Custom* once you turn them away from every room.
 
-Each effect's **Mix** sets how much of the effected sound you hear.
+Each effect has two mix dials, **Osc 1 Mix** and **Osc 2 Mix**, at its panel's right, in the oscillators' colours. Each sets how much of the effected sound you hear from that oscillator. The other dials are shared by both oscillators.
 
 Drag a dial up and down to turn it, and double-click it to reset it.
 
@@ -83,14 +83,14 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | File | What it does |
 | --- | --- |
 | `Source/Wavetables.*` | Defines the 83 tables and their categories, and makes their band-limited frames |
-| `Source/PluginProcessor.*` | The parameters, the voices (16 at once), the levels and the effects chain |
+| `Source/PluginProcessor.*` | The parameters, the voices (16 at once), the levels and an effects chain for each oscillator |
 | `Source/Chorus.*`, `Source/Delay.*`, `Source/Reverb.*` | The effects, from EZ Synth |
 | `Source/PluginEditor.*` | The window, the tabs and the Play screen's layout |
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
 | `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles and level dials |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
 | `Source/Controls.*` | The glowing dials and switches the screens share |
-| `Tests/Tests.cpp` | Checks every table, and the synth's output with and without effects (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, and that each oscillator's effect mixes are its own (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -116,7 +116,7 @@ All of these can be automated from a host:
 | Reverb Pre-delay | 0 – 1000 ms |
 | Reverb Size | 1 – 100 |
 | Reverb Decay | 0.1 – 20 s |
-| Chorus Mix, Delay Mix, Reverb Mix | 0 – 100% |
+| Chorus, Delay and Reverb Osc 1 Mix and Osc 2 Mix | 0 – 100% |
 
 ### Things to tweak
 

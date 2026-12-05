@@ -20,26 +20,30 @@ namespace ParamIDs
     inline constexpr auto level2 = "level2";
     inline constexpr auto volume = "volume";
 
-    // The effects, which run in a chain, chorus, then delay, then reverb, each switched off to begin with.
+    // The effects, which run in a chain, chorus, then delay, then reverb, each switched off to begin with. Each
+    // oscillator goes through its own chain, so each effect has a mix for each oscillator.
     inline constexpr auto chorusOn = "chorusOn";
     inline constexpr auto chorusRate = "chorusRate";
     inline constexpr auto chorusDepth = "chorusDepth";
     inline constexpr auto chorusDelay = "chorusDelay";
     inline constexpr auto chorusFeedback = "chorusFeedback";
-    inline constexpr auto chorusMix = "chorusMix";
+    inline constexpr auto chorusMix1 = "chorusMix1";
+    inline constexpr auto chorusMix2 = "chorusMix2";
 
     inline constexpr auto delayOn = "delayOn";
     inline constexpr auto delaySync = "delaySync";
     inline constexpr auto delayTime = "delayTime";
     inline constexpr auto delayDivision = "delayDivision";
     inline constexpr auto delayFeedback = "delayFeedback";
-    inline constexpr auto delayMix = "delayMix";
+    inline constexpr auto delayMix1 = "delayMix1";
+    inline constexpr auto delayMix2 = "delayMix2";
 
     inline constexpr auto reverbOn = "reverbOn";
     inline constexpr auto reverbDelay = "reverbDelay";
     inline constexpr auto reverbSize = "reverbSize";
     inline constexpr auto reverbDecay = "reverbDecay";
-    inline constexpr auto reverbMix = "reverbMix";
+    inline constexpr auto reverbMix1 = "reverbMix1";
+    inline constexpr auto reverbMix2 = "reverbMix2";
 }
 
 /** Per-sample control values for one block, shared by every voice. */
@@ -111,10 +115,11 @@ private:
     BlockControls controls;
     juce::SmoothedValue<float> position1, position2, level1, level2, volume;
 
-    // The effects, and the stereo buffer the voices play into for them, whatever the output's channels.
-    Chorus chorus;
-    Delay delay;
-    Reverb reverb;
+    // The effects, a chain for each oscillator, and the buffer the voices play into for them: each oscillator in
+    // stereo (channels 0 and 1 for oscillator 1, 2 and 3 for oscillator 2), whatever the output's channels.
+    std::array<Chorus, 2> chorus;
+    std::array<Delay, 2> delay;
+    std::array<Reverb, 2> reverb;
     juce::AudioBuffer<float> effectsBuffer;
     double tempo = 120.0;
 
@@ -152,9 +157,9 @@ private:
 
     struct EffectParams
     {
-        std::atomic<float>* chorusOn, * chorusRate, * chorusDepth, * chorusDelay, * chorusFeedback, * chorusMix;
-        std::atomic<float>* delayOn, * delaySync, * delayTime, * delayDivision, * delayFeedback, * delayMix;
-        std::atomic<float>* reverbOn, * reverbDelay, * reverbSize, * reverbDecay, * reverbMix;
+        std::atomic<float>* chorusOn, * chorusRate, * chorusDepth, * chorusDelay, * chorusFeedback, * chorusMix[2];
+        std::atomic<float>* delayOn, * delaySync, * delayTime, * delayDivision, * delayFeedback, * delayMix[2];
+        std::atomic<float>* reverbOn, * reverbDelay, * reverbSize, * reverbDecay, * reverbMix[2];
     } fx {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WavefrontsProcessor)
