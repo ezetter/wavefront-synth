@@ -8,7 +8,8 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
-/** The play screen: the wavetable pad filling the window, over a keyboard. */
+/** The play screen: the wavetable pad filling the window, over a keyboard, with a Reset button at its top right that
+    puts both wavefronts back where they start and starts the LFOs on them over. */
 class PlayPage final : public juce::Component
 {
 public:
@@ -20,6 +21,7 @@ public:
 private:
     WaveViewport viewport;
     juce::MidiKeyboardComponent keyboard;
+    juce::TextButton reset { "Reset" };
 };
 
 class WavefrontsEditor final : public juce::AudioProcessorEditor

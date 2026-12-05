@@ -356,6 +356,28 @@ namespace
             check (std::abs (atNote) < 1.0e-4f && after > 0.0f, "a retriggered sine didn't start again from 0 at the note");
         }
 
+        // Reset puts both positions back at the start and starts an LFO on one over, leaving other LFOs running.
+        {
+            WavefrontsProcessor processor;
+            processor.setParameterValue (ParamIDs::position1, 0.6f);
+            processor.setParameterValue (ParamIDs::position2, 0.3f);
+            processor.prepareToPlay (48000.0, 512);
+            processor.modulation.setAssignment (position1, { 0, 1.0f, 0.0f, false });
+            processor.modulation.setAssignment (volume, { 1, 1.0f, 0.0f, false });
+
+            run (processor, 37);
+            const auto otherBefore = processor.modulation.getLfoPhase (1);
+            processor.resetPositions();
+            run (processor, 1);
+
+            const auto atStart = processor.modulation.getOffset (position1, 0);
+            const auto set1 = processor.parameters.getRawParameterValue (ParamIDs::position1)->load();
+            const auto set2 = processor.parameters.getRawParameterValue (ParamIDs::position2)->load();
+            check (juce::exactlyEqual (set1, 0.0f) && juce::exactlyEqual (set2, 0.0f), "Reset didn't put the positions back to the start");
+            check (std::abs (atStart) < 1.0e-4f, "Reset didn't start the position's LFO over: " + juce::String (atStart));
+            check (processor.modulation.getLfoPhase (1) > otherBefore, "Reset started an LFO that isn't on a position over");
+        }
+
         // What the LFOs and envelopes move is saved and loaded with the sound.
         {
             WavefrontsProcessor saved;

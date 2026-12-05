@@ -529,6 +529,19 @@ float WavefrontsProcessor::valueOf (int target) const
     return parameter->convertFrom0to1 (Modulation::applyOffset (target, parameter->convertTo0to1 (value), modulation.getOffsetAtEnd (target)));
 }
 
+void WavefrontsProcessor::resetPositions()
+{
+    for (const auto* id : { ParamIDs::position1, ParamIDs::position2 })
+    {
+        auto* parameter = parameters.getParameter (id);
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost (parameter->getDefaultValue());
+        parameter->endChangeGesture();
+    }
+
+    modulation.restartPositionLfos();
+}
+
 float WavefrontsProcessor::getPlayedPosition (int osc) const
 {
     return Granularity::snap (getMovedPosition (osc == 0 ? Modulation::position1 : Modulation::position2),

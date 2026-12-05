@@ -331,6 +331,19 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         steps.sustain = envelope.sustain->load();
     }
 
+    // Reset on the Play screen: the LFOs on the positions start over.
+    if (restartRequested.exchange (false))
+    {
+        for (const auto target : { position1, position2 })
+        {
+            if (const auto source = getAssignment (target).source; juce::isPositiveAndBelow (source, numLfos))
+            {
+                lfos[(size_t) source].phase = 0.0f;
+                ++lfos[(size_t) source].cycle;
+            }
+        }
+    }
+
     int done = 0;
 
     for (const auto metadata : midi)

@@ -228,6 +228,10 @@ namespace Modulation
         Assignment getAssignment (int target) const noexcept;
         void setAssignment (int target, const Assignment&);
 
+        /** Starts the LFOs moving either position over from the beginning of their waves, at the start of the next
+            block. Safe to call from any thread. */
+        void restartPositionLfos() noexcept                     { restartRequested.store (true); }
+
         /** Counts changes to the assignments, so a screen showing them can tell when to look again. */
         int getVersion() const noexcept                         { return version.load(); }
 
@@ -302,6 +306,7 @@ namespace Modulation
         std::array<Envelope, numEnvelopes> envelopes;
         std::array<SharedAssignment, numTargets> assignments;
         std::atomic<int> version { 0 };
+        std::atomic<bool> restartRequested { false };
 
         int newestKey = -1;     // the newest note still held, as channel * 128 + note, or -1
         std::atomic<float> newestVelocity { 1.0f };
