@@ -13,9 +13,9 @@ The pad fills the window above an on-screen keyboard. Both oscillators' wavetabl
 - **Oscillator 1** lies along the screen. Moving **up and down** on the pad moves it through its table.
 - **Oscillator 2** stands upright. Moving **left and right** moves it through its table.
 
-You don't need to click: the positions follow the pointer while it's over the pad. Moving off the pad (onto the keyboard, say) holds them where they are.
+You don't need to click: each wavefront follows the pointer while it's over the pad, so you can take it right out to the pad's edges. Oscillator 1's wavefront runs from the bottom edge to the top, and oscillator 2's from the left edge to the right. Moving off the pad (onto the keyboard, say) holds them where they are.
 
-Each oscillator's current wave, its *wavefront*, glows, and the glow brightens while notes sound. As a wavefront moves through its table, it leaves the waves it passes behind it as ripples, which keep the colour the wavefront had when it passed and fade away over a few seconds. Each oscillator's colour drifts smoothly as its position changes: oscillator 1 from cyan through violet to pink, oscillator 2 from ember through gold to green.
+Each oscillator's current wave, its *wavefront*, glows, and the glow brightens while notes sound. As a wavefront moves through its table, it leaves the waves it passes behind it as ripples, which keep the colour the wavefront had when it passed and fade away within a couple of seconds. Each oscillator's colour drifts smoothly as its position changes: oscillator 1 from cyan through violet to pink, oscillator 2 from ember through gold to green.
 
 Play notes with:
 

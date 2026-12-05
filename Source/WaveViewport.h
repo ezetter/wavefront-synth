@@ -63,8 +63,19 @@ public:
 
 private:
     void timerCallback() override;
+    /** Where both tables sit on the pad. Each wavefront runs right out to the pad's edges: oscillator 1's from the
+        bottom to the top, oscillator 2's from the left to the right, each kept just far enough in that its wave
+        stays on the pad. */
+    struct Layout
+    {
+        Look::Projection lying, standing;
+        float bottom, top;      // where oscillator 1's wavefront is at positions 0 and 1
+        float left, right;      // where oscillator 2's wavefront is at positions 0 and 1
+    };
+
+    Layout layout() const;
     void moveTo (juce::Point<float>);
-    void drawPositionGuides (juce::Graphics&, float position1, float position2);
+    void drawPositionGuides (juce::Graphics&, const Layout&, float position1, float position2);
     void drawLabels (juce::Graphics&, float position1, float position2);
 
     WavefrontsProcessor& processor;

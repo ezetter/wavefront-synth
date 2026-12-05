@@ -31,7 +31,7 @@ namespace
 
 void Trail::update (int osc, int newShape, float position, float secondsElapsed)
 {
-    constexpr float fadeSeconds = 1.2f;   // the time it takes a ripple to fade to about a third
+    constexpr float fadeSeconds = 0.45f;  // the time it takes a ripple to fade to about a third
     const auto last = Wavetables::numFrames - 1;
 
     // A new table starts with no trail behind its wavefront.
@@ -158,12 +158,39 @@ void WaveViewport::timerCallback()
         repaint();
 }
 
+WaveViewport::Layout WaveViewport::layout() const
+{
+    const auto bounds = getLocalBounds().toFloat();
+    const auto w = bounds.getWidth(), h = bounds.getHeight();
+
+    // Each wave's peaks reach a little past 1 where its band limit rings, so each margin allows for that.
+    const auto height1 = h * 0.07f, height2 = w * 0.045f;
+    const auto margin1 = height1 * 1.12f + 2.0f, margin2 = height2 * 1.12f + 2.0f;
+
+    Layout result;
+    result.bottom = h - margin1;
+    result.top = margin1;
+    result.left = margin2;
+    result.right = w - margin2;
+
+    // Oscillator 1 lies along the screen. Its frames step up the pad, leaning a little to the right as they go back.
+    result.lying = { { w * 0.04f, result.bottom }, { w * 0.84f, 0.0f }, { 0.0f, -height1 },
+                     { w * 0.08f, result.top - result.bottom } };
+
+    // Oscillator 2 stands up, rising from near the bottom. Its frames step across the pad, leaning a little upwards.
+    result.standing = { { result.left, h * 0.92f }, { 0.0f, -h * 0.80f }, { height2, 0.0f },
+                        { result.right - result.left, -h * 0.08f } };
+
+    return result;
+}
+
 void WaveViewport::moveTo (juce::Point<float> point)
 {
+    // Each wavefront follows the pointer, so it can be taken right to the pad's edges.
     pointer = point;
-    const auto bounds = getLocalBounds().toFloat();
-    processor.setParameterValue (ParamIDs::position1, juce::jlimit (0.0f, 1.0f, 1.0f - point.y / bounds.getHeight()));
-    processor.setParameterValue (ParamIDs::position2, juce::jlimit (0.0f, 1.0f, point.x / bounds.getWidth()));
+    const auto l = layout();
+    processor.setParameterValue (ParamIDs::position1, juce::jlimit (0.0f, 1.0f, (l.bottom - point.y) / (l.bottom - l.top)));
+    processor.setParameterValue (ParamIDs::position2, juce::jlimit (0.0f, 1.0f, (point.x - l.left) / (l.right - l.left)));
 }
 
 void WaveViewport::mouseMove (const juce::MouseEvent& e)   { moveTo (e.position); }
@@ -181,30 +208,25 @@ void WaveViewport::paint (juce::Graphics& g)
                                              Look::background.darker (0.4f), 0.0f, 0.0f, true));
     g.fillAll();
 
-    drawPositionGuides (g, p1, p2);
+    const auto l = layout();
+    drawPositionGuides (g, l, p1, p2);
 
     const auto& table1 = Wavetables::get ((int) shape1->convertFrom0to1 (shape1->getValue()));
     const auto& table2 = Wavetables::get ((int) shape2->convertFrom0to1 (shape2->getValue()));
     const auto scale = juce::jlimit (0.8f, 1.6f, std::min (w, h) / 520.0f);
 
-    // Oscillator 1 lies along the screen, its frames stepping back up and to the right.
-    const Look::Projection lying { { w * 0.10f, h * 0.70f }, { w * 0.58f, 0.0f }, { 0.0f, -h * 0.075f }, { w * 0.20f, -h * 0.32f } };
-
-    // Oscillator 2 stands up, rising from the bottom, its frames stepping back to the right and up.
-    const Look::Projection standing { { w * 0.30f, h * 0.88f }, { 0.0f, -h * 0.66f }, { w * 0.045f, 0.0f }, { w * 0.42f, -h * 0.12f } };
-
-    Look::drawTable (g, table2, standing, 1, p2, glow, scale, 2, &trail2);
-    Look::drawTable (g, table1, lying, 0, p1, glow, scale, 2, &trail1);
+    Look::drawTable (g, table2, l.standing, 1, p2, glow, scale, 2, &trail2);
+    Look::drawTable (g, table1, l.lying, 0, p1, glow, scale, 2, &trail1);
 
     drawLabels (g, p1, p2);
 }
 
-void WaveViewport::drawPositionGuides (juce::Graphics& g, float p1, float p2)
+void WaveViewport::drawPositionGuides (juce::Graphics& g, const Layout& l, float p1, float p2)
 {
     const auto bounds = getLocalBounds().toFloat();
     const auto w = bounds.getWidth(), h = bounds.getHeight();
-    const auto y = (1.0f - p1) * h;
-    const auto x = p2 * w;
+    const auto y = juce::jmap (p1, l.bottom, l.top);
+    const auto x = juce::jmap (p2, l.left, l.right);
 
     // Faint lines across the pad where the two positions are, and a bright tick at each edge.
     g.setColour (Look::oscColour (0, p1).withAlpha (0.10f));
