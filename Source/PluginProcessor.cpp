@@ -69,8 +69,8 @@ namespace
                     output.addSample (channel, i, sample);
 
                 phase += increment;
-                if (phase >= Wavetables::frameSize)
-                    phase -= Wavetables::frameSize;
+                if (phase >= 1.0)
+                    phase -= 1.0;
 
                 if (! envelope.isActive())
                 {
@@ -85,7 +85,7 @@ namespace
         {
             const auto semitones = (pitchWheel - 8192) / 8192.0 * 2.0;
             const auto frequency = 440.0 * std::pow (2.0, (noteNumber - 69 + semitones) / 12.0);
-            increment = frequency / getSampleRate() * Wavetables::frameSize;
+            increment = frequency / getSampleRate();
             level = Wavetables::levelFor (frequency, getSampleRate());
         }
 
@@ -96,8 +96,9 @@ namespace
             const auto frame = juce::jmin ((int) framePosition, Wavetables::numFrames - 2);
             const auto frameMix = framePosition - (float) frame;
 
-            const auto index = (int) phase;
-            const auto between = (float) (phase - index);
+            const auto place = phase * Wavetables::levelSize (level);
+            const auto index = juce::jmin ((int) place, Wavetables::levelSize (level) - 1);
+            const auto between = (float) (place - index);
 
             const auto* a = table.frame (level, frame);
             const auto* b = table.frame (level, frame + 1);
@@ -111,7 +112,7 @@ namespace
         int noteNumber = 60;
         int level = 0;
         float gain = 0.0f;
-        double phase = 0.0, increment = 0.0;
+        double phase = 0.0, increment = 0.0;     // through one cycle, 0 to 1
     };
 }
 

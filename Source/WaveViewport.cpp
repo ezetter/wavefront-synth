@@ -91,9 +91,13 @@ void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Project
             continue;
         }
 
-        // Without one, the whole table shows. Each frame's colour leans a little along the table, and frames near the
-        // position are brighter.
-        const auto distance = std::abs ((float) f - current);
+        // Without one, the whole table shows, as about 32 of its frames, so the picture stays open. Each frame's colour
+        // leans a little along the table, and frames near the position are brighter.
+        constexpr int shownEvery = juce::jmax (1, Wavetables::numFrames / 32);
+        if (f % shownEvery != 0)
+            continue;
+
+        const auto distance = std::abs ((float) f - current) / shownEvery;
         const auto nearness = std::exp (-distance / 5.0f);
         const auto colour = oscColour (osc, juce::jlimit (0.0f, 1.0f, position + ((float) f / last - position) * 0.25f),
                                        0.55f + 0.45f * nearness);

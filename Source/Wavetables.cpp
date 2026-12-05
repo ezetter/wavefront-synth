@@ -6,6 +6,7 @@
 #include <complex>
 #include <functional>
 #include <mutex>
+#include <thread>
 
 namespace Wavetables
 {
@@ -197,15 +198,39 @@ namespace
         return spectrum;
     }
 
+    /** An inverse transform for one band limit's cycle length, scaled so that a coefficient of 1 at a harmonic and
+        its mirror makes a sine of height 2, whatever the length, so every band limit comes out at the same level. */
+    struct Inverse
+    {
+        explicit Inverse (int size)
+            : fft (juce::roundToInt (std::log2 (size))), bins ((size_t) size), cycle ((size_t) size)
+        {
+            bins[1] = bins[(size_t) size - 1] = { 1.0f, 0.0f };
+            fft.perform (bins.data(), cycle.data(), true);
+
+            float peak = 0.0f;
+            for (auto& c : cycle)
+                peak = juce::jmax (peak, std::abs (c.real()));
+
+            scale = 2.0f / peak;
+        }
+
+        juce::dsp::FFT fft;
+        std::vector<juce::dsp::Complex<float>> bins, cycle;
+        float scale = 1.0f;
+    };
+
     Table make (const Recipe& recipe)
     {
         Table table;
-        table.samples.resize ((size_t) numLevels * numFrames * (frameSize + 1));
+        table.samples.resize ((size_t) numFrames * frameStride);
         table.display.resize ((size_t) numFrames * displayPoints);
 
         juce::dsp::FFT forward (oversampledOrder);
-        juce::dsp::FFT inverse (juce::roundToInt (std::log2 (frameSize)));
-        std::vector<juce::dsp::Complex<float>> bins ((size_t) frameSize), cycle ((size_t) frameSize);
+        std::vector<std::unique_ptr<Inverse>> inverses;
+
+        for (int level = 0; level < numLevels; ++level)
+            inverses.push_back (std::make_unique<Inverse> (levelSize (level)));
 
         for (int f = 0; f < numFrames; ++f)
         {
@@ -214,38 +239,40 @@ namespace
 
             for (int level = 0; level < numLevels; ++level)
             {
-                const auto limit = maxHarmonics >> level;
-                std::fill (bins.begin(), bins.end(), juce::dsp::Complex<float>());
+                auto& inverse = *inverses[(size_t) level];
+                const auto size = levelSize (level);
+                const auto limit = juce::jmin (maxHarmonics >> level, size / 2 - 1);
+                std::fill (inverse.bins.begin(), inverse.bins.end(), juce::dsp::Complex<float>());
 
-                for (int k = 1; k <= juce::jmin (limit, maxHarmonics - 1); ++k)
+                for (int k = 1; k <= limit; ++k)
                 {
                     const auto value = spectrum[(size_t) k];
-                    bins[(size_t) k] = { (float) value.real(), (float) value.imag() };
-                    bins[(size_t) (frameSize - k)] = { (float) value.real(), (float) -value.imag() };
+                    inverse.bins[(size_t) k] = { (float) value.real(), (float) value.imag() };
+                    inverse.bins[(size_t) (size - k)] = { (float) value.real(), (float) -value.imag() };
                 }
 
-                inverse.perform (bins.data(), cycle.data(), true);
+                inverse.fft.perform (inverse.bins.data(), inverse.cycle.data(), true);
 
                 auto* samples = const_cast<float*> (table.frame (level, f));
 
-                for (int n = 0; n < frameSize; ++n)
-                    samples[n] = cycle[(size_t) n].real();
+                for (int n = 0; n < size; ++n)
+                    samples[n] = inverse.cycle[(size_t) n].real() * inverse.scale;
 
                 // Every frame peaks at 1 in its brightest version, so the table keeps a steady level as it morphs.
                 if (level == 0)
                 {
-                    const auto peak = juce::FloatVectorOperations::findMaximum (samples, frameSize);
-                    const auto trough = juce::FloatVectorOperations::findMinimum (samples, frameSize);
+                    const auto peak = juce::FloatVectorOperations::findMaximum (samples, size);
+                    const auto trough = juce::FloatVectorOperations::findMinimum (samples, size);
                     const auto biggest = juce::jmax (peak, -trough);
                     gain = biggest > 1.0e-9f ? 1.0f / biggest : 0.0f;
                 }
 
-                juce::FloatVectorOperations::multiply (samples, gain, frameSize);
-                samples[frameSize] = samples[0];
+                juce::FloatVectorOperations::multiply (samples, gain, size);
+                samples[size] = samples[0];
 
                 if (level == 2)
                     for (int i = 0; i < displayPoints; ++i)
-                        table.display[(size_t) (f * displayPoints + i)] = samples[i * frameSize / displayPoints];
+                        table.display[(size_t) (f * displayPoints + i)] = samples[i * size / displayPoints];
             }
         }
 
@@ -257,10 +284,18 @@ namespace
         static std::vector<Table> tables;
         static std::once_flag once;
 
+        // The tables are made side by side, one thread each, so the synth starts quickly.
         std::call_once (once, []
         {
-            for (const auto& recipe : recipes())
-                tables.push_back (make (recipe));
+            const auto& list = recipes();
+            tables.resize (list.size());
+            std::vector<std::thread> threads;
+
+            for (size_t i = 0; i < list.size(); ++i)
+                threads.emplace_back ([i, &list] { tables[i] = make (list[i]); });
+
+            for (auto& thread : threads)
+                thread.join();
         });
 
         return tables;

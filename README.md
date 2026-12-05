@@ -33,7 +33,7 @@ Double-click either slider to reset it.
 
 ## The wavetables
 
-Each table holds 32 single-cycle frames that morph from one end to the other. Moving through a table's position crossfades smoothly between neighbouring frames.
+Each table holds 128 single-cycle frames that morph from one end to the other. Moving through a table's position crossfades smoothly between neighbouring frames.
 
 | Table | From start to end |
 | --- | --- |
@@ -54,7 +54,7 @@ Each table holds 32 single-cycle frames that morph from one end to the other. Mo
 | Drive | a sine driven harder and harder into a tanh clipper |
 | Spectral Drift | a sequence of random spectra, morphing between them |
 
-Every frame is kept at 11 band limits, one per octave. Each note plays from the band limit that fits under the sample rate's Nyquist frequency, so high notes don't alias. The tables are made once, when the synth starts, and every instance of the synth shares them.
+Every frame is kept at 11 band limits, one per octave. Each note plays from the band limit that fits under the sample rate's Nyquist frequency, so high notes don't alias. Duller band limits are stored with fewer samples (from 2048 down to 256), which keeps 128 frames to about 46 MB in all. The tables are made once, when the synth starts (each on its own thread), and every instance of the synth shares them.
 
 ## Building
 

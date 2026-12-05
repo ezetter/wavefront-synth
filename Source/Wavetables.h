@@ -10,11 +10,27 @@
 */
 namespace Wavetables
 {
-    constexpr int frameSize = 2048;                 // samples in one cycle
-    constexpr int numFrames = 32;                   // frames from one end of a table to the other
+    constexpr int frameSize = 2048;                 // samples in one cycle, in the brightest band limit
+    constexpr int numFrames = 128;                  // frames from one end of a table to the other
     constexpr int numLevels = 11;                   // band limits: 1024, 512, ... 1 harmonics
     constexpr int maxHarmonics = frameSize / 2;
     constexpr int displayPoints = 256;              // points per frame for drawing
+
+    /** Samples in one cycle at a band limit. Duller band limits need fewer, down to a floor that keeps reading
+        between samples smooth. */
+    constexpr int levelSize (int level)             { return juce::jmax (256, frameSize >> level); }
+
+    /** Where a band limit's cycle starts within a frame's samples. Each cycle has one extra sample at its end,
+        repeating its first, for reading between the last sample and the first. */
+    constexpr int levelOffset (int level)
+    {
+        int offset = 0;
+        for (int l = 0; l < level; ++l)
+            offset += levelSize (l) + 1;
+        return offset;
+    }
+
+    constexpr int frameStride = levelOffset (numLevels);   // samples in one frame, across every band limit
 
     /** The names of the tables, in the order the shape parameters use. */
     const juce::StringArray& names();
@@ -23,13 +39,12 @@ namespace Wavetables
     /** One table: every frame at every band limit, plus a smooth copy of each frame for drawing. */
     struct Table
     {
-        // samples[level][frame] holds frameSize + 1 samples; the last repeats the first, for interpolation.
-        std::vector<float> samples;
-        std::vector<float> display;                 // [frame][displayPoints], each frame peaks at 1
+        std::vector<float> samples;                 // [frame][level][levelSize (level) + 1]
+        std::vector<float> display;                 // [frame][displayPoints], each frame peaks at about 1
 
         const float* frame (int level, int frameIndex) const noexcept
         {
-            return samples.data() + ((size_t) level * numFrames + (size_t) frameIndex) * (frameSize + 1);
+            return samples.data() + (size_t) frameIndex * frameStride + (size_t) levelOffset (level);
         }
 
         const float* displayFrame (int frameIndex) const noexcept
