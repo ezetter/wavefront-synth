@@ -47,7 +47,7 @@ public:
             g.setColour (sourceColour);
             g.drawRoundedRectangle (badge, 8.5f, 1.0f);
             g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
-            g.drawText (Modulation::getSourceName (grid.shownAssignment.source), badge, juce::Justification::centred);
+            g.drawFittedText (grid.shownAssignment.getShortName(), badge.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.7f);
         }
     }
 
@@ -180,7 +180,7 @@ void ShapeGrid::paint (juce::Graphics& g)
     auto text = Wavetables::names()[selected] + juce::String ("  -  moved by ") + (osc == 0 ? "up/down" : "left/right") + " on the pad";
 
     if (shownAssignment.isActive())
-        text << " and " << Modulation::getSourceName (shownAssignment.source);
+        text << " and " << shownAssignment.getShortName();
     else
         text << ";  right-click a table for an LFO";
 

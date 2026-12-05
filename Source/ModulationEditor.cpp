@@ -19,6 +19,24 @@ ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (
     source.addSectionHeading ("Envelopes");
     for (int e = 0; e < Modulation::numEnvelopes; ++e)
         source.addItem (Modulation::getSourceName (Modulation::envelopeSource (e)), idOf (Modulation::envelopeSource (e)));
+    source.addSectionHeading ("Playing");
+    source.addItem ("Velocity", idOf (Modulation::velocitySource));
+    source.addItem ("MIDI controller", idOf (Modulation::midiSource));
+
+    // Which controller, by number (IDs are the number plus 1), or learned from the next one moved.
+    for (int cc = 0; cc < 128; ++cc)
+        controller.addItem (Modulation::getControllerName (cc), cc + 1);
+
+    learn.setClickingTogglesState (false);
+    learn.setWantsKeyboardFocus (false);
+    learn.onClick = [this]
+    {
+        auto& engine = processor.modulation;
+        engine.learn (engine.getLearningTarget() == target ? -1 : target);
+        showAssignment();
+    };
+    addAndMakeVisible (controller);
+    addAndMakeVisible (learn);
 
     for (auto* slider : { &range, &phase })
     {
@@ -48,13 +66,29 @@ ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (
     showAssignment();
 
     source.onChange = [this] { apply(); };
+    controller.onChange = [this] { apply(); };
     range.onValueChange = [this] { apply(); };
     phase.onValueChange = [this] { apply(); };
     normal.onClick = [this] { apply(); };
     inverted.onClick = [this] { apply(); };
     addAndMakeVisible (source);
 
-    setSize (width, 268);
+    setSize (width, 306);
+    startTimerHz (10);
+}
+
+ModulationEditor::~ModulationEditor()
+{
+    // Closed while waiting to learn a controller: it stops waiting.
+    if (processor.modulation.getLearningTarget() == target)
+        processor.modulation.learn (-1);
+}
+
+void ModulationEditor::timerCallback()
+{
+    // A controller learned shows as it's learned.
+    if (const auto version = processor.modulation.getVersion(); version != shownVersion)
+        showAssignment();
 }
 
 void ModulationEditor::show (WavefrontsProcessor& p, int target, juce::Component& pointAt, std::optional<juce::Rectangle<int>> areaOfIt)
@@ -66,8 +100,15 @@ void ModulationEditor::show (WavefrontsProcessor& p, int target, juce::Component
 
 void ModulationEditor::showAssignment()
 {
+    shownVersion = processor.modulation.getVersion();
     const auto assignment = processor.modulation.getAssignment (target);
     source.setSelectedId (assignment.isActive() ? idOf (assignment.source) : noneID, juce::dontSendNotification);
+    controller.setSelectedId (assignment.controller + 1, juce::dontSendNotification);
+
+    const auto isLearning = processor.modulation.getLearningTarget() == target;
+    learn.setButtonText (isLearning ? "Move one..." : "Learn");
+    learn.setToggleState (isLearning, juce::dontSendNotification);
+    controller.setEnabled (assignment.source == Modulation::midiSource);
     range.setValue (assignment.range * 100.0, juce::dontSendNotification);
     phase.setValue (assignment.phase * 360.0, juce::dontSendNotification);
     normal.setToggleState (! assignment.inverted, juce::dontSendNotification);
@@ -78,11 +119,11 @@ void ModulationEditor::showAssignment()
     range.setEnabled (active);
     normal.setEnabled (active);
     inverted.setEnabled (active);
-    phase.setEnabled (active && ! Modulation::isEnvelope (assignment.source));
+    phase.setEnabled (active && assignment.source < Modulation::numLfos);
 
     // The polarity chosen lights in the LFO's or envelope's colour.
     const auto colour = active ? Look::sourceColour (assignment.source) : Look::dimText;
-    for (auto* button : { &normal, &inverted })
+    for (auto* button : { &normal, &inverted, &learn })
     {
         button->setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.35f));
         button->setColour (juce::TextButton::textColourOnId, Look::text.brighter (0.5f));
@@ -99,6 +140,7 @@ void ModulationEditor::apply()
     assignment.range = (float) range.getValue() / 100.0f;
     assignment.phase = (float) phase.getValue() / 360.0f;
     assignment.inverted = inverted.getToggleState();
+    assignment.controller = juce::jmax (0, controller.getSelectedId() - 1);
     processor.modulation.setAssignment (target, assignment);
     showAssignment();
 }
@@ -107,12 +149,26 @@ juce::String ModulationEditor::describe() const
 {
     const auto assignment = processor.modulation.getAssignment (target);
 
+    if (processor.modulation.getLearningTarget() == target)
+        return "Move a knob, slider or pedal on your MIDI controller to have it move this.";
+
     if (! assignment.isActive())
-        return "Nothing moves it. Choose an LFO or envelope to move it.";
+        return "Nothing moves it. Choose what moves it, or press Learn and move a control on your MIDI controller.";
 
     const auto name = Modulation::getSourceName (assignment.source);
     const auto percent = [] (float share) { return juce::String (juce::roundToInt (share * 100.0f)) + "%"; };
     const auto way = assignment.inverted ? "down" : "up";
+
+    if (assignment.source == Modulation::velocitySource)
+    {
+        const auto each = Modulation::isVoiceTarget (target) ? "each note's own velocity" : "the newest note's velocity";
+        return juce::String ("The hardest notes leave it where it's set; softer ones move it ") + (assignment.inverted ? "up" : "down") + " by up to "
+             + percent (assignment.range) + " of its travel, by " + each + ".";
+    }
+
+    if (assignment.source == Modulation::midiSource)
+        return Modulation::getControllerName (assignment.controller) + " moves it " + way + " from where it's set as it's turned up, by "
+             + percent (assignment.range) + " of its travel at the top.";
 
     if (Modulation::isEnvelope (assignment.source))
     {
@@ -142,6 +198,7 @@ void ModulationEditor::paint (juce::Graphics& g)
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (13.0f));
     g.drawText ("Moved by", sourceCaption, juce::Justification::centredLeft);
+    g.drawText ("Controller", controllerCaption, juce::Justification::centredLeft);
     g.drawText ("Range", rangeCaption, juce::Justification::centredLeft);
     g.drawText ("Phase", phaseCaption, juce::Justification::centredLeft);
     g.drawText ("Polarity", polarityCaption, juce::Justification::centredLeft);
@@ -166,6 +223,10 @@ void ModulationEditor::resized()
     };
 
     source.setBounds (row (sourceCaption));
+    auto controllerRow = row (controllerCaption);
+    learn.setBounds (controllerRow.removeFromRight (84));
+    controllerRow.removeFromRight (6);
+    controller.setBounds (controllerRow);
     range.setBounds (row (rangeCaption));
     phase.setBounds (row (phaseCaption));
 

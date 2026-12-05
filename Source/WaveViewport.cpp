@@ -260,7 +260,7 @@ void WaveViewport::drawLabels (juce::Graphics& g, float p1, float p2)
     const auto line = [&] (int osc, juce::RangedAudioParameter* shape, float position)
     {
         const auto assignment = processor.modulation.getAssignment (osc == 0 ? Modulation::position1 : Modulation::position2);
-        const auto movedBy = assignment.isActive() ? "   moved by " + Modulation::getSourceName (assignment.source) : juce::String();
+        const auto movedBy = assignment.isActive() ? "   moved by " + assignment.getShortName() : juce::String();
         auto row = area.removeFromTop (22);
         g.setColour (Look::oscColour (osc, position));
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));

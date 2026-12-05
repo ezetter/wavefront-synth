@@ -384,6 +384,86 @@ namespace
             check (long_ > 1.0e-3f, "a note with Env 4 on the volume had faded to " + juce::String (long_) + " a second after it ended");
         }
 
+        // Velocity: each note by its own. With Osc 1's level set to 50% and velocity's range at 100%, a note played
+        // softer than half silences it, while one played hardest leaves it where it's set.
+        {
+            const auto peakAt = [] (float velocity)
+            {
+                WavefrontsProcessor processor;
+                processor.setParameterValue (ParamIDs::level1, 0.5f);
+                processor.setParameterValue (ParamIDs::level2, 0.0f);
+                processor.prepareToPlay (48000.0, 512);
+                processor.modulation.setAssignment (level1, { velocitySource, 1.0f, 0.0f, false });
+
+                juce::MidiBuffer on;
+                on.addEvent (juce::MidiMessage::noteOn (1, 60, velocity), 0);
+                float peak = 0.0f;
+                juce::AudioBuffer<float> buffer (2, 512);
+                for (int block = 0; block < 20; ++block)
+                {
+                    processor.processBlock (buffer, on);
+                    on.clear();
+                    peak = juce::jmax (peak, buffer.getMagnitude (0, 512));
+                }
+                return peak;
+            };
+
+            check (peakAt (0.4f) < 1.0e-6f, "a soft note wasn't silenced: " + juce::String (peakAt (0.4f)));
+            check (peakAt (1.0f) > 0.01f, "the hardest note was silenced");
+        }
+
+        // Velocity on a shared control follows the newest note's.
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.modulation.setAssignment (reverbMix1, { velocitySource, 1.0f, 0.0f, false });
+
+            juce::MidiBuffer on;
+            on.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 32), 0);
+            run (processor, 1, on);
+            const auto offset = processor.modulation.getOffsetAtEnd (reverbMix1);
+            check (std::abs (offset - (32.0f / 127.0f - 1.0f)) < 0.001f, "velocity 32 moved Reverb Osc 1 Mix by " + juce::String (offset));
+        }
+
+        // A MIDI controller moves what it's linked to, gliding there; and Learn links the next one moved.
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            Assignment byController;
+            byController.source = midiSource;
+            byController.range = 0.6f;
+            byController.controller = 74;
+            processor.modulation.setAssignment (chorusRate, byController);
+
+            juce::MidiBuffer turned;
+            turned.addEvent (juce::MidiMessage::controllerEvent (1, 74, 127), 0);
+            run (processor, 1, turned);
+            const auto first = processor.modulation.getOffset (chorusRate, 0);
+            run (processor, 20);
+            const auto settled = processor.modulation.getOffsetAtEnd (chorusRate);
+            check (first < 0.05f, "a controller jumped straight to " + juce::String (first) + " rather than gliding");
+            check (std::abs (settled - 0.6f) < 0.001f, "CC 74 at the top moved Chorus Rate by " + juce::String (settled) + ", not its range");
+
+            processor.modulation.setAssignment (delayFeedback, { 0, 0.25f, 0.0f, true });   // LFO 1, which Learn replaces
+            processor.modulation.learn (delayFeedback);
+            juce::MidiBuffer moved;
+            moved.addEvent (juce::MidiMessage::controllerEvent (1, 21, 64), 0);
+            run (processor, 1, moved);
+
+            const auto learned = processor.modulation.getAssignment (delayFeedback);
+            check (learned.source == midiSource && learned.controller == 21, "Learn didn't link CC 21");
+            check (juce::exactlyEqual (learned.range, 0.25f) && learned.inverted, "Learn lost the range or polarity");
+            check (processor.modulation.getLearningTarget() == -1, "Learn kept waiting after linking a controller");
+            check (processor.modulation.getAssignment (chorusRate).controller == 74, "Learn changed another control's controller");
+
+            // Saved and loaded with the sound.
+            juce::MemoryBlock state;
+            processor.getStateInformation (state);
+            WavefrontsProcessor loaded;
+            loaded.setStateInformation (state.getData(), (int) state.getSize());
+            check (loaded.modulation.getAssignment (delayFeedback) == learned, "a learned controller wasn't loaded");
+        }
+
         std::cout << "Modulation: checked\n";
     }
 }

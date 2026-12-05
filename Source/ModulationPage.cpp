@@ -141,10 +141,75 @@ namespace
     }
 
     /** Draws a source in an area, with where it's got to. */
+    /** A level as a glowing bar rising from the bottom of an area, with a label under it if there's room. */
+    void drawBar (juce::Graphics& g, juce::Rectangle<float> area, float value, juce::Colour colour, const juce::String& label)
+    {
+        if (label.isNotEmpty() && area.getHeight() > 60.0f)
+        {
+            g.setColour (Look::dimText);
+            g.setFont (juce::FontOptions (12.0f));
+            g.drawFittedText (label, area.removeFromBottom (18.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+            area.removeFromBottom (4.0f);
+        }
+
+        const auto width = juce::jmin (area.getWidth(), area.getHeight() > 60.0f ? 46.0f : area.getWidth());
+        const auto track = area.withSizeKeepingCentre (width, area.getHeight());
+        g.setColour (Look::outline.withAlpha (0.6f));
+        g.drawRoundedRectangle (track, 4.0f, 1.0f);
+
+        const auto lit = track.withTop (track.getBottom() - track.getHeight() * juce::jlimit (0.0f, 1.0f, value));
+        g.setColour (colour.withAlpha (0.18f));
+        g.fillRoundedRectangle (lit.expanded (2.0f), 5.0f);
+        g.setColour (colour.withAlpha (0.75f));
+        g.fillRoundedRectangle (lit, 4.0f);
+    }
+
+    /** The MIDI controllers something's linked to, in order. */
+    juce::Array<int> controllersInUse (WavefrontsProcessor& p)
+    {
+        juce::Array<int> result;
+        for (const auto target : p.modulation.getTargetsOf (midiSource))
+            result.addIfNotAlreadyThere (p.modulation.getAssignment (target).controller);
+        result.sort();
+        return result;
+    }
+
     void drawSource (juce::Graphics& g, WavefrontsProcessor& p, int source, juce::Rectangle<float> area, float lineWidth, float dotSize)
     {
         const auto colour = Look::sourceColour (source);
         auto& engine = p.modulation;
+        const auto large = area.getHeight() > 60.0f;
+
+        if (source == velocitySource)
+        {
+            const auto velocity = engine.getNewestVelocity();
+            drawBar (g, area, velocity, colour, "Newest note: " + juce::String (juce::roundToInt (velocity * 127.0f)) + " of 127");
+            return;
+        }
+
+        if (source == midiSource)
+        {
+            // A bar for each controller in use, at where it was last moved.
+            const auto controllers = controllersInUse (p);
+
+            if (controllers.isEmpty())
+            {
+                if (large)
+                {
+                    g.setColour (Look::dimText);
+                    g.setFont (juce::FontOptions (13.0f));
+                    g.drawFittedText ("No controllers linked yet. Right-click a dial, press Learn, and move a knob, slider or pedal on your MIDI controller.",
+                                      area.reduced (30.0f, 0.0f).toNearestInt(), juce::Justification::centred, 3, 0.9f);
+                }
+                return;
+            }
+
+            const auto slot = area.getWidth() / (float) controllers.size();
+            for (int i = 0; i < controllers.size(); ++i)
+                drawBar (g, area.withX (area.getX() + slot * (float) i).withWidth (slot).reduced (large ? 8.0f : 1.0f, 0.0f),
+                         engine.getControllerValue (controllers[i]), colour, large ? getControllerName (controllers[i]) : juce::String());
+            return;
+        }
 
         if (isEnvelope (source))
         {
@@ -220,13 +285,21 @@ public:
         auto top = area.removeFromTop (16.0f);
         const auto count = page.processor.modulation.getTargetsOf (source).size();
 
+        // How many controls it moves, as a small count at the right, if any.
+        if (count > 0)
+        {
+            const auto badge = top.removeFromRight (18.0f).withSizeKeepingCentre (18.0f, 15.0f);
+            g.setColour (colour.withAlpha (0.2f));
+            g.fillRoundedRectangle (badge, 7.5f);
+            g.setColour (Look::text.brighter (0.3f));
+            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+            g.drawText (juce::String (count), badge, juce::Justification::centred);
+            top.removeFromRight (3.0f);
+        }
+
         g.setColour (isSelected ? colour : colour.withAlpha (0.8f));
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (getSourceName (source), top, juce::Justification::centredLeft);
-
-        g.setColour (count > 0 ? Look::text : Look::dimText.withAlpha (0.7f));
-        g.setFont (juce::FontOptions (11.0f));
-        g.drawText (count > 0 ? juce::String (count) + " moved" : juce::String ("idle"), top, juce::Justification::centredRight);
+        g.drawFittedText (getSourceName (source), top.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
 
         area.removeFromTop (6.0f);
         drawSource (g, page.processor, source, area.reduced (2.0f, 3.0f), 1.3f, 4.0f);
@@ -361,7 +434,8 @@ public:
         {
             g.setColour (Look::dimText.withAlpha (0.8f));
             g.setFont (juce::FontOptions (12.5f));
-            g.drawFittedText ("Nothing yet. Right-click a dial, or a wavetable's tile for its position, or add a control below.",
+            g.drawFittedText (source == midiSource ? "Nothing yet. Right-click a dial, press Learn, and move a control on your MIDI controller; or add a control below."
+                                                   : "Nothing yet. Right-click a dial, or a wavetable's tile for its position, or add a control below.",
                               area.removeFromTop (60).reduced (0, 4), juce::Justification::topLeft, 3, 0.9f);
             return;
         }
@@ -387,7 +461,9 @@ public:
 
             juce::String how;
             how << "Range " << juce::roundToInt (assignment.range * 100.0f) << "%";
-            if (! isEnvelope (source) && assignment.phase > 0.0f)
+            if (source == midiSource)
+                how = "CC " + juce::String (assignment.controller) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + how;
+            if (source < numLfos && assignment.phase > 0.0f)
                 how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) << juce::roundToInt (assignment.phase * 360.0f) << juce::String (juce::CharPointer_UTF8 ("\xc2\xb0"));
             if (assignment.inverted)
                 how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Inverted"));
@@ -475,7 +551,7 @@ private:
                 auto name = getTargetName (target);
 
                 if (assignment.isActive() && assignment.source != source)
-                    name << "  (" << getSourceName (assignment.source) << ")";
+                    name << "  (" << assignment.getShortName() << ")";
 
                 menu.addItem (target + 1, name, true, assignment.source == source);
             }
@@ -514,7 +590,7 @@ private:
 //==============================================================================
 ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
 {
-    for (int s = 0; s < numSources; ++s)
+    for (int s = 0; s < numAllSources; ++s)
         addAndMakeVisible (cards.add (new SourceCard (*this, s)));
 
     picture = std::make_unique<Picture> (*this);
@@ -615,7 +691,13 @@ void ModulationPage::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
     g.drawText (getSourceName (selected).toUpperCase(), titleArea, juce::Justification::centredLeft);
 
-    const auto description = isEnvelope (selected)
+    const auto description = selected == velocitySource
+        ? "How hard each note's played. The hardest notes leave controls where they're set; softer ones move them down "
+          "(or up, inverted). Each note moves its own; the effects follow the newest note."
+        : selected == midiSource
+        ? "Knobs, sliders and pedals on a MIDI controller. Each control chooses which one moves it: right-click it, press "
+          "Learn, and move one. It moves the control up from where it's set as it's turned up."
+        : isEnvelope (selected)
         ? "Runs for each note on its own, moving controls one way from where they're set: up over the attack, down to "
           "the sustain while the key's held, and back over the release once it's let go. The effects follow the newest note."
         : "Swings controls either side of where they're set (or one way, if Unipolar), all the time. With Retrigger, "
@@ -630,14 +712,17 @@ void ModulationPage::resized()
 {
     auto area = getLocalBounds().reduced (20, 14);
 
-    // The cards: the LFOs, a gap, then the envelopes.
+    // The cards: the LFOs, a gap, the envelopes, a gap, then velocity and MIDI.
     auto cardRow = area.removeFromTop (cardHeight);
     area.removeFromTop (12);
     constexpr int groupGap = 16;
-    const auto cardWidth = (cardRow.getWidth() - groupGap) / numSources;
+    const auto cardWidth = (cardRow.getWidth() - 2 * groupGap) / numAllSources;
 
-    for (int s = 0; s < numSources; ++s)
-        cards[s]->setBounds (cardRow.getX() + s * cardWidth + (isEnvelope (s) ? groupGap : 0), cardRow.getY(), cardWidth - 6, cardHeight);
+    for (int s = 0; s < numAllSources; ++s)
+    {
+        const auto gapsBefore = s >= numSources ? 2 : (isEnvelope (s) ? 1 : 0);
+        cards[s]->setBounds (cardRow.getX() + s * cardWidth + gapsBefore * groupGap, cardRow.getY(), cardWidth - 6, cardHeight);
+    }
 
     panelArea = area;
     auto inside = area.reduced (18, 14);
@@ -651,7 +736,13 @@ void ModulationPage::resized()
     descriptionArea = heading;
     inside.removeFromTop (8);
 
-    // The controls along the bottom, the picture above them.
+    // The controls along the bottom, the picture above them. Velocity and MIDI have no settings of their own.
+    if (selected >= numSources)
+    {
+        picture->setBounds (inside);
+        return;
+    }
+
     auto controlsRow = inside.removeFromBottom (Dial::preferredHeight);
     inside.removeFromBottom (12);
     picture->setBounds (inside);

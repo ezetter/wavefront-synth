@@ -75,7 +75,37 @@ namespace
 
 juce::String getSourceName (int source)
 {
+    if (source == velocitySource)   return "Velocity";
+    if (source == midiSource)       return "MIDI";
+
     return isEnvelope (source) ? "Env " + juce::String (source - numLfos + 1) : "LFO " + juce::String (source + 1);
+}
+
+juce::String getControllerName (int controller)
+{
+    const auto use = [controller]() -> juce::String
+    {
+        switch (controller)
+        {
+            case 1:  return "Mod wheel";
+            case 2:  return "Breath";
+            case 4:  return "Foot pedal";
+            case 7:  return "Volume";
+            case 10: return "Pan";
+            case 11: return "Expression";
+            case 64: return "Sustain pedal";
+            case 71: return "Resonance";
+            case 74: return "Brightness";
+            default: return {};
+        }
+    }();
+
+    return "CC " + juce::String (controller) + (use.isNotEmpty() ? " (" + use + ")" : juce::String());
+}
+
+juce::String Assignment::getShortName() const
+{
+    return source == midiSource ? "CC " + juce::String (controller) : getSourceName (source);
 }
 
 const char* getParameterID (int target)        { return targetInfo[(size_t) target].parameterID; }
@@ -315,7 +345,22 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         if (message.isNoteOn())
         {
             newestKey = (int) key;
+            newestVelocity.store (message.getFloatVelocity(), std::memory_order_relaxed);
             noteStarted();
+        }
+        else if (message.isController())
+        {
+            const auto controller = message.getControllerNumber();
+            controllerValues[(size_t) controller].store ((float) message.getControllerValue() / 127.0f, std::memory_order_relaxed);
+
+            // Waiting to learn one: this is it.
+            if (const auto target = learning.exchange (-1); target >= 0)
+            {
+                auto assignment = getAssignment (target);
+                assignment.source = midiSource;
+                assignment.controller = controller;
+                setAssignment (target, assignment);
+            }
         }
         else if (message.isNoteOff())
         {
@@ -330,12 +375,16 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
 
     runSources (done, numSamples);
 
+    // A controller glides to where it's been moved over about 20 ms, so turning it never steps.
+    const auto glide = 1.0f - std::exp (-1.0f / (0.02f * (float) sampleRate));
+
     // How far each target's moved, sample by sample.
     for (int t = 0; t < numTargets; ++t)
     {
         const auto assignment = getAssignment (t);
         moved[(size_t) t] = assignment.isActive() && numSamples > 0;
         blockEnvelopes[(size_t) t] = isEnvelope (assignment.source) ? assignment.source - numLfos : -1;
+        blockByVelocity[(size_t) t] = assignment.source == velocitySource;
         blockScales[(size_t) t] = (assignment.inverted ? -1.0f : 1.0f) * assignment.range;
 
         if (! moved[(size_t) t])
@@ -352,6 +401,23 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
             const auto* values = sourceValues[(size_t) assignment.source].data();
             for (int i = 0; i < numSamples; ++i)
                 out[i] = scale * values[i];
+        }
+        else if (assignment.source == velocitySource)
+        {
+            // The newest note's: none for the hardest, the whole range for the softest.
+            const auto offset = scale * (newestVelocity.load (std::memory_order_relaxed) - 1.0f);
+            std::fill (out, out + numSamples, offset);
+        }
+        else if (assignment.source == midiSource)
+        {
+            const auto value = controllerValues[(size_t) assignment.controller].load (std::memory_order_relaxed);
+            auto& smoothed = smoothedControllers[(size_t) t];
+
+            for (int i = 0; i < numSamples; ++i)
+            {
+                smoothed += (value - smoothed) * glide;
+                out[i] = scale * smoothed;
+            }
         }
         else
         {
@@ -383,6 +449,7 @@ Assignment Engine::getAssignment (int target) const noexcept
     result.range = shared.range.load();
     result.phase = shared.phase.load();
     result.inverted = shared.inverted.load();
+    result.controller = shared.controller.load();
     return result;
 }
 
@@ -392,7 +459,8 @@ void Engine::setAssignment (int target, const Assignment& assignment)
     shared.range.store (juce::jlimit (0.0f, 1.0f, assignment.range));
     shared.phase.store (juce::jlimit (0.0f, 0.9999f, assignment.phase));
     shared.inverted.store (assignment.inverted);
-    shared.source.store (juce::isPositiveAndBelow (assignment.source, numSources) ? assignment.source : -1);
+    shared.controller.store (juce::jlimit (0, 127, assignment.controller));
+    shared.source.store (juce::isPositiveAndBelow (assignment.source, numAllSources) ? assignment.source : -1);
     ++version;
 }
 
@@ -424,6 +492,8 @@ juce::ValueTree Engine::toValueTree() const
         child.setProperty ("range", assignment.range, nullptr);
         child.setProperty ("phase", assignment.phase, nullptr);
         child.setProperty ("inverted", assignment.inverted, nullptr);
+        if (assignment.source == midiSource)
+            child.setProperty ("controller", assignment.controller, nullptr);
         tree.appendChild (child, nullptr);
     }
 
@@ -444,6 +514,7 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
             assignment.range = child.getProperty ("range", 0.5f);
             assignment.phase = child.getProperty ("phase", 0.0f);
             assignment.inverted = child.getProperty ("inverted", false);
+            assignment.controller = child.getProperty ("controller", 1);
             setAssignment (*target, assignment);
         }
     }

@@ -10,7 +10,10 @@ namespace
 juce::Colour Look::sourceColour (int source)
 {
     // Pale, so they stand apart from the oscillators' and the effects' stronger colours: the LFOs a sky blue, the
-    // envelopes a mint green.
+    // envelopes a mint green, velocity a peach and MIDI controllers a lilac.
+    if (source == Modulation::velocitySource)   return juce::Colour::fromHSV (0.07f, 0.45f, 1.0f, 1.0f);
+    if (source == Modulation::midiSource)       return juce::Colour::fromHSV (0.78f, 0.32f, 1.0f, 1.0f);
+
     return Modulation::isEnvelope (source) ? juce::Colour::fromHSV (0.40f, 0.42f, 0.95f, 1.0f)
                                            : juce::Colour::fromHSV (0.58f, 0.40f, 1.0f, 1.0f);
 }
@@ -184,7 +187,7 @@ void Dial::paintOverChildren (juce::Graphics& g)
 
     // What moves it, in the gap at the foot of the track.
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-    g.drawText (Modulation::getSourceName (shownAssignment.source),
+    g.drawText (shownAssignment.getShortName(),
                 juce::Rectangle<float> (60.0f, 12.0f).withCentre ({ centre.x, centre.y + radius * 0.86f }),
                 juce::Justification::centred);
 }

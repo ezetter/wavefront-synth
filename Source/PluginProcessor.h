@@ -51,11 +51,13 @@ namespace ParamIDs
 struct BlockControls
 {
     /** One of the controls each note has its own of (Modulation's voice targets): where it's set, sample by sample,
-        how far an LFO moves it, and the envelope that moves it, if one does, which each note runs for itself. */
+        how far something every note shares moves it (an LFO or a MIDI controller), and whether an envelope or
+        velocity moves it instead, which each note works out for itself. */
     struct VoiceTarget
     {
-        std::vector<float> setTo, lfoOffset;
+        std::vector<float> setTo, sharedOffset;
         int envelope = -1;
+        bool byVelocity = false;
         float scale = 0.0f;
     };
 

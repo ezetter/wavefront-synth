@@ -22,13 +22,30 @@ namespace Modulation
     inline constexpr int numLfos = 5;
     inline constexpr int numEnvelopes = 5;
 
-    /** What moves controls: the LFOs, then the envelopes, numbered in that order. */
+    /** What moves controls: the LFOs, then the envelopes, numbered in that order (the sources that run in time),
+        then how hard each note's played, and a MIDI controller. */
     inline constexpr int numSources = numLfos + numEnvelopes;
     constexpr bool isEnvelope (int source) noexcept         { return source >= numLfos && source < numSources; }
     constexpr int envelopeSource (int envelope) noexcept    { return numLfos + envelope; }
 
-    /** "LFO 1" to "LFO 5", or "Env 1" to "Env 5". */
+    /** How hard each note's played, from 0 to 1. Each note's own controls follow its own velocity, and what the notes
+        share follows the newest note's. The hardest notes leave a control where it's set, and softer ones move it
+        down (or up, inverted), by the whole range for the softest, so the on-screen keys, which play as hard as they
+        can, play the controls as they're set. */
+    inline constexpr int velocitySource = numSources;
+
+    /** A knob, slider or pedal on a MIDI controller, from 0 at the bottom to 1 at the top: each control it moves
+        chooses which (its controller number, or CC), or learns it from the next one moved. It moves the control up
+        from where it's set as it's turned up (or down, inverted). */
+    inline constexpr int midiSource = numSources + 1;
+
+    inline constexpr int numAllSources = numSources + 2;
+
+    /** "LFO 1" to "LFO 5", "Env 1" to "Env 5", "Velocity" or "MIDI". */
     juce::String getSourceName (int source);
+
+    /** A MIDI controller's number with its usual use, if it has one, such as "CC 1 (Mod wheel)". */
+    juce::String getControllerName (int controller);
 
     /** The controls they can move. */
     enum Target
@@ -143,20 +160,24 @@ namespace Modulation
         sample and hold and the random waves can take a new value each cycle; the seed makes each LFO's values its own. */
     float shapeValue (int shape, float phase, juce::uint32 cycle, juce::uint32 seed) noexcept;
 
-    /** How an LFO or envelope moves a control. */
+    /** How an LFO, envelope, velocity or a MIDI controller moves a control. */
     struct Assignment
     {
-        int source = -1;            // the LFO or envelope moving it, or -1 for none
+        int source = -1;            // what moves it, or -1 for nothing
         float range = 0.5f;         // how far it moves the control, as a share of its travel, from 0 to 1
         float phase = 0.0f;         // for an LFO, how far its wave's shifted to the right, as a share of a cycle
-        bool inverted = false;      // whether the control falls as the LFO or envelope rises
+        bool inverted = false;      // whether the control falls as the source rises
+        int controller = 1;         // for a MIDI controller, its number, from 0 to 127: 1 is the mod wheel
 
         bool isActive() const noexcept   { return source >= 0; }
         bool operator== (const Assignment& other) const noexcept
         {
             return source == other.source && juce::exactlyEqual (range, other.range)
-                && juce::exactlyEqual (phase, other.phase) && inverted == other.inverted;
+                && juce::exactlyEqual (phase, other.phase) && inverted == other.inverted && controller == other.controller;
         }
+
+        /** What moves it, briefly, such as "LFO 2", "Velocity" or "CC 74". */
+        juce::String getShortName() const;
     };
 
     /** The LFOs and envelopes as they run. The audio thread runs them through each block, following the notes, and
@@ -189,6 +210,9 @@ namespace Modulation
             and how far it moves it at its peak, from -1 to 1. A note's own envelope moves a voice target; getOffset()
             gives the newest note's. */
         int getEnvelopeOf (int target) const noexcept           { return blockEnvelopes[(size_t) target]; }
+
+        /** Whether velocity moves a target in the block just run: each note by its own, for a voice target. */
+        bool isMovedByVelocity (int target) const noexcept      { return blockByVelocity[(size_t) target]; }
         float getScale (int target) const noexcept              { return blockScales[(size_t) target]; }
 
         /** How each envelope moves each sample through the block just run, for the notes' own envelopes. */
@@ -209,6 +233,15 @@ namespace Modulation
 
         /** The targets a source moves. */
         juce::Array<int> getTargetsOf (int source) const;
+
+        /** Links the next MIDI controller moved to a target, keeping its range and polarity; or with -1, stops
+            waiting for one. */
+        void learn (int target) noexcept                        { learning.store (target); ++version; }
+        int getLearningTarget() const noexcept                  { return learning.load(); }
+
+        /** Where a MIDI controller was last moved to, from 0 to 1, and the newest note's velocity, from 0 to 1. */
+        float getControllerValue (int controller) const noexcept    { return controllerValues[(size_t) controller].load (std::memory_order_relaxed); }
+        float getNewestVelocity() const noexcept                { return newestVelocity.load (std::memory_order_relaxed); }
 
         /** Where an LFO's got to in its cycle, from 0 to 1, and its wave's value there, from -1 to 1, or for an
             envelope, its level, from 0 to 1, as of the end of the block just run. */
@@ -253,6 +286,7 @@ namespace Modulation
             std::atomic<int> source { -1 };
             std::atomic<float> range { 0.5f }, phase { 0.0f };
             std::atomic<bool> inverted { false };
+            std::atomic<int> controller { 1 };
         };
 
         void noteStarted();
@@ -270,6 +304,11 @@ namespace Modulation
         std::atomic<int> version { 0 };
 
         int newestKey = -1;     // the newest note still held, as channel * 128 + note, or -1
+        std::atomic<float> newestVelocity { 1.0f };
+        std::array<std::atomic<float>, 128> controllerValues {};
+        std::atomic<int> learning { -1 };
+        std::array<bool, numTargets> blockByVelocity {};
+        std::array<float, numTargets> smoothedControllers {};  // each target's controller, smoothed so it never steps
         std::array<EnvelopeSteps, numEnvelopes> envelopeSteps {};
         std::array<int, numTargets> blockEnvelopes {};
         std::array<float, numTargets> blockScales {};

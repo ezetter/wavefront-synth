@@ -43,9 +43,9 @@ Drag a dial up and down to turn it, and double-click it to reset it.
 
 ### Modulation
 
-Five LFOs and five envelopes can move the synth's controls: every dial on the Oscillators and Effects screens, and each oscillator's position through its table. Their settings follow EZ Wavetable's, and giving them something to move follows EZ Synth.
+Five LFOs, five envelopes, how hard each note's played (its velocity) and the controls on a MIDI controller can move the synth's controls: every dial on the Oscillators and Effects screens, and each oscillator's position through its table. Their settings follow EZ Wavetable's, and giving them something to move follows EZ Synth.
 
-The screen has a card for each across the top, LFO 1 to 5, then Env 1 to 5, each with a small live picture and how many controls it moves. Click a card to open its panel below, with a large picture (a dot shows where it's got to), its settings, and the list of what it moves.
+The screen has a card for each across the top, LFO 1 to 5, Env 1 to 5, then Velocity and MIDI, each with a small live picture and how many controls it moves. Click a card to open its panel below, with a large picture (a dot shows where it's got to), its settings, and the list of what it moves.
 
 - **An LFO** swings what it moves either side of where it's set, all the time.
   - **Wave:** Sine, Triangle, Saw, Ramp, Square, S&H (a new random level each cycle), or Random (a smooth glide to a new random level each cycle).
@@ -53,6 +53,8 @@ The screen has a card for each across the top, LFO 1 to 5, then Env 1 to 5, each
   - **Retrigger:** starts the wave again from the beginning with each note.
   - **Unipolar:** moves controls one way from where they're set, rather than either side.
 - **An envelope** runs separately for every note. It moves what it moves one way from where it's set: up over its **Attack** (1 ms to 10 s), down over its **Decay** (5 ms to 10 s) to its **Sustain** level while the note's key is held, and back over its **Release** (5 ms to 10 s) once it's let go.
+- **Velocity** leaves what it moves where it's set for the hardest notes, and moves it further (down, or up when inverted) the softer a note's played: at 100% range, a note played at nothing would move it the control's whole travel. Its panel shows the newest note's velocity. This is on top of the way softer notes already play more quietly.
+- **MIDI** moves what it moves from where it's set as a controller (a knob, slider, pedal or the mod wheel) is turned up: at 100% range, the controller at the top moves it the control's whole travel. Each control chooses its own controller, so different knobs can move different controls. The controller's moves are smoothed over about 20 ms so they don't click. Its panel shows a bar for each controller in use.
 
 The LFOs run once for the whole synth, so every note moves together with them. The envelopes run per note:
 
@@ -60,16 +62,19 @@ The LFOs run once for the whole synth, so every note moves together with them. T
 - **The effects** are shared by every note, so an envelope on an effect's dial follows the newest note's envelope. That restarts with each note played and lets go when that note is let go.
 - **How long a note lasts:** an envelope on an oscillator's level or the volume also sets this. Once the key is let go, that oscillator fades out over the envelope's release (the longest, if two are on it), rather than the usual third of a second. An oscillator with no envelope on its loudness keeps the usual fade.
 
+Velocity works the same way: each note's own controls follow that note's velocity, and the effects follow the newest note's. MIDI controllers, like the LFOs, move every note together.
+
 The Modulation screen's picture, and the rings on the dials, follow the newest note.
 
 **Giving one something to move.** Right-click (or Control-click) a dial to open its editor. To move an oscillator's position through its table, right-click any of that oscillator's tiles on the Oscillators screen. You can also use **Move a control...** at the foot of a panel's list. In the editor:
 
-- **Moved by** chooses the LFO or envelope (or None). A control is moved by one at a time.
+- **Moved by** chooses the LFO, envelope, Velocity or MIDI controller (or None). A control is moved by one at a time.
+- **Controller** (for MIDI) chooses which controller moves it, by number. Or press **Learn** and move a knob, slider or pedal on your MIDI controller: the first one moved is chosen, and the control is set to be moved by MIDI. Press Learn again, or close the editor, to stop waiting.
 - **Range** is how far it moves the control, as a share of the control's travel. An LFO at 100% swings it half its travel either side of where it's set; an envelope at 100% moves it the whole way at its peak.
 - **Phase** (for an LFO) shifts its wave for this control alone, so two controls on one LFO can move out of step.
-- **Polarity:** **Normal** raises the control as the LFO or envelope rises; **Inverted** lowers it.
+- **Polarity:** **Normal** raises the control as the LFO, envelope or controller rises; **Inverted** lowers it.
 
-A dial that's being moved shows a ring, in the LFO's (blue) or envelope's (green) colour, from where it's set to where it's been moved to, with the LFO's or envelope's name under it. A moved table's chosen tile carries the same name as a badge. In a panel's list, click a control to open its editor, or its cross to stop moving it.
+A dial that's being moved shows a ring, in the colour of what moves it (blue for an LFO, green for an envelope, peach for velocity, lilac for MIDI), from where it's set to where it's been moved to, with its name (or the controller's number) under it. A moved table's chosen tile carries the same name as a badge. In a panel's list, click a control to open its editor, or its cross to stop moving it.
 
 **Moving a wavefront by hand and by LFO at once.** With an LFO or envelope on an oscillator's position, the pad still works: the pad sets where the position is set, and the LFO or envelope moves it from there. The two add up, so moving the pointer the same way the LFO is moving speeds the wavefront up. Moving against it slows it down, or turns it back if you move fast enough. Taken past either end of its table, the wavefront bounces back off the edge rather than sticking there. The Play screen draws the wavefront where it's playing, so it no longer sits right under the pointer.
 
@@ -122,10 +127,10 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles and level dials |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
 | `Source/Controls.*` | The glowing dials and switches the screens share; a dial shows what moves it |
-| `Source/Modulation.*` | The LFOs and envelopes, what they move, and saving that with the sound |
+| `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, that each oscillator's effect mixes are its own, and the LFOs and envelopes (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, that each oscillator's effect mixes are its own, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -159,7 +164,7 @@ All of these can be automated from a host:
 | Env 1–5 Decay, Release | 5 ms – 10 s |
 | Env 1–5 Sustain | 0 – 100% |
 
-What the LFOs and envelopes move isn't a parameter, but it's saved with the plugin's state (and the standalone app's), so a host's project keeps it.
+What the LFOs, envelopes, velocity and MIDI controllers move (and which controller moves each control) isn't a parameter, but it's saved with the plugin's state (and the standalone app's), so a host's project keeps it.
 
 ### Things to tweak
 

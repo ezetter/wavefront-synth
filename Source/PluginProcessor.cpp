@@ -104,9 +104,11 @@ namespace
                 const auto valueOf = [&] (int target)
                 {
                     const auto& control = controls.targets[(size_t) target];
-                    auto offset = control.lfoOffset[(size_t) i];
+                    auto offset = control.sharedOffset[(size_t) i];
                     if (control.envelope >= 0)
                         offset += control.scale * envelopes[(size_t) control.envelope].level;
+                    else if (control.byVelocity)
+                        offset += control.scale * (gain - 1.0f);     // none for the hardest notes
                     return Modulation::applyOffset (target, control.setTo[(size_t) i], offset);
                 };
 
@@ -354,7 +356,7 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& control : controls.targets)
     {
         control.setTo.assign ((size_t) samplesPerBlock, 0.0f);
-        control.lfoOffset.assign ((size_t) samplesPerBlock, 0.0f);
+        control.sharedOffset.assign ((size_t) samplesPerBlock, 0.0f);
     }
 
     for (int osc = 0; osc < 2; ++osc)
@@ -382,7 +384,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         for (auto& control : controls.targets)
         {
             control.setTo.resize ((size_t) numSamples);
-            control.lfoOffset.resize ((size_t) numSamples);
+            control.sharedOffset.resize ((size_t) numSamples);
         }
 
         modulation.prepare (preparedSampleRate, numSamples);
@@ -405,22 +407,23 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     level2.setTargetValue (level2Param->load());
     volume.setTargetValue (volumeParam->load());
 
-    // Where each of the notes' own controls is set (the positions by the pad, say), and how far an LFO moves it: the
-    // two add, so moving across the pad with an LFO speeds the wavefront up, and against it slows it, or turns it
-    // back. An envelope on one is left to each note to run.
+    // Where each of the notes' own controls is set (the positions by the pad, say), and how far an LFO or MIDI
+    // controller moves it: the two add, so moving across the pad with an LFO speeds the wavefront up, and against it
+    // slows it, or turns it back. An envelope or velocity on one is left to each note to work out.
     std::array<juce::SmoothedValue<float>*, numVoiceTargets> setValues { &position1, &position2, &level1, &level2, &volume };
 
     for (int t = 0; t < numVoiceTargets; ++t)
     {
         auto& control = controls.targets[(size_t) t];
         control.envelope = modulation.getEnvelopeOf (t);
+        control.byVelocity = modulation.isMovedByVelocity (t);
         control.scale = modulation.getScale (t);
-        const auto byLfo = modulation.isMoved (t) && control.envelope < 0;
+        const auto shared = modulation.isMoved (t) && control.envelope < 0 && ! control.byVelocity;
 
         for (int i = 0; i < numSamples; ++i)
         {
             control.setTo[(size_t) i] = setValues[(size_t) t]->getNextValue();
-            control.lfoOffset[(size_t) i] = byLfo ? modulation.getOffset (t, i) : 0.0f;
+            control.sharedOffset[(size_t) i] = shared ? modulation.getOffset (t, i) : 0.0f;
         }
     }
 
