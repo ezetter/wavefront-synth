@@ -219,6 +219,9 @@ private:
     std::atomic<float>* volumeParam = nullptr;
     std::atomic<float>* granularityParam[2] {};
 
+    // In a saved sound, alongside the parameters: the curves of the drawn tables it plays.
+    inline static const juce::Identifier drawnTablesType { "DrawnTables" };
+
     struct EffectParams
     {
         std::atomic<float>* chorusOn, * chorusRate, * chorusDepth, * chorusDelay, * chorusFeedback, * chorusMix[2];

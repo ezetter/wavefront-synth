@@ -127,6 +127,39 @@ namespace
         const auto loaded = curvesOf (index);
         check (loaded.size() == 2 && loaded[0] == sineCurve && loaded[1] == squareCurve, "a drawn table wasn't saved and loaded again");
 
+        // Saved with a sound: the curves come back with it.
+        {
+            WavefrontsProcessor saver;
+            saver.setParameterValue (ParamIDs::shape1, (float) index);
+            juce::MemoryBlock state;
+            saver.getStateInformation (state);
+
+            const auto load = []  (const juce::MemoryBlock& block)
+            {
+                auto loader = std::make_unique<WavefrontsProcessor>();
+                loader->setStateInformation (block.getData(), (int) block.getSize());
+                return (int) loader->parameters.getRawParameterValue (ParamIDs::shape1)->load();
+            };
+
+            // On a machine without it, it goes back in its own slot.
+            deleteCustom (index);
+            check (load (state) == index && curvesOf (index) == std::vector<Curve> { sineCurve, squareCurve },
+                   "a sound didn't bring its drawn table back to its slot");
+
+            // Where the slot's since been drawn over, it comes back in a free slot, and the sound plays it there.
+            replaceCustom (index, { squareCurve, squareCurve });
+            const auto moved = load (state);
+            check (moved != index && isDrawn (moved) && curvesOf (moved) == std::vector<Curve> { sineCurve, squareCurve },
+                   "a sound whose drawn table was drawn over didn't get its own back");
+
+            // Loaded again, it finds that copy rather than making another.
+            const auto drawnBefore = tablesIn (category).size();
+            check (load (state) == moved && tablesIn (category).size() == drawnBefore, "loading a sound twice copied its table twice");
+
+            deleteCustom (moved);
+            replaceCustom (index, { sineCurve, squareCurve });
+        }
+
         // Sixteen at most.
         for (int i = 1; i < numCustom; ++i)
             addCustom ({ squareCurve, sineCurve });

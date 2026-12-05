@@ -1230,6 +1230,48 @@ void deleteCustom (int index)
         storeCustom (index, {});
 }
 
+int restoreCustom (int savedIndex, const std::vector<Curve>& curves)
+{
+    if (! isValid (curves))
+        return -1;
+
+    if (isCustom (savedIndex) && curvesOf (savedIndex) == curves)
+        return savedIndex;
+
+    for (int index = numBuiltIn(); index < numTables(); ++index)
+        if (curvesOf (index) == curves)
+            return index;
+
+    if (isCustom (savedIndex) && ! isDrawn (savedIndex))
+    {
+        storeCustom (savedIndex, curves);
+        return savedIndex;
+    }
+
+    return addCustom (curves);
+}
+
+juce::String curvesToText (const std::vector<Curve>& curves)
+{
+    return juce::MemoryBlock (curves.data(), curves.size() * sizeof (Curve)).toBase64Encoding();
+}
+
+std::vector<Curve> curvesFromText (const juce::String& text)
+{
+    juce::MemoryBlock data;
+    if (! data.fromBase64Encoding (text) || data.getSize() % sizeof (Curve) != 0)
+        return {};
+
+    std::vector<Curve> curves (data.getSize() / sizeof (Curve));
+    std::memcpy (curves.data(), data.getData(), data.getSize());
+
+    for (auto& curve : curves)
+        for (auto& value : curve)
+            value = std::isfinite (value) ? juce::jlimit (-1.0f, 1.0f, value) : 0.0f;
+
+    return isValid (curves) ? curves : std::vector<Curve>();
+}
+
 int levelFor (double frequency, double sampleRate) noexcept
 {
     const auto allowed = sampleRate * 0.5 / juce::jmax (1.0, frequency);

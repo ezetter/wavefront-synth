@@ -115,6 +115,15 @@ namespace Wavetables
     /** Deletes a drawn table: its slot goes silent and free to draw in again. */
     void deleteCustom (int index);
 
+    /** Brings back a drawn table a sound was saved with, and gives the index it's at now: the slot it was saved in,
+        if that holds the same curves or nothing; otherwise whichever slot already holds the same curves; otherwise
+        the first free slot. Gives -1 if it's nowhere and every slot's been drawn. */
+    int restoreCustom (int savedIndex, const std::vector<Curve>& curves);
+
+    /** Curves packed into text, for saving with a sound, and unpacked again (none if the text isn't curves). */
+    juce::String curvesToText (const std::vector<Curve>&);
+    std::vector<Curve> curvesFromText (const juce::String&);
+
     /** Counts changes to the custom tables, so a screen showing them can tell when to look again. */
     int customVersion();
 

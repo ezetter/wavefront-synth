@@ -630,6 +630,22 @@ void WavefrontsProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.removeChild (state.getChildWithName (Modulation::Engine::treeType), nullptr);
     state.appendChild (modulation.toValueTree(), nullptr);
 
+    // The curves of any drawn table the oscillators play, so the sound brings them with it.
+    state.removeChild (state.getChildWithName (drawnTablesType), nullptr);
+    juce::ValueTree drawn (drawnTablesType);
+
+    for (const auto* param : { shape1Param, shape2Param })
+    {
+        const auto index = (int) param->load();
+        if (Wavetables::isDrawn (index) && ! drawn.getChildWithProperty ("index", index).isValid())
+            drawn.appendChild (juce::ValueTree ("Table", { { "index", index },
+                                                           { "curves", Wavetables::curvesToText (Wavetables::curvesOf (index)) } }),
+                               nullptr);
+    }
+
+    if (drawn.getNumChildren() > 0)
+        state.appendChild (drawn, nullptr);
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -644,7 +660,22 @@ void WavefrontsProcessor::setStateInformation (const void* data, int sizeInBytes
             const auto moves = state.getChildWithName (Modulation::Engine::treeType);
             modulation.fromValueTree (moves);
             state.removeChild (moves, nullptr);
+            const auto drawn = state.getChildWithName (drawnTablesType);
+            state.removeChild (drawn, nullptr);
             parameters.replaceState (state);
+
+            // The drawn tables it was saved with come back: where they were if they can, or wherever they now are,
+            // with the oscillators that played them following.
+            for (const auto& table : drawn)
+            {
+                const auto saved = (int) table.getProperty ("index", -1);
+                const auto now = Wavetables::restoreCustom (saved, Wavetables::curvesFromText (table.getProperty ("curves").toString()));
+
+                if (now >= 0 && now != saved)
+                    for (const auto* id : { ParamIDs::shape1, ParamIDs::shape2 })
+                        if ((int) parameters.getRawParameterValue (id)->load() == saved)
+                            setParameterValue (id, (float) now);
+            }
         }
     }
 }
