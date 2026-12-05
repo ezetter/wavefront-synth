@@ -326,6 +326,64 @@ namespace
             check (lists == 1, "the saved sound has " + juce::String (lists) + " lists of what's moved");
         }
 
+        // Each note runs its own envelopes: a note held long enough for its envelope to close stays closed when
+        // another starts, so the new note sounds just as it would alone.
+        {
+            const auto newNote = [] (bool afterAnother)
+            {
+                WavefrontsProcessor processor;
+                processor.setParameterValue (ParamIDs::volume, 0.0f);
+                processor.prepareToPlay (48000.0, 512);
+                processor.modulation.setAssignment (volume, { envelopeSource (4), 1.0f, 0.0f, false });    // Env 5, a blip
+
+                juce::MidiBuffer first, second;
+                first.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+                second.addEvent (juce::MidiMessage::noteOn (1, 64, 0.8f), 0);
+                run (processor, 100, afterAnother ? first : juce::MidiBuffer());
+
+                juce::AudioBuffer<float> buffer (2, 512);
+                processor.processBlock (buffer, second);
+                return buffer;
+            };
+
+            const auto alone = newNote (false), withAnother = newNote (true);
+            float difference = 0.0f, peak = 0.0f;
+            for (int i = 0; i < 512; ++i)
+            {
+                difference = juce::jmax (difference, std::abs (alone.getSample (0, i) - withAnother.getSample (0, i)));
+                peak = juce::jmax (peak, std::abs (alone.getSample (0, i)));
+            }
+
+            check (peak > 0.001f, "Env 5 on the volume didn't let a note sound");
+            check (difference < 1.0e-5f, "a new note brought back a held note its envelope had closed, by " + juce::String (difference));
+        }
+
+        // An envelope on the volume sets how long a note lasts: Env 4 releases over 2 seconds, not the usual 0.35.
+        {
+            const auto loudnessAfterRelease = [] (bool withEnvelope)
+            {
+                WavefrontsProcessor processor;
+                processor.prepareToPlay (48000.0, 512);
+                if (withEnvelope)
+                    processor.modulation.setAssignment (volume, { envelopeSource (3), 0.3f, 0.0f, false });
+
+                juce::MidiBuffer on, off;
+                on.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+                off.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                run (processor, 300, on);      // past Env 4's attack and decay
+                run (processor, 94, off);      // a second after letting go
+
+                juce::AudioBuffer<float> buffer (2, 512);
+                juce::MidiBuffer none;
+                processor.processBlock (buffer, none);
+                return buffer.getMagnitude (0, 512);
+            };
+
+            const auto usual = loudnessAfterRelease (false), long_ = loudnessAfterRelease (true);
+            check (usual < 1.0e-5f, "a note was still at " + juce::String (usual) + " a second after it ended");
+            check (long_ > 1.0e-3f, "a note with Env 4 on the volume had faded to " + juce::String (long_) + " a second after it ended");
+        }
+
         std::cout << "Modulation: checked\n";
     }
 }

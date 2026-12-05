@@ -115,8 +115,12 @@ juce::String ModulationEditor::describe() const
     const auto way = assignment.inverted ? "down" : "up";
 
     if (Modulation::isEnvelope (assignment.source))
-        return name + " moves it " + way + " from where it's set, by " + percent (assignment.range)
-             + " of its travel at the envelope's peak, and back as it falls.";
+    {
+        const auto each = Modulation::isVoiceTarget (target) ? " for each note" : " with the newest note";
+        const auto lasting = Modulation::isLoudness (target) ? " Notes fade out over its release." : "";
+        return name + " moves it " + way + each + ", by " + percent (assignment.range)
+             + " of its travel at its peak, and back as it falls." + lasting;
+    }
 
     const auto unipolar = processor.parameters.getRawParameterValue (Modulation::Engine::lfoUnipolarID (assignment.source))->load() >= 0.5f;
 

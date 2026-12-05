@@ -90,18 +90,6 @@ std::optional<int> findTarget (const juce::String& parameterID)
     return std::nullopt;
 }
 
-float applyOffset (int target, float position, float offset) noexcept
-{
-    const auto moved = position + offset;
-
-    if (! isPosition (target))
-        return juce::jlimit (0.0f, 1.0f, moved);
-
-    // Folded back at either end, so it bounces off rather than sticking there.
-    auto folded = std::fmod (std::abs (moved), 2.0f);
-    return folded > 1.0f ? 2.0f - folded : folded;
-}
-
 juce::StringArray getShapeNames()
 {
     return { "Sine", "Triangle", "Saw", "Ramp", "Square", "S&H", "Random" };
@@ -206,8 +194,9 @@ void Engine::prepare (double newSampleRate, int maximumBlockSize)
 
 void Engine::noteStarted()
 {
+    // The newest note's envelopes start again from wherever they are, so what the notes share never jumps.
     for (auto& envelope : envelopes)
-        envelope.stage = 1;     // from wherever it is, so it never jumps
+        envelope.newest.start (false);
 
     for (auto& lfo : lfos)
     {
@@ -219,11 +208,12 @@ void Engine::noteStarted()
     }
 }
 
-void Engine::allNotesEnded()
+void Engine::newestNoteEnded()
 {
+    newestKey = -1;
+
     for (auto& envelope : envelopes)
-        if (envelope.stage == 1 || envelope.stage == 2)
-            envelope.stage = 3;
+        envelope.newest.release();
 }
 
 void Engine::runSources (int start, int end)
@@ -260,48 +250,12 @@ void Engine::runSources (int start, int end)
 
     for (int e = 0; e < numEnvelopes; ++e)
     {
-        auto& envelope = envelopes[(size_t) e];
-        const auto sustain = envelope.sustain->load();
-
-        // As EZ Wavetable's envelopes: the attack aims past the top so it rises nearly straight, then the decay and
-        // release fall away in curves, each over about the time it's set to.
-        const auto attackStep = 1.0f - std::exp (-dt * 1.466f / envelope.attack->load());
-        const auto decayFactor = std::exp (-dt * 5.0f / envelope.decay->load());
-        const auto releaseFactor = std::exp (-dt * 5.0f / envelope.release->load());
+        auto& newest = envelopes[(size_t) e].newest;
+        const auto& steps = envelopeSteps[(size_t) e];
         auto* values = sourceValues[(size_t) envelopeSource (e)].data();
 
         for (int i = start; i < end; ++i)
-        {
-            switch (envelope.stage)
-            {
-                case 1:
-                    envelope.level += (1.3f - envelope.level) * attackStep;
-                    if (envelope.level >= 1.0f)
-                    {
-                        envelope.level = 1.0f;
-                        envelope.stage = 2;
-                    }
-                    break;
-
-                case 2:
-                    envelope.level = sustain + (envelope.level - sustain) * decayFactor;
-                    break;
-
-                case 3:
-                    envelope.level *= releaseFactor;
-                    if (envelope.level < 0.0003f)
-                    {
-                        envelope.level = 0.0f;
-                        envelope.stage = 0;
-                    }
-                    break;
-
-                default:
-                    break;
-            }
-
-            values[i] = envelope.level;
-        }
+            values[i] = newest.tick (steps);
     }
 }
 
@@ -334,6 +288,19 @@ float Engine::lfoOutput (int lfo, int sample, float phaseShift) const noexcept
 
 void Engine::process (const juce::MidiBuffer& midi, int numSamples)
 {
+    // How each envelope moves this block, for the newest note's and every note's own.
+    const auto dt = (float) (1.0 / sampleRate);
+
+    for (int e = 0; e < numEnvelopes; ++e)
+    {
+        const auto& envelope = envelopes[(size_t) e];
+        auto& steps = envelopeSteps[(size_t) e];
+        steps.attackStep = 1.0f - std::exp (-dt * 1.466f / envelope.attack->load());
+        steps.decayFactor = std::exp (-dt * 5.0f / envelope.decay->load());
+        steps.releaseFactor = std::exp (-dt * 5.0f / envelope.release->load());
+        steps.sustain = envelope.sustain->load();
+    }
+
     int done = 0;
 
     for (const auto metadata : midi)
@@ -347,19 +314,17 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
 
         if (message.isNoteOn())
         {
-            heldKeys.set (key);
+            newestKey = (int) key;
             noteStarted();
         }
         else if (message.isNoteOff())
         {
-            heldKeys.reset (key);
-            if (heldKeys.none())
-                allNotesEnded();
+            if ((int) key == newestKey)
+                newestNoteEnded();
         }
         else if (message.isAllNotesOff() || message.isAllSoundOff())
         {
-            heldKeys.reset();
-            allNotesEnded();
+            newestNoteEnded();
         }
     }
 
@@ -370,6 +335,8 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
     {
         const auto assignment = getAssignment (t);
         moved[(size_t) t] = assignment.isActive() && numSamples > 0;
+        blockEnvelopes[(size_t) t] = isEnvelope (assignment.source) ? assignment.source - numLfos : -1;
+        blockScales[(size_t) t] = (assignment.inverted ? -1.0f : 1.0f) * assignment.range;
 
         if (! moved[(size_t) t])
         {
@@ -404,7 +371,7 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
             sourceShown[(size_t) s].store (sourceValues[(size_t) s][(size_t) numSamples - 1], std::memory_order_relaxed);
 
         for (int e = 0; e < numEnvelopes; ++e)
-            envelopeStageShown[(size_t) e].store (envelopes[(size_t) e].stage, std::memory_order_relaxed);
+            envelopeStageShown[(size_t) e].store (envelopes[(size_t) e].newest.stage, std::memory_order_relaxed);
     }
 }
 

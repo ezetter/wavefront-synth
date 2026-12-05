@@ -52,9 +52,15 @@ The screen has a card for each across the top, LFO 1 to 5, then Env 1 to 5, each
   - **Rate:** 0.02 to 30 Hz.
   - **Retrigger:** starts the wave again from the beginning with each note.
   - **Unipolar:** moves controls one way from where they're set, rather than either side.
-- **An envelope** moves what it moves one way from where it's set, with each note: up over its **Attack** (1 ms to 10 s), down over its **Decay** (5 ms to 10 s) to its **Sustain** level while keys are held, and back over its **Release** (5 ms to 10 s) once every key's let go. A new note starts its attack again from wherever it is.
+- **An envelope** runs separately for every note. It moves what it moves one way from where it's set: up over its **Attack** (1 ms to 10 s), down over its **Decay** (5 ms to 10 s) to its **Sustain** level while the note's key is held, and back over its **Release** (5 ms to 10 s) once it's let go.
 
-The LFOs and envelopes run once for the whole synth, not separately for each note. They move what every note shares: the positions, the levels, the volume and the effects. The notes' own loudness envelope stays as it was, so an envelope on the volume shapes the sound within each note but doesn't make it last longer.
+The LFOs run once for the whole synth, so every note moves together with them. The envelopes run per note:
+
+- **Each note's own controls** are the oscillators' positions, their levels and the volume. These follow that note's own envelope. In a chord played one note at a time, each note sweeps through its table from its own start, and a note whose envelope has closed stays closed when you play another.
+- **The effects** are shared by every note, so an envelope on an effect's dial follows the newest note's envelope. That restarts with each note played and lets go when that note is let go.
+- **How long a note lasts:** an envelope on an oscillator's level or the volume also sets this. Once the key is let go, that oscillator fades out over the envelope's release (the longest, if two are on it), rather than the usual third of a second. An oscillator with no envelope on its loudness keeps the usual fade.
+
+The Modulation screen's picture, and the rings on the dials, follow the newest note.
 
 **Giving one something to move.** Right-click (or Control-click) a dial to open its editor. To move an oscillator's position through its table, right-click any of that oscillator's tiles on the Oscillators screen. You can also use **Move a control...** at the foot of a panel's list. In the editor:
 

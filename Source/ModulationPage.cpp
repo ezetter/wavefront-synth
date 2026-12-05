@@ -616,8 +616,8 @@ void ModulationPage::paint (juce::Graphics& g)
     g.drawText (getSourceName (selected).toUpperCase(), titleArea, juce::Justification::centredLeft);
 
     const auto description = isEnvelope (selected)
-        ? "Moves controls one way from where they're set with each note: up over the attack, down to the sustain while "
-          "keys are held, and back over the release once every key's let go."
+        ? "Runs for each note on its own, moving controls one way from where they're set: up over the attack, down to "
+          "the sustain while the key's held, and back over the release once it's let go. The effects follow the newest note."
         : "Swings controls either side of where they're set (or one way, if Unipolar), all the time. With Retrigger, "
           "its wave starts again with each note.";
 

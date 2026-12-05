@@ -4,7 +4,6 @@
 
 #include <array>
 #include <atomic>
-#include <bitset>
 
 /** The LFOs and envelopes, and what each moves.
 
@@ -12,10 +11,12 @@
     EZ Synth: a control is moved by one of them at a time, by a range, either way (its polarity), and for an LFO, with
     its wave shifted by a phase for that control alone.
 
-    They run once for the whole synth, not separately for each note, so they can move what every note shares: the
-    oscillators' positions through their tables, their levels, the volume and the effects. An LFO runs all the time,
-    and with Retrigger on, starts its wave again with each note played. An envelope starts its attack with each note
-    played, from wherever it was, and lets go into its release once every key's been let go. */
+    An LFO runs once for the whole synth, all the time, and with Retrigger on, starts its wave again with each note
+    played. An envelope runs separately for every note: it starts its attack as the note starts, and lets go into its
+    release as the note's key is let go. What each note has of its own (the oscillators' positions through their
+    tables, their levels and the volume) follows that note's envelope; what the notes share (the effects) follows the
+    newest note's. An envelope on a level or the volume also sets how long a note lasts: the note fades out over that
+    envelope's release, rather than the usual quarter second or so. */
 namespace Modulation
 {
     inline constexpr int numLfos = 5;
@@ -53,7 +54,86 @@ namespace Modulation
     constexpr bool isPosition (int target) noexcept         { return target == position1 || target == position2; }
 
     /** Where a target set at a position along its travel, from 0 to 1, is moved to by an offset along it. */
-    float applyOffset (int target, float position, float offset) noexcept;
+    inline float applyOffset (int target, float position, float offset) noexcept
+    {
+        const auto moved = position + offset;
+
+        if (! isPosition (target))
+            return juce::jlimit (0.0f, 1.0f, moved);
+
+        // Folded back at either end, so it bounces off rather than sticking there.
+        const auto folded = std::fmod (std::abs (moved), 2.0f);
+        return folded > 1.0f ? 2.0f - folded : folded;
+    }
+
+    /** The targets each note has its own of, which a note's own envelopes move: the positions, the levels and the
+        volume, the first five targets. */
+    inline constexpr int numVoiceTargets = 5;
+    constexpr bool isVoiceTarget (int target) noexcept      { return target >= 0 && target < numVoiceTargets; }
+
+    /** Whether a target sets how loud a note is: an oscillator's level, or the volume. */
+    constexpr bool isLoudness (int target) noexcept         { return target == level1 || target == level2 || target == volume; }
+
+    /** How far an envelope moves each sample, at its settings, as EZ Wavetable's envelopes do: the attack aims past
+        the top so it rises nearly straight, then the decay and release fall away in curves, each over about the time
+        it's set to. */
+    struct EnvelopeSteps
+    {
+        float attackStep = 0.0f, decayFactor = 1.0f, releaseFactor = 1.0f, sustain = 0.0f;
+    };
+
+    /** An envelope as it runs through one note (or the newest note, for what the notes share). */
+    struct EnvelopeState
+    {
+        float level = 0.0f;
+        int stage = 0;          // 0 resting, 1 attack, 2 decay and sustain, 3 release
+
+        void start (bool fromNothing) noexcept
+        {
+            if (fromNothing)
+                level = 0.0f;
+            stage = 1;
+        }
+
+        void release() noexcept
+        {
+            if (stage == 1 || stage == 2)
+                stage = 3;
+        }
+
+        float tick (const EnvelopeSteps& steps) noexcept
+        {
+            switch (stage)
+            {
+                case 1:
+                    level += (1.3f - level) * steps.attackStep;
+                    if (level >= 1.0f)
+                    {
+                        level = 1.0f;
+                        stage = 2;
+                    }
+                    break;
+
+                case 2:
+                    level = steps.sustain + (level - steps.sustain) * steps.decayFactor;
+                    break;
+
+                case 3:
+                    level *= steps.releaseFactor;
+                    if (level < 0.0003f)
+                    {
+                        level = 0.0f;
+                        stage = 0;
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+
+            return level;
+        }
+    };
 
     // An LFO's waves, as EZ Wavetable has them.
     enum Shape { sine, triangle, saw, ramp, square, sampleAndHold, random, numShapes };
@@ -105,7 +185,20 @@ namespace Modulation
             return moved[(size_t) target] ? offsets[(size_t) target][(size_t) sample] : 0.0f;
         }
 
-        /** How far a target's moved at the end of the block just run. */
+        /** The envelope moving a target in the block just run, numbered from 0, or -1 if none does (an LFO might),
+            and how far it moves it at its peak, from -1 to 1. A note's own envelope moves a voice target; getOffset()
+            gives the newest note's. */
+        int getEnvelopeOf (int target) const noexcept           { return blockEnvelopes[(size_t) target]; }
+        float getScale (int target) const noexcept              { return blockScales[(size_t) target]; }
+
+        /** How each envelope moves each sample through the block just run, for the notes' own envelopes. */
+        const EnvelopeSteps& getEnvelopeSteps (int envelope) const noexcept   { return envelopeSteps[(size_t) envelope]; }
+
+        /** How long an envelope's release is set to, in seconds. */
+        float getReleaseSeconds (int envelope) const noexcept   { return envelopes[(size_t) envelope].release->load(); }
+
+        /** How far a target's moved at the end of the block just run (by the newest note's envelope, for one an
+            envelope moves). */
         float getOffsetAtEnd (int target) const noexcept       { return endOffsets[(size_t) target].load (std::memory_order_relaxed); }
 
         Assignment getAssignment (int target) const noexcept;
@@ -148,10 +241,10 @@ namespace Modulation
             std::atomic<float>* shape = nullptr, * rate = nullptr, * retrigger = nullptr, * unipolar = nullptr;
         };
 
+        /** An envelope's settings, and how it runs for the newest note, for what the notes share. */
         struct Envelope
         {
-            float level = 0.0f;
-            int stage = 0;          // 0 resting, 1 attack, 2 decay and sustain, 3 release
+            EnvelopeState newest;
             std::atomic<float>* attack = nullptr, * decay = nullptr, * sustain = nullptr, * release = nullptr;
         };
 
@@ -163,7 +256,7 @@ namespace Modulation
         };
 
         void noteStarted();
-        void allNotesEnded();
+        void newestNoteEnded();
         void runSources (int start, int end);
 
         /** Where an LFO's wave is for a control: its wave shifted by a phase, at a sample of the block. As a share of
@@ -176,7 +269,10 @@ namespace Modulation
         std::array<SharedAssignment, numTargets> assignments;
         std::atomic<int> version { 0 };
 
-        std::bitset<16 * 128> heldKeys;
+        int newestKey = -1;     // the newest note still held, as channel * 128 + note, or -1
+        std::array<EnvelopeSteps, numEnvelopes> envelopeSteps {};
+        std::array<int, numTargets> blockEnvelopes {};
+        std::array<float, numTargets> blockScales {};
 
         // The block just run: each LFO's phase and cycle, and each source's value, at every sample.
         std::array<std::vector<float>, numLfos> lfoPhases;

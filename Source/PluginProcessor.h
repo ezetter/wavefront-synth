@@ -47,10 +47,25 @@ namespace ParamIDs
     inline constexpr auto reverbMix2 = "reverbMix2";
 }
 
-/** Per-sample control values for one block, shared by every voice. */
+/** The controls for one block, shared by every voice, from which each voice works out its own positions and levels. */
 struct BlockControls
 {
-    std::vector<float> position1, position2, gain1, gain2;
+    /** One of the controls each note has its own of (Modulation's voice targets): where it's set, sample by sample,
+        how far an LFO moves it, and the envelope that moves it, if one does, which each note runs for itself. */
+    struct VoiceTarget
+    {
+        std::vector<float> setTo, lfoOffset;
+        int envelope = -1;
+        float scale = 0.0f;
+    };
+
+    std::array<VoiceTarget, Modulation::numVoiceTargets> targets;
+    std::array<Modulation::EnvelopeSteps, Modulation::numEnvelopes> envelopes {};
+
+    /** How fast each oscillator fades once its note's let go, each sample: over the release of the longest envelope
+        on its level or the volume, or the usual release if none. */
+    std::array<float, 2> releaseFactor { 1.0f, 1.0f };
+
     const Wavetables::Table* table1 = nullptr;
     const Wavetables::Table* table2 = nullptr;
 };
@@ -130,6 +145,7 @@ private:
     std::array<Reverb, 2> reverb;
     juce::AudioBuffer<float> effectsBuffer;
     double tempo = 120.0;
+    double preparedSampleRate = 44100.0;     // as prepareToPlay was given it, which a host might not set as the processor's own
 
     /** How long the delay waits, in milliseconds: its time, or its note at the tempo if it's synced. */
     float getDelayTime() const;

@@ -6,6 +6,7 @@ namespace
 {
     constexpr int numVoices = 16;
     constexpr float headroom = 0.25f;
+    constexpr float usualRelease = 0.35f;     // seconds, for an oscillator no envelope on its loudness sets
 
     juce::AudioParameterFloatAttributes asPercentage()
     {
@@ -32,13 +33,16 @@ namespace
     };
 
     /** One note: both oscillators reading their tables at the positions the controls give, sample by sample, each
-        into its own pair of channels (0 and 1 for oscillator 1, 2 and 3 for oscillator 2), for its own effects. */
+        into its own pair of channels (0 and 1 for oscillator 1, 2 and 3 for oscillator 2), for its own effects.
+        Each note runs the five envelopes for itself, from its start, and moves its own positions and levels with
+        them. Once its key's let go, each oscillator fades out over its own release (see BlockControls). */
     class Voice final : public juce::SynthesiserVoice
     {
     public:
         explicit Voice (const BlockControls& c) : controls (c)
         {
-            envelope.setParameters ({ 0.005f, 0.25f, 0.8f, 0.35f });
+            // The note's own loudness envelope; its release is the voice's own, so an envelope can set it.
+            envelope.setParameters ({ 0.005f, 0.25f, 0.8f, usualRelease });
         }
 
         bool canPlaySound (juce::SynthesiserSound* sound) override { return dynamic_cast<Sound*> (sound) != nullptr; }
@@ -50,14 +54,25 @@ namespace
             phase = 0.0;
             setBend (pitchWheel);
             envelope.setSampleRate (getSampleRate());
+            envelope.reset();
             envelope.noteOn();
+            releasing = false;
+            fades = { 1.0f, 1.0f };
+
+            for (auto& own : envelopes)
+                own.start (true);
         }
 
         void stopNote (float, bool allowTailOff) override
         {
             if (allowTailOff)
             {
-                envelope.noteOff();
+                // Held where it's got to, then faded out by each oscillator's release.
+                releasing = true;
+                heldLevel = lastLevel;
+
+                for (auto& own : envelopes)
+                    own.release();
             }
             else
             {
@@ -81,9 +96,36 @@ namespace
 
             for (int i = startSample; i < startSample + numSamples; ++i)
             {
-                const auto amount = gain * envelope.getNextSample();
-                const auto a = read (table1, controls.position1[(size_t) i]) * controls.gain1[(size_t) i] * amount;
-                const auto b = read (table2, controls.position2[(size_t) i]) * controls.gain2[(size_t) i] * amount;
+                // This note's envelopes, then its positions, levels and volume, each moved by its LFO or by this
+                // note's envelope.
+                for (size_t e = 0; e < envelopes.size(); ++e)
+                    envelopes[e].tick (controls.envelopes[e]);
+
+                const auto valueOf = [&] (int target)
+                {
+                    const auto& control = controls.targets[(size_t) target];
+                    auto offset = control.lfoOffset[(size_t) i];
+                    if (control.envelope >= 0)
+                        offset += control.scale * envelopes[(size_t) control.envelope].level;
+                    return Modulation::applyOffset (target, control.setTo[(size_t) i], offset);
+                };
+
+                const auto volume = valueOf (Modulation::volume);
+                const auto loudness = volume * volume * headroom * gain;
+
+                if (releasing)
+                {
+                    fades[0] *= controls.releaseFactor[0];
+                    fades[1] *= controls.releaseFactor[1];
+                }
+                else
+                {
+                    lastLevel = envelope.getNextSample();
+                }
+
+                const auto shape = releasing ? heldLevel : lastLevel;
+                const auto a = read (table1, valueOf (Modulation::position1)) * valueOf (Modulation::level1) * loudness * shape * fades[0];
+                const auto b = read (table2, valueOf (Modulation::position2)) * valueOf (Modulation::level2) * loudness * shape * fades[1];
 
                 channels[0][i] += a;
                 channels[1][i] += a;
@@ -94,8 +136,9 @@ namespace
                 if (phase >= 1.0)
                     phase -= 1.0;
 
-                if (! envelope.isActive())
+                if (releasing && fades[0] < 0.0003f && fades[1] < 0.0003f)
                 {
+                    envelope.reset();
                     clearCurrentNote();
                     break;
                 }
@@ -131,6 +174,10 @@ namespace
 
         const BlockControls& controls;
         juce::ADSR envelope;
+        std::array<Modulation::EnvelopeState, Modulation::numEnvelopes> envelopes;
+        bool releasing = false;
+        float lastLevel = 0.0f, heldLevel = 0.0f;
+        std::array<float, 2> fades { 1.0f, 1.0f };
         int noteNumber = 60;
         int level = 0;
         float gain = 0.0f;
@@ -292,6 +339,7 @@ bool WavefrontsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 
 void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    preparedSampleRate = sampleRate;
     synth.setCurrentPlaybackSampleRate (sampleRate);
 
     for (auto* value : { &position1, &position2, &level1, &level2, &volume })
@@ -303,8 +351,11 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     level2.setCurrentAndTargetValue (level2Param->load());
     volume.setCurrentAndTargetValue (volumeParam->load());
 
-    for (auto* list : { &controls.position1, &controls.position2, &controls.gain1, &controls.gain2 })
-        list->assign ((size_t) samplesPerBlock, 0.0f);
+    for (auto& control : controls.targets)
+    {
+        control.setTo.assign ((size_t) samplesPerBlock, 0.0f);
+        control.lfoOffset.assign ((size_t) samplesPerBlock, 0.0f);
+    }
 
     for (int osc = 0; osc < 2; ++osc)
     {
@@ -326,12 +377,15 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     // Notes from the on-screen keyboard join the incoming MIDI, and incoming notes light up its keys.
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
-    if ((size_t) numSamples > controls.position1.size())
+    if ((size_t) numSamples > controls.targets[0].setTo.size())
     {
-        for (auto* list : { &controls.position1, &controls.position2, &controls.gain1, &controls.gain2 })
-            list->resize ((size_t) numSamples);
+        for (auto& control : controls.targets)
+        {
+            control.setTo.resize ((size_t) numSamples);
+            control.lfoOffset.resize ((size_t) numSamples);
+        }
 
-        modulation.prepare (getSampleRate(), numSamples);
+        modulation.prepare (preparedSampleRate, numSamples);
     }
 
     // The LFOs and envelopes run through the block first, following its notes.
@@ -351,18 +405,38 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     level2.setTargetValue (level2Param->load());
     volume.setTargetValue (volumeParam->load());
 
-    for (int i = 0; i < numSamples; ++i)
-    {
-        // Where each is set (by the pad, say), moved by its LFO or envelope: the two add, so moving across the pad
-        // with an LFO speeds the wavefront up, and against it slows it, or turns it back.
-        controls.position1[(size_t) i] = applyOffset (Target::position1, position1.getNextValue(), modulation.getOffset (Target::position1, i));
-        controls.position2[(size_t) i] = applyOffset (Target::position2, position2.getNextValue(), modulation.getOffset (Target::position2, i));
+    // Where each of the notes' own controls is set (the positions by the pad, say), and how far an LFO moves it: the
+    // two add, so moving across the pad with an LFO speeds the wavefront up, and against it slows it, or turns it
+    // back. An envelope on one is left to each note to run.
+    std::array<juce::SmoothedValue<float>*, numVoiceTargets> setValues { &position1, &position2, &level1, &level2, &volume };
 
-        // Each oscillator at its own level, both under the volume.
-        const auto level = applyOffset (Target::volume, volume.getNextValue(), modulation.getOffset (Target::volume, i));
-        const auto amount = level * level * headroom;
-        controls.gain1[(size_t) i] = applyOffset (Target::level1, level1.getNextValue(), modulation.getOffset (Target::level1, i)) * amount;
-        controls.gain2[(size_t) i] = applyOffset (Target::level2, level2.getNextValue(), modulation.getOffset (Target::level2, i)) * amount;
+    for (int t = 0; t < numVoiceTargets; ++t)
+    {
+        auto& control = controls.targets[(size_t) t];
+        control.envelope = modulation.getEnvelopeOf (t);
+        control.scale = modulation.getScale (t);
+        const auto byLfo = modulation.isMoved (t) && control.envelope < 0;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            control.setTo[(size_t) i] = setValues[(size_t) t]->getNextValue();
+            control.lfoOffset[(size_t) i] = byLfo ? modulation.getOffset (t, i) : 0.0f;
+        }
+    }
+
+    for (int e = 0; e < numEnvelopes; ++e)
+        controls.envelopes[(size_t) e] = modulation.getEnvelopeSteps (e);
+
+    // Each oscillator fades out over the longest release of the envelopes on its level and the volume.
+    for (int osc = 0; osc < 2; ++osc)
+    {
+        auto release = 0.0f;
+
+        for (const auto target : { osc == 0 ? (int) Target::level1 : (int) Target::level2, (int) Target::volume })
+            if (const auto envelope = modulation.getEnvelopeOf (target); envelope >= 0)
+                release = juce::jmax (release, modulation.getReleaseSeconds (envelope));
+
+        controls.releaseFactor[(size_t) osc] = std::exp (-5.0f / ((release > 0.0f ? release : usualRelease) * (float) preparedSampleRate));
     }
 
     // The voices play each oscillator in stereo for the effects, whatever the output's channels.
@@ -412,7 +486,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 
     const auto peak = buffer.getMagnitude (0, numSamples);
-    const auto decay = std::pow (0.5f, (float) numSamples / (float) (getSampleRate() * 0.15));
+    const auto decay = std::pow (0.5f, (float) numSamples / (float) (preparedSampleRate * 0.15));
     outputLevel.store (juce::jmax (peak, outputLevel.load() * decay));
 }
 
