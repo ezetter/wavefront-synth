@@ -27,6 +27,7 @@ Play notes with:
 
 - **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
 - **Osc 1 Level, Osc 2 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
+- **Osc 1 Granularity, Osc 2 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
 - **Volume:** sets the output level.
 
 ### Effects
@@ -80,7 +81,7 @@ A dial that's being moved shows a ring, in the colour of what moves it (blue for
 
 ## The wavetables
 
-Each table holds 128 single-cycle frames that morph from one end to the other. Moving through a table's position crossfades smoothly between neighbouring frames.
+Each table holds 128 single-cycle frames that morph from one end to the other. Moving through a table's position crossfades smoothly between neighbouring frames, unless the oscillator's granularity is set to a number of steps (see Oscillators above).
 
 There are 83 tables in 8 categories. Most come from EZ Wavetable; the six marked ★ are Wavefronts' own.
 
@@ -130,7 +131,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, that each oscillator's effect mixes are its own, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -143,6 +144,7 @@ All of these can be automated from a host:
 | Osc 1 Position, Osc 2 Position | 0 – 1, through the table |
 | Osc 1 Level, Osc 2 Level | 0 – 100% |
 | Volume | 0 – 100% |
+| Osc 1 Granularity, Osc 2 Granularity | 8 – 128 steps, or Smooth |
 | Chorus On | on or off |
 | Chorus Rate | 0.05 – 10 Hz |
 | Chorus Depth | 0 – 100% |

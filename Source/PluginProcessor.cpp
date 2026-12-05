@@ -126,8 +126,8 @@ namespace
                 }
 
                 const auto shape = releasing ? heldLevel : lastLevel;
-                const auto a = read (table1, valueOf (Modulation::position1)) * valueOf (Modulation::level1) * loudness * shape * fades[0];
-                const auto b = read (table2, valueOf (Modulation::position2)) * valueOf (Modulation::level2) * loudness * shape * fades[1];
+                const auto a = read (table1, Granularity::snap (valueOf (Modulation::position1), controls.granularity[0])) * valueOf (Modulation::level1) * loudness * shape * fades[0];
+                const auto b = read (table2, Granularity::snap (valueOf (Modulation::position2), controls.granularity[1])) * valueOf (Modulation::level2) * loudness * shape * fades[1];
 
                 channels[0][i] += a;
                 channels[1][i] += a;
@@ -206,6 +206,8 @@ WavefrontsProcessor::WavefrontsProcessor()
     level1Param = parameters.getRawParameterValue (ParamIDs::level1);
     level2Param = parameters.getRawParameterValue (ParamIDs::level2);
     volumeParam = parameters.getRawParameterValue (ParamIDs::volume);
+    granularityParam[0] = parameters.getRawParameterValue (ParamIDs::granularity1);
+    granularityParam[1] = parameters.getRawParameterValue (ParamIDs::granularity2);
 
     const auto find = [this] (const char* id) { return parameters.getRawParameterValue (id); };
     fx = { find (ParamIDs::chorusOn), find (ParamIDs::chorusRate), find (ParamIDs::chorusDepth), find (ParamIDs::chorusDelay),
@@ -254,6 +256,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level1, 1 }, "Osc 1 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level2, 1 }, "Osc 2 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::volume, 1 }, "Volume", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
+
+    // Smooth is the top of each granularity's range, past 128 steps.
+    for (const auto osc : { 0, 1 })
+    {
+        const auto attributes = AudioParameterIntAttributes()
+            .withStringFromValueFunction ([] (int steps, int) { return steps >= Granularity::smooth ? String ("Smooth") : String (steps); })
+            .withValueFromStringFunction ([] (const String& text)
+            {
+                return text.containsIgnoreCase ("smooth") || text.trim().isEmpty() ? Granularity::smooth
+                                                                                     : jlimit (Granularity::fewest, Granularity::most, text.getIntValue());
+            });
+        layout.add (std::make_unique<AudioParameterInt> (ParameterID { osc == 0 ? ParamIDs::granularity1 : ParamIDs::granularity2, 1 },
+                                                         osc == 0 ? "Osc 1 Granularity" : "Osc 2 Granularity",
+                                                         Granularity::fewest, Granularity::smooth, Granularity::smooth, attributes));
+    }
 
     // The effects, as EZ Synth has them, each switched off to begin with, so the sound plays dry until it's switched on.
     {
@@ -401,6 +418,8 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     controls.table1 = playing1;
     controls.table2 = playing2;
+    for (const auto osc : { 0, 1 })
+        controls.granularity[(size_t) osc] = (int) granularityParam[osc]->load();
     position1.setTargetValue (position1Param->load());
     position2.setTargetValue (position2Param->load());
     level1.setTargetValue (level1Param->load());
@@ -508,6 +527,12 @@ float WavefrontsProcessor::valueOf (int target) const
     // Moved along the control's travel, as its dial turns, so a rate or a time moves evenly through its range.
     const auto* parameter = targetParameters[(size_t) target];
     return parameter->convertFrom0to1 (Modulation::applyOffset (target, parameter->convertTo0to1 (value), modulation.getOffsetAtEnd (target)));
+}
+
+float WavefrontsProcessor::getPlayedPosition (int osc) const
+{
+    return Granularity::snap (getMovedPosition (osc == 0 ? Modulation::position1 : Modulation::position2),
+                              (int) granularityParam[osc]->load());
 }
 
 float WavefrontsProcessor::getMovedPosition (int target) const

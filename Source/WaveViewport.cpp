@@ -159,8 +159,8 @@ void WaveViewport::timerCallback()
     lastTick = now;
 
     // Where each wavefront is playing: where the pointer put it, moved by any LFO or envelope on it.
-    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), processor.getMovedPosition (Modulation::position1), elapsed);
-    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), processor.getMovedPosition (Modulation::position2), elapsed);
+    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), processor.getPlayedPosition (0), elapsed);
+    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), processor.getPlayedPosition (1), elapsed);
 
     if (isShowing())
         repaint();
@@ -211,8 +211,8 @@ void WaveViewport::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
     const auto w = bounds.getWidth(), h = bounds.getHeight();
-    const auto p1 = processor.getMovedPosition (Modulation::position1);
-    const auto p2 = processor.getMovedPosition (Modulation::position2);
+    const auto p1 = processor.getPlayedPosition (0);
+    const auto p2 = processor.getPlayedPosition (1);
 
     g.setGradientFill (juce::ColourGradient (Look::background.brighter (0.06f), w * 0.5f, h * 0.45f,
                                              Look::background.darker (0.4f), 0.0f, 0.0f, true));

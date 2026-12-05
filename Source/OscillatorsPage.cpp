@@ -226,14 +226,55 @@ void ShapeGrid::resized()
     }
 }
 
+GranularitySlider::GranularitySlider (WavefrontsProcessor& p, int oscIndex)
+    : attachment (p.parameters, oscIndex == 0 ? ParamIDs::granularity1 : ParamIDs::granularity2, slider),
+      osc (oscIndex)
+{
+    const auto colour = Look::oscColour (osc, 0.5f);
+    slider.setSliderStyle (juce::Slider::LinearHorizontal);
+    slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+    slider.setDoubleClickReturnValue (true, (double) Granularity::smooth);
+    slider.setColour (juce::Slider::trackColourId, colour.withAlpha (0.7f));
+    slider.setColour (juce::Slider::backgroundColourId, Look::outline);
+    slider.setColour (juce::Slider::thumbColourId, colour);
+    slider.setColour (juce::Slider::textBoxTextColourId, Look::text);
+    slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    addAndMakeVisible (slider);
+}
+
+void GranularitySlider::paint (juce::Graphics& g)
+{
+    auto area = getLocalBounds();
+    auto caption = area.removeFromTop (20);
+    g.setColour (Look::dimText);
+    g.setFont (juce::FontOptions (13.0f));
+    g.drawText ("Osc " + juce::String (osc + 1) + " Granularity", caption, juce::Justification::centredLeft);
+
+    // What the ends mean, under the slider.
+    auto ends = area.removeFromBottom (16).withTrimmedRight (64);
+    g.setFont (juce::FontOptions (11.0f));
+    g.drawText ("8 steps", ends, juce::Justification::centredLeft);
+    g.drawText ("Smooth", ends, juce::Justification::centredRight);
+}
+
+void GranularitySlider::resized()
+{
+    auto area = getLocalBounds();
+    area.removeFromTop (20);
+    area.removeFromBottom (16);
+    slider.setBounds (area);
+}
+
 OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     : grid1 (p, 0),
       grid2 (p, 1),
       level1 (p.parameters, ParamIDs::level1, "Osc 1 Level", Look::oscColour (0, 0.5f)),
       level2 (p.parameters, ParamIDs::level2, "Osc 2 Level", Look::oscColour (1, 0.5f)),
-      volume (p.parameters, ParamIDs::volume, "Volume", Look::text)
+      volume (p.parameters, ParamIDs::volume, "Volume", Look::text),
+      granularity1 (p, 0),
+      granularity2 (p, 1)
 {
-    for (auto* child : std::initializer_list<juce::Component*> { &grid1, &grid2, &level1, &level2, &volume })
+    for (auto* child : std::initializer_list<juce::Component*> { &grid1, &grid2, &level1, &level2, &volume, &granularity1, &granularity2 })
         addAndMakeVisible (child);
 
     level1.setModulation (p, Modulation::level1);
@@ -268,4 +309,12 @@ void OscillatorsPage::resized()
     level1.setBounds (bottom.getX(), bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
     level2.setBounds (area.getX(), bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
     volume.setBounds (bottom.getRight() - Dial::preferredWidth, bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
+
+    // Each oscillator's granularity beside its level, centred on the dial.
+    const auto sliderArea = [&] (int fromX, int toX)
+    {
+        return juce::Rectangle<int> (fromX, bottom.getCentreY() - 34, juce::jmin (320, toX - fromX), 68);
+    };
+    granularity1.setBounds (sliderArea (level1.getRight() + 20, left.getRight()));
+    granularity2.setBounds (sliderArea (level2.getRight() + 20, volume.getX() - 30));
 }

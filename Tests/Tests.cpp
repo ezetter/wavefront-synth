@@ -192,6 +192,64 @@ namespace
         check (wet > 1.0e-4f, "oscillator 2's own reverb mix doesn't ring on");
     }
 
+    void checkGranularity()
+    {
+        // The steps spread evenly from the first frame to the last, and Smooth leaves the position alone.
+        check (juce::exactlyEqual (Granularity::snap (0.0f, 8), 0.0f) && juce::exactlyEqual (Granularity::snap (1.0f, 8), 1.0f),
+               "8 steps don't reach both ends of the table");
+        check (juce::exactlyEqual (Granularity::snap (0.3f, 8), 36.0f / 127.0f), "a position doesn't snap to its step's frame");
+        check (juce::exactlyEqual (Granularity::snap (0.3f, Granularity::smooth), 0.3f), "Smooth moves the position");
+
+        for (const auto steps : { 8, 13, 64, 128 })
+        {
+            int distinct = 0;
+            float last = -1.0f;
+
+            for (int i = 0; i <= 10000; ++i)
+                if (const auto at = Granularity::snap ((float) i / 10000.0f, steps); ! juce::exactlyEqual (at, last))
+                    ++distinct, last = at;
+
+            check (distinct == steps, juce::String (steps) + " steps play " + juce::String (distinct) + " frames");
+        }
+
+        // Playing: two positions inside one of 8 steps sound the same, but differ when smooth.
+        const auto playAt = [] (float position, int granularity)
+        {
+            WavefrontsProcessor processor;
+            processor.setParameterValue (ParamIDs::level2, 0.0f);
+            processor.setParameterValue (ParamIDs::position1, position);
+            processor.setParameterValue (ParamIDs::granularity1, (float) granularity);
+            processor.prepareToPlay (48000.0, 512);
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+            std::vector<float> samples;
+
+            for (int block = 0; block < 8; ++block)
+            {
+                processor.processBlock (buffer, midi);
+                midi.clear();
+                samples.insert (samples.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + 512);
+            }
+
+            return samples;
+        };
+
+        const auto difference = [] (const std::vector<float>& a, const std::vector<float>& b)
+        {
+            float most = 0.0f;
+            for (size_t i = 0; i < a.size(); ++i)
+                most = juce::jmax (most, std::abs (a[i] - b[i]));
+            return most;
+        };
+
+        const auto stepped = difference (playAt (0.26f, 8), playAt (0.37f, 8));
+        const auto smooth = difference (playAt (0.26f, Granularity::smooth), playAt (0.37f, Granularity::smooth));
+        check (stepped < 1.0e-6f, "two positions in one step sound different, by " + juce::String (stepped));
+        check (smooth > 1.0e-3f, "smooth positions sound the same");
+    }
+
     /** Plays silence through a processor for a number of blocks, with the MIDI given at the start of the first. */
     void run (WavefrontsProcessor& processor, int blocks, juce::MidiBuffer midi = {}, std::function<void()> afterEach = {})
     {
@@ -475,6 +533,7 @@ int main()
     checkPlaying();
     checkEffects();
     checkSeparateMixes();
+    checkGranularity();
     checkModulation();
     checkTables();
 

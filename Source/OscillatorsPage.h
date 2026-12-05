@@ -37,7 +37,23 @@ private:
     int shownCategory = 0;
 };
 
-/** The Oscillators screen: each oscillator's table and level, and the volume. */
+/** An oscillator's granularity: a slider from 8 steps through its table to 128, then Smooth at the far right, which
+    crossfades between frames. Double-click it to put it back to Smooth. */
+class GranularitySlider final : public juce::Component
+{
+public:
+    GranularitySlider (WavefrontsProcessor&, int osc);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    juce::Slider slider;
+    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
+    const int osc;
+};
+
+/** The Oscillators screen: each oscillator's table, level and granularity, and the volume. */
 class OscillatorsPage final : public juce::Component
 {
 public:
@@ -49,5 +65,6 @@ public:
 private:
     ShapeGrid grid1, grid2;
     Dial level1, level2, volume;
+    GranularitySlider granularity1, granularity2;
     int dividerY = 0;
 };

@@ -20,6 +20,8 @@ namespace ParamIDs
     inline constexpr auto level1 = "level1";
     inline constexpr auto level2 = "level2";
     inline constexpr auto volume = "volume";
+    inline constexpr auto granularity1 = "granularity1";
+    inline constexpr auto granularity2 = "granularity2";
 
     // The effects, which run in a chain, chorus, then delay, then reverb, each switched off to begin with. Each
     // oscillator goes through its own chain, so each effect has a mix for each oscillator.
@@ -47,6 +49,26 @@ namespace ParamIDs
     inline constexpr auto reverbMix2 = "reverbMix2";
 }
 
+/** How an oscillator moves through its table. Smooth (the most) crossfades between neighbouring frames, so a sweep
+    morphs. Any other setting, from 8 to 128, splits the table into that many steps, each playing one frame alone with
+    no crossfade, so a sweep jumps from frame to frame as it reaches each step. */
+namespace Granularity
+{
+    inline constexpr int fewest = 8, most = 128, smooth = most + 1;
+
+    /** Where in a table to play for a position (0 to 1): the position itself when smooth, otherwise exactly on the
+        frame of the step the position falls in, the steps evenly spread from the first frame to the last. */
+    inline float snap (float position, int steps) noexcept
+    {
+        if (steps >= smooth || steps < 2)
+            return position;
+
+        const auto step = juce::jlimit (0, steps - 1, (int) (juce::jlimit (0.0f, 1.0f, position) * (float) steps));
+        const auto frame = juce::roundToInt ((float) step * (float) (Wavetables::numFrames - 1) / (float) (steps - 1));
+        return (float) frame / (float) (Wavetables::numFrames - 1);
+    }
+}
+
 /** The controls for one block, shared by every voice, from which each voice works out its own positions and levels. */
 struct BlockControls
 {
@@ -70,6 +92,7 @@ struct BlockControls
 
     const Wavetables::Table* table1 = nullptr;
     const Wavetables::Table* table2 = nullptr;
+    std::array<int, 2> granularity { Granularity::smooth, Granularity::smooth };
 };
 
 class WavefrontsProcessor final : public juce::AudioProcessor
@@ -110,6 +133,10 @@ public:
     /** Where a target's been moved to along its travel, from 0 to 1, as of the last block played: where it's set,
         plus how far an LFO or envelope has moved it. */
     float getMovedPosition (int target) const;
+
+    /** Where an oscillator (0 or 1) is playing in its table, from 0 to 1: its moved position, snapped to a frame when
+        its granularity isn't smooth. */
+    float getPlayedPosition (int osc) const;
 
     /** How loud the output is, smoothed, for the visuals: 0 is silent. */
     float getOutputLevel() const noexcept                   { return outputLevel.load (std::memory_order_relaxed); }
@@ -186,6 +213,7 @@ private:
     std::atomic<float>* level1Param = nullptr;
     std::atomic<float>* level2Param = nullptr;
     std::atomic<float>* volumeParam = nullptr;
+    std::atomic<float>* granularityParam[2] {};
 
     struct EffectParams
     {
