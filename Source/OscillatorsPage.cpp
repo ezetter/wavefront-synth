@@ -111,6 +111,52 @@ private:
     const int category;
 };
 
+/** The tile at the end of the Custom category, that opens the drawer to draw a new table there. */
+class ShapeGrid::DrawTile final : public juce::Component
+{
+public:
+    explicit DrawTile (ShapeGrid& g) : grid (g)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setTitle ("Draw a wavetable");
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced (3.0f);
+        const auto full = Wavetables::tablesIn (Wavetables::categories().indexOf ("Custom")).size() >= Wavetables::numCustom;
+        const auto colour = Look::oscColour (grid.osc, 0.5f);
+
+        g.setColour (Look::panel.brighter (isMouseOver() && ! full ? 0.08f : 0.0f));
+        g.fillRoundedRectangle (bounds, 8.0f);
+        g.setColour ((full ? Look::outline : colour).withAlpha (0.8f));
+        const float dashes[] = { 5.0f, 4.0f };
+        juce::Path outline;
+        outline.addRoundedRectangle (bounds, 8.0f);
+        juce::PathStrokeType (1.2f).createDashedStroke (outline, outline, dashes, 2);
+        g.fillPath (outline);
+
+        auto area = bounds.reduced (8.0f).toNearestInt();
+        g.setFont (juce::FontOptions (30.0f));
+        g.drawText (full ? "-" : "+", area.removeFromTop (area.getHeight() * 2 / 3), juce::Justification::centredBottom);
+        g.setColour (full ? Look::dimText : Look::text);
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawFittedText (full ? "All 16 drawn" : "Draw a table", area, juce::Justification::centredTop, 1, 0.8f);
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override    { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override     { repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const auto full = Wavetables::tablesIn (Wavetables::categories().indexOf ("Custom")).size() >= Wavetables::numCustom;
+        if (e.mouseWasClicked() && ! full && grid.onDraw)
+            grid.onDraw (grid.osc);
+    }
+
+private:
+    ShapeGrid& grid;
+};
+
 ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
     : processor (p),
       osc (oscIndex),
@@ -129,6 +175,10 @@ ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
     for (int i = 0; i < Wavetables::numTables(); ++i)
         addChildComponent (tiles.add (new Tile (*this, i)));
 
+    drawTile = std::make_unique<DrawTile> (*this);
+    addChildComponent (*drawTile);
+    shownCustomVersion = Wavetables::customVersion();
+
     attachment.sendInitialUpdate();
     startTimerHz (10);
 }
@@ -137,6 +187,13 @@ ShapeGrid::~ShapeGrid() = default;
 
 void ShapeGrid::timerCallback()
 {
+    // A table drawn (from either oscillator) shows in Custom.
+    if (const auto version = Wavetables::customVersion(); version != shownCustomVersion)
+    {
+        shownCustomVersion = version;
+        showCategory (shownCategory);
+    }
+
     const auto assignment = processor.modulation.getAssignment (positionTarget());
 
     if (assignment != shownAssignment)
@@ -159,7 +216,9 @@ void ShapeGrid::showCategory (int category)
     shownCategory = category;
 
     for (int i = 0; i < tiles.size(); ++i)
-        tiles[i]->setVisible (Wavetables::categoryOf (i) == category);
+        tiles[i]->setVisible (Wavetables::categoryOf (i) == category && (! Wavetables::isCustom (i) || Wavetables::isDrawn (i)));
+
+    drawTile->setVisible (Wavetables::categories()[category] == "Custom");
 
     resized();
     repaint();
@@ -224,6 +283,9 @@ void ShapeGrid::resized()
         tile->setBounds (area.getX() + (place % columns) * tileWidth, area.getY() + (place / columns) * tileHeight, tileWidth, tileHeight);
         ++place;
     }
+
+    if (drawTile->isVisible())
+        drawTile->setBounds (area.getX() + (place % columns) * tileWidth, area.getY() + (place / columns) * tileHeight, tileWidth, tileHeight);
 }
 
 GranularitySlider::GranularitySlider (WavefrontsProcessor& p, int oscIndex)
@@ -277,6 +339,26 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     for (auto* child : std::initializer_list<juce::Component*> { &grid1, &grid2, &level1, &level2, &volume, &granularity1, &granularity2 })
         addAndMakeVisible (child);
 
+    // Drawing a table: the drawer covers the screen, and Done keeps the table and chooses it for the oscillator.
+    addChildComponent (drawer);
+    for (auto* grid : { &grid1, &grid2 })
+        grid->onDraw = [this] (int osc)
+        {
+            drawer.start (osc);
+            drawer.setVisible (true);
+            drawer.toFront (true);
+            drawer.grabKeyboardFocus();
+        };
+
+    drawer.onFinish = [this] (const std::vector<Wavetables::Curve>& curves)
+    {
+        if (! curves.empty())
+            if (const auto index = Wavetables::addCustom (curves); index >= 0)
+                (drawer.getOscillator() == 0 ? grid1 : grid2).select (index);
+
+        drawer.setVisible (false);
+    };
+
     level1.setModulation (p, Modulation::level1);
     level2.setModulation (p, Modulation::level2);
     volume.setModulation (p, Modulation::volume);
@@ -293,6 +375,8 @@ void OscillatorsPage::paint (juce::Graphics& g)
 
 void OscillatorsPage::resized()
 {
+    drawer.setBounds (getLocalBounds());
+
     auto area = getLocalBounds().reduced (20, 12);
 
     // Each oscillator's level under its tables, and the volume at the far right.

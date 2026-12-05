@@ -27,7 +27,14 @@ Play notes with:
 
 ### Oscillators
 
-- **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
+- **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital, Custom) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
+- **Drawing a wavetable:** the Custom tab holds the tables you've drawn, and ends with a **Draw a table** tile. Click it to open the drawer over the screen:
+  - The table is drawn as a few **curves**, each one cycle of a wave, spread evenly through the table: the first at its start, the last at its end. **Curves** sets how many, from 2 to 10 (4 to begin with).
+  - Each curve starts as a flat line across the middle of the frame. Drag across the frame to draw it; a fast stroke is joined up in straight lines. The two ends of a curve are one point, so the wave joins up as it cycles: drawing at either end moves the other with it.
+  - The arrows (or the left and right arrow keys) step from curve to curve, and the strip at the bottom shows every curve; click one to draw it. The curves either side of the one you're drawing show faintly behind it. **Flatten curve** puts the one shown back to a flat line.
+  - **Done** makes the table, crossfading from each curve to the next through the frames between them, adds it to Custom as Custom 1, Custom 2 and so on, and chooses it for the oscillator whose Draw tile you clicked. **Cancel** (or Escape) throws the drawing away.
+
+  There's room for 16 drawn tables. They're kept in `~/Library/Application Support/Wavefronts/CustomTables.xml`, so every sound and every instance of the synth can use them. A sound saved with a drawn table uses whatever's drawn in that slot on the machine it's loaded on.
 - **Osc 1 Level, Osc 2 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
 - **Osc 1 Granularity, Osc 2 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
 - **Volume:** sets the output level.
@@ -85,7 +92,7 @@ A dial that's being moved shows a ring, in the colour of what moves it (blue for
 
 Each table holds 128 single-cycle frames that morph from one end to the other. Moving through a table's position crossfades smoothly between neighbouring frames, unless the oscillator's granularity is set to a number of steps (see Oscillators above).
 
-There are 83 tables in 8 categories. Most come from EZ Wavetable; the six marked ★ are Wavefronts' own.
+There are 83 built-in tables in 8 categories, and up to 16 drawn ones in Custom. Most come from EZ Wavetable; the six marked ★ are Wavefronts' own.
 
 | Category | Tables |
 | --- | --- |
@@ -122,18 +129,19 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 
 | File | What it does |
 | --- | --- |
-| `Source/Wavetables.*` | Defines the 83 tables and their categories, and makes their band-limited frames |
+| `Source/Wavetables.*` | Defines the 83 built-in tables and their categories, makes their band-limited frames, and makes, keeps and loads the drawn ones |
 | `Source/PluginProcessor.*` | The parameters, the voices (16 at once), the levels and an effects chain for each oscillator |
 | `Source/Chorus.*`, `Source/Delay.*`, `Source/Reverb.*` | The effects, from EZ Synth |
 | `Source/PluginEditor.*` | The window, the tabs and the Play screen's layout |
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
-| `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles and level dials |
+| `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles, level dials and granularity sliders |
+| `Source/TableDrawer.*` | The drawer for drawing a new table |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
 | `Source/Controls.*` | The glowing dials and switches the screens share; a dial shows what moves it |
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, saving and loading a drawn one (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -142,7 +150,7 @@ All of these can be automated from a host:
 
 | Parameter | Range |
 | --- | --- |
-| Osc 1 Shape, Osc 2 Shape | one of the 83 tables |
+| Osc 1 Shape, Osc 2 Shape | one of the 83 built-in tables or Custom 1–16 |
 | Osc 1 Position, Osc 2 Position | 0 – 1, through the table |
 | Osc 1 Level, Osc 2 Level | 0 – 100% |
 | Volume | 0 – 100% |

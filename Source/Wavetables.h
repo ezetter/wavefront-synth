@@ -81,4 +81,36 @@ namespace Wavetables
 
     /** The band limit to play a note at this frequency with, at this sample rate, without aliasing. */
     int levelFor (double frequency, double sampleRate) noexcept;
+
+    //==================================================================================================================
+    /** Tables drawn by hand, kept in the Custom category, after every built-in table: Custom 1 to Custom 16. Each is
+        drawn as a few curves, each one cycle of a wave, spread evenly through the table from its first frame to its
+        last, and the frames between them crossfade from one curve to the next. A slot that hasn't been drawn yet is
+        silent and isn't shown. What's drawn is kept in a file, for every sound and every instance of the synth. */
+    constexpr int numCustom = 16;
+    constexpr int curvePoints = 256;                // points across one cycle of a drawn curve
+    constexpr int fewestCurves = 2, mostCurves = 10;
+
+    /** One drawn cycle, each point from -1 to 1. Point 0 is both ends of the cycle, so a wave always joins up. */
+    using Curve = std::array<float, curvePoints>;
+
+    /** The index of Custom 1, which is also how many built-in tables there are. */
+    int firstCustom();
+    bool isCustom (int index);
+
+    /** Whether a custom slot has been drawn. */
+    bool isDrawn (int index);
+
+    /** The curves a custom slot was drawn with, or none if it hasn't been. */
+    std::vector<Curve> curvesOf (int index);
+
+    /** Makes a table from curves (2 to 10) in the first custom slot not yet drawn, saves it, and gives its index,
+        or -1 if every slot's been drawn. */
+    int addCustom (const std::vector<Curve>& curves);
+
+    /** Counts changes to the custom tables, so a screen showing them can tell when to look again. */
+    int customVersion();
+
+    /** Keeps the custom tables in this file rather than the usual one (for the tests). Call before anything else. */
+    void useCustomFile (const juce::File&);
 }

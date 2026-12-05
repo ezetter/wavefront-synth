@@ -690,17 +690,162 @@ namespace
         };
     }
 
+    // The custom slots' recipes stand in for them in the list; each is made from its curves instead.
+    std::vector<Recipe> custom()
+    {
+        std::vector<Recipe> list;
+        for (int i = 0; i < numCustom; ++i)
+            list.push_back ({ "Custom " + juce::String (i + 1), "Custom", {}, {} });
+        return list;
+    }
+
+    std::vector<Recipe> builtIn()
+    {
+        std::vector<Recipe> all;
+        for (auto&& group : { classic(), sync(), shaper(), fm(), additive(), filtered(), vocal(), digital() })
+            all.insert (all.end(), group.begin(), group.end());
+        return all;
+    }
+
     const std::vector<Recipe>& recipes()
     {
         static const auto list = []
         {
-            std::vector<Recipe> all;
-            for (auto&& group : { classic(), sync(), shaper(), fm(), additive(), filtered(), vocal(), digital() })
-                all.insert (all.end(), group.begin(), group.end());
+            auto all = builtIn();
+            for (auto&& recipe : custom())
+                all.push_back (recipe);
             return all;
         }();
 
         return list;
+    }
+
+    int numBuiltIn()
+    {
+        static const auto count = (int) builtIn().size();
+        return count;
+    }
+
+    //==================================================================================================================
+    // The custom tables' curves, and the file they're kept in.
+
+    struct CustomStore
+    {
+        std::mutex lock;
+        juce::File file = defaultFile();
+
+        static juce::File defaultFile()
+        {
+            // On a Mac, in Application Support, alongside the standalone app's settings.
+            auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+           #if JUCE_MAC
+            folder = folder.getChildFile ("Application Support");
+           #endif
+            return folder.getChildFile ("Wavefronts").getChildFile ("CustomTables.xml");
+        }
+        bool loaded = false;
+        std::array<std::vector<Curve>, numCustom> curves;
+        std::atomic<int> version { 0 };
+
+        void loadIfNeeded()
+        {
+            if (std::exchange (loaded, true))
+                return;
+
+            if (const auto xml = juce::parseXML (file))
+            {
+                for (const auto* table : xml->getChildWithTagNameIterator ("Table"))
+                {
+                    const auto slot = table->getIntAttribute ("slot", -1);
+                    juce::MemoryBlock data;
+
+                    if (! juce::isPositiveAndBelow (slot, numCustom) || ! data.fromBase64Encoding (table->getAllSubText().trim()))
+                        continue;
+
+                    const auto count = (int) (data.getSize() / sizeof (Curve));
+                    if (count < fewestCurves || count > mostCurves)
+                        continue;
+
+                    auto& list = curves[(size_t) slot];
+                    list.resize ((size_t) count);
+                    std::memcpy (list.data(), data.getData(), (size_t) count * sizeof (Curve));
+
+                    for (auto& curve : list)
+                        for (auto& value : curve)
+                            value = std::isfinite (value) ? juce::jlimit (-1.0f, 1.0f, value) : 0.0f;
+                }
+            }
+        }
+
+        void save() const
+        {
+            juce::XmlElement xml ("CustomTables");
+
+            for (int slot = 0; slot < numCustom; ++slot)
+            {
+                const auto& list = curves[(size_t) slot];
+                if (list.empty())
+                    continue;
+
+                auto* table = xml.createNewChildElement ("Table");
+                table->setAttribute ("slot", slot);
+                table->setAttribute ("curves", (int) list.size());
+                table->addTextElement (juce::MemoryBlock (list.data(), list.size() * sizeof (Curve)).toBase64Encoding());
+            }
+
+            file.getParentDirectory().createDirectory();
+            xml.writeTo (file);
+        }
+    };
+
+    CustomStore& customStore()
+    {
+        static CustomStore store;
+        return store;
+    }
+
+    std::vector<Curve> storedCurves (int slot)
+    {
+        auto& store = customStore();
+        const std::lock_guard guard (store.lock);
+        store.loadIfNeeded();
+        return store.curves[(size_t) slot];
+    }
+
+    /** The recipe for a custom table: its curves, each read smoothly between its points, crossfading from one to
+        the next through the table. Undrawn, it's silent. */
+    Recipe customRecipe (int index)
+    {
+        auto drawn = storedCurves (index - numBuiltIn());
+        auto recipe = recipes()[(size_t) index];
+
+        recipe.wave = [curves = std::move (drawn)] (double t, double p)
+        {
+            if (curves.empty())
+                return 0.0;
+
+            const auto read = [p] (const Curve& curve)
+            {
+                const auto place = fract (p) * curvePoints;
+                const auto i = juce::jmin ((int) place, curvePoints - 1);
+                const auto between = place - i;
+                return mixd (curve[(size_t) i], curve[(size_t) ((i + 1) % curvePoints)], between);
+            };
+
+            const auto place = clamp01 (t) * (double) (curves.size() - 1);
+            const auto k = juce::jmin ((int) place, (int) curves.size() - 2);
+            return mixd (read (curves[(size_t) k]), read (curves[(size_t) k + 1]), place - k);
+        };
+
+        return recipe;
+    }
+
+    const Recipe& recipeAt (int index, Recipe& customHolder)
+    {
+        if (index >= numBuiltIn())
+            return customHolder = customRecipe (index);
+
+        return recipes()[(size_t) index];
     }
 
     //==================================================================================================================
@@ -870,8 +1015,8 @@ namespace
 
     struct Slot
     {
-        std::once_flag once;
-        std::unique_ptr<Table> owned;
+        std::mutex lock;
+        std::vector<std::unique_ptr<Table>> owned;      // a custom table drawn again keeps its old one, as a note may be playing it
         std::atomic<const Table*> table { nullptr };
     };
 
@@ -888,6 +1033,16 @@ namespace
         return list;
     }
 
+    void makePreviewFrame (const Recipe& recipe, int f, Scratch& scratch, float* out)
+    {
+        // Rough and quick: sampled coarsely, and kept to the first 127 harmonics.
+        const auto h = harmonicsOf (recipe, (double) f / (previewFrames - 1), 10, scratch);
+        synthesise (h, displayPoints, 127, scratch, out);
+
+        if (const auto peak = peakOf (out, displayPoints); peak > 1.0e-9f)
+            juce::FloatVectorOperations::multiply (out, 1.0f / peak, displayPoints);
+    }
+
     const std::vector<float>& previews()
     {
         static std::vector<float> data;
@@ -898,16 +1053,16 @@ namespace
             const auto& list = recipes();
             data.resize (list.size() * previewFrames * displayPoints);
 
+            std::vector<Recipe> custom;
+            for (int i = numBuiltIn(); i < (int) list.size(); ++i)
+                custom.push_back (customRecipe (i));
+
             // Rough and quick: sampled coarsely, and kept to the first 127 harmonics.
             parallelFor ((int) list.size() * previewFrames, [&] (int job, Scratch& scratch)
             {
-                const auto table = job / previewFrames, f = job % previewFrames;
-                const auto h = harmonicsOf (list[(size_t) table], (double) f / (previewFrames - 1), 10, scratch);
-                auto* out = data.data() + (size_t) job * displayPoints;
-                synthesise (h, displayPoints, 127, scratch, out);
-
-                if (const auto peak = peakOf (out, displayPoints); peak > 1.0e-9f)
-                    juce::FloatVectorOperations::multiply (out, 1.0f / peak, displayPoints);
+                const auto table = job / previewFrames;
+                const auto& recipe = table < numBuiltIn() ? list[(size_t) table] : custom[(size_t) (table - numBuiltIn())];
+                makePreviewFrame (recipe, job % previewFrames, scratch, data.data() + (size_t) job * displayPoints);
             });
         });
 
@@ -952,7 +1107,7 @@ juce::Array<int> tablesIn (int category)
 {
     juce::Array<int> result;
     for (int i = 0; i < numTables(); ++i)
-        if (categoryOf (i) == category)
+        if (categoryOf (i) == category && (! isCustom (i) || isDrawn (i)))
             result.add (i);
     return result;
 }
@@ -962,11 +1117,17 @@ const Table& get (int index)
     index = clampIndex (index);
     auto& slot = *slots()[(size_t) index];
 
-    std::call_once (slot.once, [&]
+    if (const auto* table = slot.table.load (std::memory_order_acquire))
+        return *table;
+
+    const std::lock_guard guard (slot.lock);
+
+    if (slot.owned.empty())
     {
-        slot.owned = make (recipes()[(size_t) index]);
-        slot.table.store (slot.owned.get(), std::memory_order_release);
-    });
+        Recipe holder;
+        slot.owned.push_back (make (recipeAt (index, holder)));
+        slot.table.store (slot.owned.back().get(), std::memory_order_release);
+    }
 
     return *slot.table.load (std::memory_order_acquire);
 }
@@ -979,6 +1140,66 @@ const Table* tryGet (int index) noexcept
 Frames preview (int index)
 {
     return { previews().data() + (size_t) clampIndex (index) * previewFrames * displayPoints, previewFrames };
+}
+
+int firstCustom()                               { return numBuiltIn(); }
+bool isCustom (int index)                       { return index >= numBuiltIn() && index < numTables(); }
+bool isDrawn (int index)                        { return isCustom (index) && ! storedCurves (index - numBuiltIn()).empty(); }
+std::vector<Curve> curvesOf (int index)         { return isCustom (index) ? storedCurves (index - numBuiltIn()) : std::vector<Curve>(); }
+int customVersion()                             { return customStore().version.load(); }
+
+void useCustomFile (const juce::File& file)
+{
+    auto& store = customStore();
+    const std::lock_guard guard (store.lock);
+    store.file = file;
+    store.loaded = false;
+    for (auto& list : store.curves)
+        list.clear();
+}
+
+int addCustom (const std::vector<Curve>& curves)
+{
+    if (curves.size() < (size_t) fewestCurves || curves.size() > (size_t) mostCurves)
+        return -1;
+
+    int slotNumber = -1;
+    {
+        auto& store = customStore();
+        const std::lock_guard guard (store.lock);
+        store.loadIfNeeded();
+
+        for (int i = 0; i < numCustom && slotNumber < 0; ++i)
+            if (store.curves[(size_t) i].empty())
+                slotNumber = i;
+
+        if (slotNumber < 0)
+            return -1;
+
+        store.curves[(size_t) slotNumber] = curves;
+        store.save();
+    }
+
+    // Its table, made now, takes the place of any made while it was silent.
+    const auto index = numBuiltIn() + slotNumber;
+    auto table = make (customRecipe (index));
+    auto& slot = *slots()[(size_t) index];
+    {
+        const std::lock_guard guard (slot.lock);
+        slot.owned.push_back (std::move (table));
+        slot.table.store (slot.owned.back().get(), std::memory_order_release);
+    }
+
+    // And its preview.
+    auto& data = const_cast<std::vector<float>&> (previews());
+    const auto recipe = customRecipe (index);
+    parallelFor (previewFrames, [&] (int f, Scratch& scratch)
+    {
+        makePreviewFrame (recipe, f, scratch, data.data() + ((size_t) index * previewFrames + (size_t) f) * displayPoints);
+    });
+
+    ++customStore().version;
+    return index;
 }
 
 int levelFor (double frequency, double sampleRate) noexcept

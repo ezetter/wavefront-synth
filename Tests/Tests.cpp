@@ -74,8 +74,54 @@ namespace
             }
         }
 
-        std::cout << Wavetables::numTables() << " tables in " << Wavetables::categories().size() << " categories; slowest to make: "
+        std::cout << Wavetables::firstCustom() << " built-in tables in " << Wavetables::categories().size() - 1 << " categories; slowest to make: "
                   << slowestName << ", " << juce::roundToInt (slowest) << " ms\n";
+    }
+
+    void checkCustom (const juce::File& file)
+    {
+        using namespace Wavetables;
+        const auto category = categories().indexOf ("Custom");
+        check (category >= 0 && tablesIn (category).isEmpty(), "the Custom category isn't there, or isn't empty to begin with");
+
+        // A sine drawn first and a square drawn last.
+        Curve sineCurve {}, squareCurve {};
+        for (int i = 0; i < curvePoints; ++i)
+        {
+            sineCurve[(size_t) i] = (float) std::sin (juce::MathConstants<double>::twoPi * i / curvePoints);
+            squareCurve[(size_t) i] = i < curvePoints / 2 ? 0.8f : -0.8f;
+        }
+
+        const auto index = addCustom ({ sineCurve, squareCurve });
+        check (index == firstCustom() && isDrawn (index), "a drawn table didn't go in Custom 1");
+        check (tablesIn (category) == juce::Array<int> { index }, "Custom doesn't show just the drawn table");
+
+        // The first frame's a sine (nothing past its fundamental) and the last's a square (strong odd harmonics):
+        // compare how far each strays from a pure sine.
+        const auto& table = get (index);
+        const auto straysFromSine = [&] (int frame)
+        {
+            const auto* samples = table.frame (0, frame);
+            float most = 0.0f;
+            for (int i = 0; i < frameSize; ++i)
+                most = juce::jmax (most, std::abs (samples[i] - (float) std::sin (juce::MathConstants<double>::twoPi * i / frameSize)));
+            return most;
+        };
+        check (straysFromSine (0) < 0.02f, "the first frame isn't the first curve drawn: " + juce::String (straysFromSine (0)));
+        check (straysFromSine (numFrames - 1) > 0.2f, "the last frame is still a sine");
+        check (straysFromSine (numFrames / 2) > straysFromSine (0) && straysFromSine (numFrames / 2) < straysFromSine (numFrames - 1),
+               "the middle frames don't crossfade between the curves");
+
+        // Kept in the file, and loaded from it again.
+        useCustomFile (file);
+        const auto loaded = curvesOf (index);
+        check (loaded.size() == 2 && loaded[0] == sineCurve && loaded[1] == squareCurve, "a drawn table wasn't saved and loaded again");
+
+        // Sixteen at most.
+        for (int i = 1; i < numCustom; ++i)
+            addCustom ({ squareCurve, sineCurve });
+        check (addCustom ({ sineCurve, sineCurve }) == -1, "a 17th table went somewhere");
+        check (tablesIn (category).size() == numCustom, "not every drawn table shows");
     }
 
     /** The synth plays a note from a newly chosen table once it has been made, without the audio waiting for it. */
@@ -551,12 +597,17 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI juce;
 
+    // The tests' own custom tables, never the ones drawn in the app.
+    const juce::TemporaryFile customFile (".xml");
+    Wavetables::useCustomFile (customFile.getFile());
+
     checkPlaying();
     checkEffects();
     checkSeparateMixes();
     checkGranularity();
     checkModulation();
     checkTables();
+    checkCustom (customFile.getFile());
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");
     return failures == 0 ? 0 : 1;

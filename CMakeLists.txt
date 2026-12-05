@@ -48,7 +48,8 @@ target_sources(Wavefronts
         Source/Reverb.cpp
         Source/Modulation.cpp
         Source/ModulationEditor.cpp
-        Source/ModulationPage.cpp)
+        Source/ModulationPage.cpp
+        Source/TableDrawer.cpp)
 
 target_compile_definitions(Wavefronts
     PUBLIC

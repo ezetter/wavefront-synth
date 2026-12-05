@@ -2,6 +2,7 @@
 
 #include "Controls.h"
 #include "PluginProcessor.h"
+#include "TableDrawer.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -14,14 +15,19 @@ public:
     ShapeGrid (WavefrontsProcessor&, int osc);
     ~ShapeGrid() override;
 
+    /** Called when the Custom category's Draw tile is clicked, to draw a new table for this oscillator. */
+    std::function<void (int osc)> onDraw;
+
+    /** Chooses a table, and shows its category. */
+    void select (int index);
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     class Tile;
     class CategoryTab;
-
-    void select (int index);
+    class DrawTile;
     void showCategory (int category);
     void timerCallback() override;
     int positionTarget() const noexcept     { return osc == 0 ? Modulation::position1 : Modulation::position2; }
@@ -32,6 +38,8 @@ private:
     const juce::String parameterID;
     juce::OwnedArray<Tile> tiles;               // one for every table, shown when its category is
     juce::OwnedArray<CategoryTab> tabs;
+    std::unique_ptr<DrawTile> drawTile;         // last in the Custom category
+    int shownCustomVersion = 0;
     juce::ParameterAttachment attachment;
     int selected = 0;
     int shownCategory = 0;
@@ -53,7 +61,8 @@ private:
     const int osc;
 };
 
-/** The Oscillators screen: each oscillator's table, level and granularity, and the volume. */
+/** The Oscillators screen: each oscillator's table, level and granularity, and the volume. Drawing a new table opens
+    the drawer over all of it. */
 class OscillatorsPage final : public juce::Component
 {
 public:
@@ -66,5 +75,6 @@ private:
     ShapeGrid grid1, grid2;
     Dial level1, level2, volume;
     GranularitySlider granularity1, granularity2;
+    TableDrawer drawer;
     int dividerY = 0;
 };
