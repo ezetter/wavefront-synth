@@ -8,7 +8,7 @@
 class ShapeGrid final : public juce::Component
 {
 public:
-    ShapeGrid (CrosswaveProcessor&, int osc);
+    ShapeGrid (WavefrontsProcessor&, int osc);
     ~ShapeGrid() override;
 
     void paint (juce::Graphics&) override;
@@ -30,7 +30,7 @@ private:
 class SetupPage final : public juce::Component
 {
 public:
-    explicit SetupPage (CrosswaveProcessor&);
+    explicit SetupPage (WavefrontsProcessor&);
 
     void paint (juce::Graphics&) override;
     void resized() override;

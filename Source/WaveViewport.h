@@ -54,7 +54,7 @@ namespace Look
 class WaveViewport final : public juce::Component, private juce::Timer
 {
 public:
-    explicit WaveViewport (CrosswaveProcessor&);
+    explicit WaveViewport (WavefrontsProcessor&);
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -67,7 +67,7 @@ private:
     void drawPositionGuides (juce::Graphics&, float position1, float position2);
     void drawLabels (juce::Graphics&, float position1, float position2);
 
-    CrosswaveProcessor& processor;
+    WavefrontsProcessor& processor;
     juce::RangedAudioParameter* shape1;
     juce::RangedAudioParameter* shape2;
     juce::RangedAudioParameter* position1;

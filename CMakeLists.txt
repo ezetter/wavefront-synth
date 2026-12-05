@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 
-project(Crosswave VERSION 0.1.0)
+project(Wavefronts VERSION 0.1.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,26 +15,26 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 # One codebase, two products: a standalone app and a VST3 instrument.
-juce_add_plugin(Crosswave
-    PRODUCT_NAME "Crosswave"
+juce_add_plugin(Wavefronts
+    PRODUCT_NAME "Wavefronts"
     COMPANY_NAME "EZ Synth"
-    BUNDLE_ID "com.ez-synth.crosswave"
+    BUNDLE_ID "com.ez-synth.wavefronts"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     PLUGIN_MANUFACTURER_CODE Ezsy
-    PLUGIN_CODE Xwav
+    PLUGIN_CODE Wvft
     FORMATS Standalone VST3
     VST3_CATEGORIES Instrument Synth
     COPY_PLUGIN_AFTER_BUILD TRUE)
 
 # Our own standalone app: JUCE's, but it plays from every MIDI device as soon as it's plugged in.
-target_sources(Crosswave_Standalone PRIVATE Source/StandaloneApp.cpp)
-target_compile_definitions(Crosswave_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+target_sources(Wavefronts_Standalone PRIVATE Source/StandaloneApp.cpp)
+target_compile_definitions(Wavefronts_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
 
-target_sources(Crosswave
+target_sources(Wavefronts
     PRIVATE
         Source/Wavetables.cpp
         Source/PluginProcessor.cpp
@@ -42,13 +42,13 @@ target_sources(Crosswave
         Source/WaveViewport.cpp
         Source/SetupPage.cpp)
 
-target_compile_definitions(Crosswave
+target_compile_definitions(Wavefronts
     PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0)
 
-target_link_libraries(Crosswave
+target_link_libraries(Wavefronts
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
@@ -58,6 +58,6 @@ target_link_libraries(Crosswave
         juce::juce_recommended_warning_flags)
 
 # The linker signs only the app's executable. Sign the whole bundle so macOS sees it intact.
-add_custom_command(TARGET Crosswave_Standalone POST_BUILD
-    COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:Crosswave_Standalone>"
+add_custom_command(TARGET Wavefronts_Standalone POST_BUILD
+    COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:Wavefronts_Standalone>"
     VERBATIM)

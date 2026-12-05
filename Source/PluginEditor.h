@@ -10,7 +10,7 @@
 class PlayPage final : public juce::Component
 {
 public:
-    explicit PlayPage (CrosswaveProcessor&);
+    explicit PlayPage (WavefrontsProcessor&);
 
     void resized() override;
     juce::MidiKeyboardComponent& getKeyboard() noexcept   { return keyboard; }
@@ -20,11 +20,11 @@ private:
     juce::MidiKeyboardComponent keyboard;
 };
 
-class CrosswaveEditor final : public juce::AudioProcessorEditor
+class WavefrontsEditor final : public juce::AudioProcessorEditor
 {
 public:
-    explicit CrosswaveEditor (CrosswaveProcessor&);
-    ~CrosswaveEditor() override;
+    explicit WavefrontsEditor (WavefrontsProcessor&);
+    ~WavefrontsEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;

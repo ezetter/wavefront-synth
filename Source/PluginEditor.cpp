@@ -7,7 +7,7 @@ namespace
     constexpr int lowestKey = 36, highestKey = 96;   // C2 to C7
 }
 
-PlayPage::PlayPage (CrosswaveProcessor& p)
+PlayPage::PlayPage (WavefrontsProcessor& p)
     : viewport (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
@@ -36,7 +36,7 @@ void PlayPage::resized()
     keyboard.setKeyWidth ((float) getWidth() / (float) whiteKeys);
 }
 
-CrosswaveEditor::CrosswaveEditor (CrosswaveProcessor& p)
+WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
     : AudioProcessorEditor (p),
       playPage (p),
       setupPage (p)
@@ -70,12 +70,12 @@ CrosswaveEditor::CrosswaveEditor (CrosswaveProcessor& p)
     setSize (1100, 720);
 }
 
-CrosswaveEditor::~CrosswaveEditor()
+WavefrontsEditor::~WavefrontsEditor()
 {
     setLookAndFeel (nullptr);
 }
 
-void CrosswaveEditor::showPage (bool play)
+void WavefrontsEditor::showPage (bool play)
 {
     playPage.setVisible (play);
     setupPage.setVisible (! play);
@@ -87,7 +87,7 @@ void CrosswaveEditor::showPage (bool play)
         playPage.getKeyboard().grabKeyboardFocus();
 }
 
-void CrosswaveEditor::paint (juce::Graphics& g)
+void WavefrontsEditor::paint (juce::Graphics& g)
 {
     auto header = getLocalBounds().removeFromTop (headerHeight);
     g.setColour (Look::panel);
@@ -98,11 +98,11 @@ void CrosswaveEditor::paint (juce::Graphics& g)
     auto title = header.reduced (18, 0);
     g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
     g.setGradientFill (juce::ColourGradient (Look::oscColour (0, 0.2f), (float) title.getX(), 0.0f,
-                                             Look::oscColour (1, 0.6f), (float) title.getX() + 130.0f, 0.0f, false));
-    g.drawText ("CROSSWAVE", title, juce::Justification::centredLeft);
+                                             Look::oscColour (1, 0.6f), (float) title.getX() + 150.0f, 0.0f, false));
+    g.drawText ("WAVEFRONTS", title, juce::Justification::centredLeft);
 }
 
-void CrosswaveEditor::resized()
+void WavefrontsEditor::resized()
 {
     auto area = getLocalBounds();
     auto header = area.removeFromTop (headerHeight);

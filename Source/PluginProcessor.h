@@ -22,11 +22,11 @@ struct BlockControls
     int shape1 = 0, shape2 = 0;
 };
 
-class CrosswaveProcessor final : public juce::AudioProcessor
+class WavefrontsProcessor final : public juce::AudioProcessor
 {
 public:
-    CrosswaveProcessor();
-    ~CrosswaveProcessor() override = default;
+    WavefrontsProcessor();
+    ~WavefrontsProcessor() override = default;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -75,5 +75,5 @@ private:
     std::atomic<float>* mixParam = nullptr;
     std::atomic<float>* volumeParam = nullptr;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CrosswaveProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WavefrontsProcessor)
 };

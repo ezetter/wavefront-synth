@@ -49,7 +49,7 @@ private:
     const int index;
 };
 
-ShapeGrid::ShapeGrid (CrosswaveProcessor& p, int oscIndex)
+ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
     : osc (oscIndex),
       parameterID (oscIndex == 0 ? ParamIDs::shape1 : ParamIDs::shape2),
       attachment (*p.parameters.getParameter (parameterID),
@@ -100,7 +100,7 @@ void ShapeGrid::resized()
         tiles[i]->setBounds (area.getX() + (i % columns) * tileWidth, area.getY() + (i / columns) * tileHeight, tileWidth, tileHeight);
 }
 
-SetupPage::SetupPage (CrosswaveProcessor& p)
+SetupPage::SetupPage (WavefrontsProcessor& p)
     : grid1 (p, 0),
       grid2 (p, 1),
       mixAttachment (p.parameters, ParamIDs::mix, mix),

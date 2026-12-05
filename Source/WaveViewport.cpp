@@ -128,7 +128,7 @@ void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Project
 }
 }
 
-WaveViewport::WaveViewport (CrosswaveProcessor& p)
+WaveViewport::WaveViewport (WavefrontsProcessor& p)
     : processor (p),
       shape1 (p.parameters.getParameter (ParamIDs::shape1)),
       shape2 (p.parameters.getParameter (ParamIDs::shape2)),

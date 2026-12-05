@@ -115,9 +115,9 @@ namespace
     };
 }
 
-CrosswaveProcessor::CrosswaveProcessor()
+WavefrontsProcessor::WavefrontsProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters (*this, nullptr, "Crosswave", createLayout())
+      parameters (*this, nullptr, "Wavefronts", createLayout())
 {
     Wavetables::prepareAll();
 
@@ -134,7 +134,7 @@ CrosswaveProcessor::CrosswaveProcessor()
     synth.addSound (new Sound());
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout CrosswaveProcessor::createLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createLayout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
@@ -149,13 +149,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout CrosswaveProcessor::createLa
     return layout;
 }
 
-bool CrosswaveProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool WavefrontsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto& out = layouts.getMainOutputChannelSet();
     return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
 }
 
-void CrosswaveProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     synth.setCurrentPlaybackSampleRate (sampleRate);
 
@@ -171,7 +171,7 @@ void CrosswaveProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         list->assign ((size_t) samplesPerBlock, 0.0f);
 }
 
-void CrosswaveProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const auto numSamples = buffer.getNumSamples();
@@ -211,31 +211,31 @@ void CrosswaveProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     outputLevel.store (juce::jmax (peak, outputLevel.load() * decay));
 }
 
-void CrosswaveProcessor::setParameterValue (const juce::String& id, float value)
+void WavefrontsProcessor::setParameterValue (const juce::String& id, float value)
 {
     if (auto* parameter = parameters.getParameter (id))
         parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
 }
 
-void CrosswaveProcessor::getStateInformation (juce::MemoryBlock& destData)
+void WavefrontsProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     if (auto xml = parameters.copyState().createXml())
         copyXmlToBinary (*xml, destData);
 }
 
-void CrosswaveProcessor::setStateInformation (const void* data, int sizeInBytes)
+void WavefrontsProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (parameters.state.getType()))
             parameters.replaceState (juce::ValueTree::fromXml (*xml));
 }
 
-juce::AudioProcessorEditor* CrosswaveProcessor::createEditor()
+juce::AudioProcessorEditor* WavefrontsProcessor::createEditor()
 {
-    return new CrosswaveEditor (*this);
+    return new WavefrontsEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new CrosswaveProcessor();
+    return new WavefrontsProcessor();
 }

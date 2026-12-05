@@ -1,4 +1,4 @@
-// Crosswave's standalone app, which only the standalone build includes. It's JUCE's own standalone app, except that it
+// Wavefronts's standalone app, which only the standalone build includes. It's JUCE's own standalone app, except that it
 // plays from every MIDI input that's plugged in, as soon as it's plugged in, without choosing it in the settings first.
 // The VST3 takes its MIDI from its host.
 
