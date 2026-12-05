@@ -34,6 +34,8 @@ Play notes with:
   - The arrows (or the left and right arrow keys) step from curve to curve, and the strip at the bottom shows every curve; click one to draw it. The curves either side of the one you're drawing show faintly behind it. **Flatten curve** puts the one shown back to a flat line.
   - **Done** makes the table, crossfading from each curve to the next through the frames between them, adds it to Custom as Custom 1, Custom 2 and so on, and chooses it for the oscillator whose Draw tile you clicked. **Cancel** (or Escape) throws the drawing away.
 
+  - **Editing and deleting:** a drawn table's tile shows **Edit** and **Delete** while the pointer's over it. Edit opens the drawer with its curves (and how many there are) to draw them again; Done changes the table in its place, for every sound that uses it, and notes playing it change as soon as it's done. Delete asks first, then frees the slot for the next table drawn. An oscillator playing a deleted table changes to Basic Shapes.
+
   There's room for 16 drawn tables. They're kept in `~/Library/Application Support/Wavefronts/CustomTables.xml`, so every sound and every instance of the synth can use them. A sound saved with a drawn table uses whatever's drawn in that slot on the machine it's loaded on.
 - **Osc 1 Level, Osc 2 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
 - **Osc 1 Granularity, Osc 2 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
@@ -141,7 +143,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, saving and loading a drawn one (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters

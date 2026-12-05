@@ -1158,48 +1158,76 @@ void useCustomFile (const juce::File& file)
         list.clear();
 }
 
+namespace
+{
+    /** Keeps a custom slot's curves (none to delete it), saves them, and makes its table and preview again. The
+        table it had stays alive, as a note may still be playing it. */
+    void storeCustom (int index, const std::vector<Curve>& curves)
+    {
+        {
+            auto& store = customStore();
+            const std::lock_guard guard (store.lock);
+            store.loadIfNeeded();
+            store.curves[(size_t) (index - numBuiltIn())] = curves;
+            store.save();
+        }
+
+        // Its table, made now, takes the place of the one it had.
+        auto table = make (customRecipe (index));
+        auto& slot = *slots()[(size_t) index];
+        {
+            const std::lock_guard guard (slot.lock);
+            slot.owned.push_back (std::move (table));
+            slot.table.store (slot.owned.back().get(), std::memory_order_release);
+        }
+
+        // And its preview.
+        auto& data = const_cast<std::vector<float>&> (previews());
+        const auto recipe = customRecipe (index);
+        parallelFor (previewFrames, [&] (int f, Scratch& scratch)
+        {
+            makePreviewFrame (recipe, f, scratch, data.data() + ((size_t) index * previewFrames + (size_t) f) * displayPoints);
+        });
+
+        ++customStore().version;
+    }
+
+    bool isValid (const std::vector<Curve>& curves)
+    {
+        return curves.size() >= (size_t) fewestCurves && curves.size() <= (size_t) mostCurves;
+    }
+}
+
 int addCustom (const std::vector<Curve>& curves)
 {
-    if (curves.size() < (size_t) fewestCurves || curves.size() > (size_t) mostCurves)
+    if (! isValid (curves))
         return -1;
 
-    int slotNumber = -1;
+    for (int index = numBuiltIn(); index < numTables(); ++index)
     {
-        auto& store = customStore();
-        const std::lock_guard guard (store.lock);
-        store.loadIfNeeded();
-
-        for (int i = 0; i < numCustom && slotNumber < 0; ++i)
-            if (store.curves[(size_t) i].empty())
-                slotNumber = i;
-
-        if (slotNumber < 0)
-            return -1;
-
-        store.curves[(size_t) slotNumber] = curves;
-        store.save();
+        if (! isDrawn (index))
+        {
+            storeCustom (index, curves);
+            return index;
+        }
     }
 
-    // Its table, made now, takes the place of any made while it was silent.
-    const auto index = numBuiltIn() + slotNumber;
-    auto table = make (customRecipe (index));
-    auto& slot = *slots()[(size_t) index];
-    {
-        const std::lock_guard guard (slot.lock);
-        slot.owned.push_back (std::move (table));
-        slot.table.store (slot.owned.back().get(), std::memory_order_release);
-    }
+    return -1;
+}
 
-    // And its preview.
-    auto& data = const_cast<std::vector<float>&> (previews());
-    const auto recipe = customRecipe (index);
-    parallelFor (previewFrames, [&] (int f, Scratch& scratch)
-    {
-        makePreviewFrame (recipe, f, scratch, data.data() + ((size_t) index * previewFrames + (size_t) f) * displayPoints);
-    });
+bool replaceCustom (int index, const std::vector<Curve>& curves)
+{
+    if (! isDrawn (index) || ! isValid (curves))
+        return false;
 
-    ++customStore().version;
-    return index;
+    storeCustom (index, curves);
+    return true;
+}
+
+void deleteCustom (int index)
+{
+    if (isDrawn (index))
+        storeCustom (index, {});
 }
 
 int levelFor (double frequency, double sampleRate) noexcept

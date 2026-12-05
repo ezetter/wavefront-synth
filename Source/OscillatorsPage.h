@@ -7,7 +7,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 /** One oscillator's choice of table: a tab for each category, and a tile for every table in the category shown, each
-    with a small picture of the table. Right-clicking (or Control-clicking) a tile chooses an LFO or envelope to move
+    with a small picture of the table. A drawn table's tile shows Edit and Delete while the pointer's over it. Right-clicking (or Control-clicking) a tile chooses an LFO or envelope to move
     the oscillator's position through its table, and the chosen tile then names it. */
 class ShapeGrid final : public juce::Component, private juce::Timer
 {
@@ -17,6 +17,13 @@ public:
 
     /** Called when the Custom category's Draw tile is clicked, to draw a new table for this oscillator. */
     std::function<void (int osc)> onDraw;
+
+    /** Called when a drawn table's Edit or Delete is clicked. */
+    std::function<void (int osc, int table)> onEdit;
+    std::function<void (int table)> onDelete;
+
+    /** The table chosen. */
+    int getSelected() const noexcept        { return selected; }
 
     /** Chooses a table, and shows its category. */
     void select (int index);

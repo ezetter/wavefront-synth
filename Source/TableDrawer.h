@@ -11,7 +11,7 @@
     between the curves, and the neighbouring curves show faintly behind the one being drawn.
 
     Done makes the table from the curves, crossfading from one to the next through it, and keeps it in the Custom
-    category; Cancel throws the drawing away. */
+    category (or, when a drawn table's being drawn again, in its place); Cancel throws the drawing away. */
 class TableDrawer final : public juce::Component
 {
 public:
@@ -20,7 +20,14 @@ public:
 
     /** Starts a fresh drawing for an oscillator (0 or 1), with every curve flat. */
     void start (int osc);
+
+    /** Opens a drawn table's curves to draw them again, for an oscillator (0 or 1). */
+    void edit (int osc, int table);
+
     int getOscillator() const noexcept      { return osc; }
+
+    /** The drawn table being drawn again, or -1 for a new one. */
+    int getEditing() const noexcept         { return editing; }
 
     /** Called with the curves when Done's pressed, and with none when Cancel is. */
     std::function<void (const std::vector<Wavetables::Curve>&)> onFinish;
@@ -38,7 +45,7 @@ private:
     juce::Rectangle<float> thumbnailArea (int curve) const;
     juce::Colour colourOf (int curve) const;
 
-    int osc = 0;
+    int osc = 0, editing = -1;
     int count = 4, shown = 0;
     std::array<Wavetables::Curve, Wavetables::mostCurves> curves {};
 

@@ -37,6 +37,21 @@ public:
         g.setFont (juce::FontOptions (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
         g.drawFittedText (Wavetables::names()[index], nameArea.toNearestInt(), juce::Justification::centred, 1, 0.8f);
 
+        // A drawn table can be drawn again or deleted, from buttons that show while the pointer's over it.
+        if (Wavetables::isCustom (index) && isMouseOver())
+        {
+            for (const auto& [area, label] : { std::pair { editArea(), "Edit" }, std::pair { deleteArea(), "Delete" } })
+            {
+                const auto over = area.contains (getMouseXYRelative().toFloat());
+                g.setColour (Look::background.withAlpha (0.85f));
+                g.fillRoundedRectangle (area, 8.0f);
+                g.setColour (over ? Look::text.brighter (0.4f) : Look::outline.brighter (0.4f));
+                g.drawRoundedRectangle (area, 8.0f, 1.0f);
+                g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+                g.drawText (label, area, juce::Justification::centred);
+            }
+        }
+
         // The chosen table names what moves the position through it, in its colour.
         if (isSelected && grid.shownAssignment.isActive())
         {
@@ -59,13 +74,39 @@ public:
 
     void mouseEnter (const juce::MouseEvent&) override    { repaint(); }
     void mouseExit (const juce::MouseEvent&) override     { repaint(); }
+    void mouseMove (const juce::MouseEvent&) override     { if (Wavetables::isCustom (index)) repaint(); }
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (e.mouseWasClicked() && ! e.mods.isPopupMenu())
+        if (! e.mouseWasClicked() || e.mods.isPopupMenu())
+            return;
+
+        if (Wavetables::isCustom (index) && editArea().contains (e.position))
+        {
+            if (grid.onEdit)
+                grid.onEdit (grid.osc, index);
+        }
+        else if (Wavetables::isCustom (index) && deleteArea().contains (e.position))
+        {
+            if (grid.onDelete)
+                grid.onDelete (index);
+        }
+        else
+        {
             grid.select (index);
+        }
     }
 
 private:
+    // Along the foot of the picture, just above the name.
+    juce::Rectangle<float> buttonRow() const
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced (3.0f);
+        return { bounds.getX() + 8.0f, bounds.getBottom() - 7.0f - 16.0f - 3.0f - 18.0f, bounds.getWidth() - 16.0f, 18.0f };
+    }
+
+    juce::Rectangle<float> editArea() const     { auto row = buttonRow(); return row.removeFromLeft (row.getWidth() * 0.5f - 2.0f); }
+    juce::Rectangle<float> deleteArea() const   { auto row = buttonRow(); return row.removeFromRight (row.getWidth() * 0.5f - 2.0f); }
+
     ShapeGrid& grid;
     const int index;
 };
@@ -353,11 +394,51 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     drawer.onFinish = [this] (const std::vector<Wavetables::Curve>& curves)
     {
         if (! curves.empty())
-            if (const auto index = Wavetables::addCustom (curves); index >= 0)
+        {
+            const auto editing = drawer.getEditing();
+            const auto index = editing >= 0 ? (Wavetables::replaceCustom (editing, curves) ? editing : -1)
+                                            : Wavetables::addCustom (curves);
+            if (index >= 0)
                 (drawer.getOscillator() == 0 ? grid1 : grid2).select (index);
+        }
 
         drawer.setVisible (false);
     };
+
+    // A drawn table drawn again: the drawer opens with its curves.
+    for (auto* grid : { &grid1, &grid2 })
+        grid->onEdit = [this] (int osc, int table)
+        {
+            drawer.edit (osc, table);
+            drawer.setVisible (true);
+            drawer.toFront (true);
+            drawer.grabKeyboardFocus();
+        };
+
+    // A drawn table deleted, once that's confirmed: an oscillator playing it changes to Basic Shapes.
+    for (auto* grid : { &grid1, &grid2 })
+        grid->onDelete = [this] (int table)
+        {
+            const auto options = juce::MessageBoxOptions()
+                                     .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                     .withTitle ("Delete " + Wavetables::names()[table] + "?")
+                                     .withMessage ("It goes for good, and any sound that uses it will need another table.")
+                                     .withButton ("Delete")
+                                     .withButton ("Cancel")
+                                     .withAssociatedComponent (this);
+
+            juce::AlertWindow::showAsync (options, [safe = juce::Component::SafePointer (this), table] (int result)
+            {
+                if (result != 1 || safe == nullptr)
+                    return;
+
+                Wavetables::deleteCustom (table);
+
+                for (auto* g : { &safe->grid1, &safe->grid2 })
+                    if (g->getSelected() == table)
+                        g->select (Wavetables::indexOf ("Basic Shapes"));
+            });
+        };
 
     level1.setModulation (p, Modulation::level1);
     level2.setModulation (p, Modulation::level2);

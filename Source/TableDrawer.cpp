@@ -178,11 +178,27 @@ TableDrawer::~TableDrawer() = default;
 void TableDrawer::start (int oscIndex)
 {
     osc = oscIndex;
+    editing = -1;
 
     for (auto& curve : curves)
         curve.fill (0.0f);
 
     count = 4;
+    countSlider.setValue (count, juce::dontSendNotification);
+    show (0);
+}
+
+void TableDrawer::edit (int oscIndex, int table)
+{
+    start (oscIndex);
+    const auto drawn = Wavetables::curvesOf (table);
+
+    if (drawn.size() < (size_t) Wavetables::fewestCurves)
+        return;
+
+    editing = table;
+    std::copy (drawn.begin(), drawn.begin() + (std::ptrdiff_t) juce::jmin (drawn.size(), curves.size()), curves.begin());
+    count = (int) juce::jmin (drawn.size(), curves.size());
     countSlider.setValue (count, juce::dontSendNotification);
     show (0);
 }
@@ -214,11 +230,15 @@ void TableDrawer::paint (juce::Graphics& g)
 
     g.setColour (Look::oscColour (osc, 0.5f));
     g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
-    g.drawText ("Draw a wavetable", titleArea, juce::Justification::centredLeft);
+    const auto title = editing >= 0 ? "Edit " + Wavetables::names()[editing] : juce::String ("Draw a wavetable");
+    g.drawText (title, titleArea, juce::Justification::centredLeft);
 
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (13.0f));
-    g.drawText ("for Osc " + juce::String (osc + 1) + ", kept in Custom", titleArea.withTrimmedLeft (170), juce::Justification::centredLeft);
+    const auto titleWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)), title);
+    g.drawText (editing >= 0 ? juce::String ("Done changes it for every sound that uses it")
+                             : "for Osc " + juce::String (osc + 1) + ", kept in Custom",
+                titleArea.withTrimmedLeft (titleWidth + 16), juce::Justification::centredLeft);
     g.drawText ("Curves", countCaption, juce::Justification::centredRight);
 
     const auto through = juce::roundToInt (100.0f * (float) shown / (float) (count - 1));

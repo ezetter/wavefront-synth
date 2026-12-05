@@ -108,6 +108,13 @@ namespace Wavetables
         or -1 if every slot's been drawn. */
     int addCustom (const std::vector<Curve>& curves);
 
+    /** Draws a drawn table again with new curves, keeping its slot. Notes playing it change to the new one. Gives
+        false if the slot hasn't been drawn or there are too few or too many curves. */
+    bool replaceCustom (int index, const std::vector<Curve>& curves);
+
+    /** Deletes a drawn table: its slot goes silent and free to draw in again. */
+    void deleteCustom (int index);
+
     /** Counts changes to the custom tables, so a screen showing them can tell when to look again. */
     int customVersion();
 

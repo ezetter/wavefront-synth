@@ -78,6 +78,17 @@ namespace
                   << slowestName << ", " << juce::roundToInt (slowest) << " ms\n";
     }
 
+    static float peakOf (const Wavetables::Table& table)
+    {
+        float peak = 0.0f;
+        for (int f = 0; f < Wavetables::numFrames; ++f)
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax (table.frame (0, f), Wavetables::frameSize);
+            peak = juce::jmax (peak, range.getEnd(), -range.getStart());
+        }
+        return peak;
+    }
+
     void checkCustom (const juce::File& file)
     {
         using namespace Wavetables;
@@ -98,10 +109,9 @@ namespace
 
         // The first frame's a sine (nothing past its fundamental) and the last's a square (strong odd harmonics):
         // compare how far each strays from a pure sine.
-        const auto& table = get (index);
         const auto straysFromSine = [&] (int frame)
         {
-            const auto* samples = table.frame (0, frame);
+            const auto* samples = get (index).frame (0, frame);
             float most = 0.0f;
             for (int i = 0; i < frameSize; ++i)
                 most = juce::jmax (most, std::abs (samples[i] - (float) std::sin (juce::MathConstants<double>::twoPi * i / frameSize)));
@@ -122,6 +132,22 @@ namespace
             addCustom ({ squareCurve, sineCurve });
         check (addCustom ({ sineCurve, sineCurve }) == -1, "a 17th table went somewhere");
         check (tablesIn (category).size() == numCustom, "not every drawn table shows");
+
+        // Drawn again: the slot keeps its place, and its table changes to the new curves.
+        check (replaceCustom (index, { squareCurve, squareCurve, sineCurve }), "a drawn table couldn't be drawn again");
+        check (curvesOf (index).size() == 3 && straysFromSine (0) > 0.2f && straysFromSine (numFrames - 1) < 0.02f,
+               "drawing a table again didn't change it");
+        check (! replaceCustom (firstCustom() - 1, { sineCurve, sineCurve }), "a built-in table was drawn over");
+
+        // Deleted: the slot's silent and hidden, and the next table drawn goes in it.
+        const auto third = firstCustom() + 2;
+        deleteCustom (third);
+        check (! isDrawn (third) && ! tablesIn (category).contains (third), "a deleted table still shows");
+        check (peakOf (get (third)) == 0.0f, "a deleted table still sounds");
+        check (addCustom ({ sineCurve, squareCurve }) == third, "a new table didn't take the deleted one's place");
+
+        useCustomFile (file);
+        check (curvesOf (index).size() == 3 && isDrawn (third), "drawing again and deleting weren't saved");
     }
 
     /** The synth plays a note from a newly chosen table once it has been made, without the audio waiting for it. */
