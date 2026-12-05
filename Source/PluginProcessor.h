@@ -138,8 +138,8 @@ public:
         its granularity isn't smooth. */
     float getPlayedPosition (int osc) const;
 
-    /** Puts both positions back where they start, as if nothing had moved them, and starts the LFOs moving them over
-        from the beginning of their waves. */
+    /** Puts both positions back where they start, as if nothing had moved them, and starts every LFO over from the
+        beginning of its wave. */
     void resetPositions();
 
     /** How loud the output is, smoothed, for the visuals: 0 is silent. */

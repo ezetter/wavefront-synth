@@ -539,7 +539,7 @@ void WavefrontsProcessor::resetPositions()
         parameter->endChangeGesture();
     }
 
-    modulation.restartPositionLfos();
+    modulation.restartLfos();
 }
 
 float WavefrontsProcessor::getPlayedPosition (int osc) const

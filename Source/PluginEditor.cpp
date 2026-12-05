@@ -18,7 +18,7 @@ PlayPage::PlayPage (WavefrontsProcessor& p)
     keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
 
     reset.setWantsKeyboardFocus (false);
-    reset.setTooltip ("Put both wavefronts back where they start, and start the LFOs moving them over");
+    reset.setTooltip ("Put both wavefronts back where they start, and start every LFO over");
     reset.setColour (juce::TextButton::buttonColourId, Look::panel);
     reset.setColour (juce::TextButton::textColourOffId, Look::text);
     reset.onClick = [&p] { p.resetPositions(); };

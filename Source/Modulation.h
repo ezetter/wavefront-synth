@@ -228,9 +228,9 @@ namespace Modulation
         Assignment getAssignment (int target) const noexcept;
         void setAssignment (int target, const Assignment&);
 
-        /** Starts the LFOs moving either position over from the beginning of their waves, at the start of the next
-            block. Safe to call from any thread. */
-        void restartPositionLfos() noexcept                     { restartRequested.store (true); }
+        /** Starts every LFO over from the beginning of its wave, at the start of the next block. Safe to call from
+            any thread. */
+        void restartLfos() noexcept                     { restartRequested.store (true); }
 
         /** Counts changes to the assignments, so a screen showing them can tell when to look again. */
         int getVersion() const noexcept                         { return version.load(); }
