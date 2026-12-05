@@ -1,7 +1,8 @@
 #pragma once
 
 #include "PluginProcessor.h"
-#include "SetupPage.h"
+#include "EffectsPage.h"
+#include "OscillatorsPage.h"
 #include "WaveViewport.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -30,10 +31,12 @@ public:
     void resized() override;
 
 private:
-    void showPage (bool play);
+    enum Page { play, oscillators, effects };
+    void showPage (Page);
 
     juce::LookAndFeel_V4 lookAndFeel;
     PlayPage playPage;
-    SetupPage setupPage;
-    juce::TextButton playTab { "Play" }, setupTab { "Setup" };
+    OscillatorsPage oscillatorsPage;
+    EffectsPage effectsPage;
+    juce::TextButton playTab { "Play" }, oscillatorsTab { "Oscillators" }, effectsTab { "Effects" };
 };

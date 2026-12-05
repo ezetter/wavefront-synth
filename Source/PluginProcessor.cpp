@@ -7,6 +7,24 @@ namespace
     constexpr int numVoices = 16;
     constexpr float headroom = 0.25f;
 
+    juce::AudioParameterFloatAttributes asPercentage()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float value, int) { return juce::String (juce::roundToInt (value * 100.0f)) + "%"; })
+            .withValueFromStringFunction ([] (const juce::String& text) { return text.retainCharacters ("0123456789.").getFloatValue() / 100.0f; });
+    }
+
+    float number (const juce::String& text)    { return text.retainCharacters ("0123456789.").getFloatValue(); }
+
+    juce::String formatTime (float seconds)
+    {
+        // Compared once rounded, as a second comes back from its range as 999.99 ms.
+        if (const auto milliseconds = juce::roundToInt (seconds * 1000.0f); milliseconds < 1000)
+            return juce::String (milliseconds) + " ms";
+
+        return juce::String (seconds, seconds < 10.0f ? 2 : 1) + " s";
+    }
+
     struct Sound final : public juce::SynthesiserSound
     {
         bool appliesToNote (int) override       { return true; }
@@ -124,8 +142,17 @@ WavefrontsProcessor::WavefrontsProcessor()
     shape2Param = parameters.getRawParameterValue (ParamIDs::shape2);
     position1Param = parameters.getRawParameterValue (ParamIDs::position1);
     position2Param = parameters.getRawParameterValue (ParamIDs::position2);
-    mixParam = parameters.getRawParameterValue (ParamIDs::mix);
+    level1Param = parameters.getRawParameterValue (ParamIDs::level1);
+    level2Param = parameters.getRawParameterValue (ParamIDs::level2);
     volumeParam = parameters.getRawParameterValue (ParamIDs::volume);
+
+    const auto find = [this] (const char* id) { return parameters.getRawParameterValue (id); };
+    fx = { find (ParamIDs::chorusOn), find (ParamIDs::chorusRate), find (ParamIDs::chorusDepth), find (ParamIDs::chorusDelay),
+           find (ParamIDs::chorusFeedback), find (ParamIDs::chorusMix),
+           find (ParamIDs::delayOn), find (ParamIDs::delaySync), find (ParamIDs::delayTime), find (ParamIDs::delayDivision),
+           find (ParamIDs::delayFeedback), find (ParamIDs::delayMix),
+           find (ParamIDs::reverbOn), find (ParamIDs::reverbDelay), find (ParamIDs::reverbSize), find (ParamIDs::reverbDecay),
+           find (ParamIDs::reverbMix) };
 
     for (int i = 0; i < numVoices; ++i)
         synth.addVoice (new Voice (controls));
@@ -163,8 +190,80 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                         Wavetables::indexOf (juce::CharPointer_UTF8 ("Sine \u2192 Saw"))));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position1, 1 }, "Osc 1 Position", 0.0f, 1.0f, 0.0f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position2, 1 }, "Osc 2 Position", 0.0f, 1.0f, 0.0f));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::mix, 1 }, "Osc Mix", 0.0f, 1.0f, 0.5f));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::volume, 1 }, "Volume", 0.0f, 1.0f, 0.7f));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level1, 1 }, "Osc 1 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level2, 1 }, "Osc 2 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::volume, 1 }, "Volume", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
+
+    // The effects, as EZ Synth has them, each switched off to begin with, so the sound plays dry until it's switched on.
+    {
+        NormalisableRange<float> rateRange (Chorus::slowestRate, Chorus::fastestRate);
+        rateRange.setSkewForCentre (1.0f);
+        NormalisableRange<float> delayRange (Chorus::shortestDelay, Chorus::longestDelay);
+        delayRange.setSkewForCentre (10.0f);
+
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::chorusOn, 1 }, "Chorus On", false));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusRate, 1 }, "Chorus Rate", rateRange, 0.8f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float hertz, int) { return String (hertz, hertz < 1.005f ? 2 : 1) + " Hz"; })
+                                                               .withValueFromStringFunction (number)));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusDepth, 1 }, "Chorus Depth", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusDelay, 1 }, "Chorus Delay", delayRange, 7.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float ms, int) { return String (ms, ms < 9.95f ? 1 : 0) + " ms"; })
+                                                               .withValueFromStringFunction (number)));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusFeedback, 1 }, "Chorus Feedback",
+                                                           NormalisableRange<float> (0.0f, Chorus::mostFeedback), 0.0f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix, 1 }, "Chorus Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+    }
+
+    {
+        NormalisableRange<float> timeRange (Delay::shortestTime, Delay::longestSetTime);
+        timeRange.setSkewForCentre (400.0f);
+
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::delayOn, 1 }, "Delay On", false));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::delaySync, 1 }, "Delay Sync", false));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayTime, 1 }, "Delay Time", timeRange, 375.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float ms, int) { return formatTime (ms / 1000.0f); })
+                                                               .withValueFromStringFunction ([] (const String& text)
+                                                               {
+                                                                   const auto value = text.retainCharacters ("0123456789.").getFloatValue();
+                                                                   return text.containsIgnoreCase ("ms") || ! text.containsIgnoreCase ("s") ? value : value * 1000.0f;
+                                                               })));
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::delayDivision, 1 }, "Delay Note",
+                                                            Delay::getDivisionNames(), Delay::quarterDivision));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayFeedback, 1 }, "Delay Feedback", NormalisableRange<float> (0.0f, 1.0f), 0.35f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix, 1 }, "Delay Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+    }
+
+    {
+        NormalisableRange<float> decayRange (::Reverb::shortestDecay, ::Reverb::longestDecay);
+        decayRange.setSkewForCentre (2.0f);
+
+        // Up to a second, with the first 200 ms taking half the dial, as short pre-delays are the most used.
+        NormalisableRange<float> delayRange (0.0f, ::Reverb::longestDelay);
+        delayRange.setSkewForCentre (200.0f);
+
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::reverbOn, 1 }, "Reverb On", false));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbDelay, 1 }, "Reverb Pre-delay", delayRange, 20.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float ms, int) { return String (roundToInt (ms)) + " ms"; })
+                                                               .withValueFromStringFunction (number)));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbSize, 1 }, "Reverb Size",
+                                                           NormalisableRange<float> (::Reverb::smallestSize, ::Reverb::largestSize), 50.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float size, int) { return String (roundToInt (size)); })
+                                                               .withValueFromStringFunction (number)));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbDecay, 1 }, "Reverb Decay", decayRange, 2.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float seconds, int) { return formatTime (seconds); })
+                                                               .withValueFromStringFunction ([] (const String& text)
+                                                               {
+                                                                   const auto value = text.retainCharacters ("0123456789.").getFloatValue();
+                                                                   return text.containsIgnoreCase ("ms") ? value / 1000.0f : value;
+                                                               })));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix, 1 }, "Reverb Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+    }
 
     return layout;
 }
@@ -179,16 +278,22 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     synth.setCurrentPlaybackSampleRate (sampleRate);
 
-    for (auto* value : { &position1, &position2, &mix, &volume })
+    for (auto* value : { &position1, &position2, &level1, &level2, &volume })
         value->reset (sampleRate, 0.03);
 
     position1.setCurrentAndTargetValue (position1Param->load());
     position2.setCurrentAndTargetValue (position2Param->load());
-    mix.setCurrentAndTargetValue (mixParam->load());
+    level1.setCurrentAndTargetValue (level1Param->load());
+    level2.setCurrentAndTargetValue (level2Param->load());
     volume.setCurrentAndTargetValue (volumeParam->load());
 
     for (auto* list : { &controls.position1, &controls.position2, &controls.gain1, &controls.gain2 })
         list->assign ((size_t) samplesPerBlock, 0.0f);
+
+    chorus.prepare (sampleRate, 1);
+    delay.prepare (sampleRate);
+    reverb.prepare (sampleRate);
+    effectsBuffer.setSize (2, samplesPerBlock);
 }
 
 void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -213,7 +318,8 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     controls.table2 = playing2;
     position1.setTargetValue (position1Param->load());
     position2.setTargetValue (position2Param->load());
-    mix.setTargetValue (mixParam->load());
+    level1.setTargetValue (level1Param->load());
+    level2.setTargetValue (level2Param->load());
     volume.setTargetValue (volumeParam->load());
 
     for (int i = 0; i < numSamples; ++i)
@@ -221,19 +327,114 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         controls.position1[(size_t) i] = position1.getNextValue();
         controls.position2[(size_t) i] = position2.getNextValue();
 
-        // An equal-power crossfade between the oscillators.
-        const auto angle = mix.getNextValue() * juce::MathConstants<float>::halfPi;
+        // Each oscillator at its own level, both under the volume.
         const auto level = volume.getNextValue();
         const auto amount = level * level * headroom;
-        controls.gain1[(size_t) i] = std::cos (angle) * amount;
-        controls.gain2[(size_t) i] = std::sin (angle) * amount;
+        controls.gain1[(size_t) i] = level1.getNextValue() * amount;
+        controls.gain2[(size_t) i] = level2.getNextValue() * amount;
     }
 
-    synth.renderNextBlock (buffer, midi, 0, numSamples);
+    // The voices play in stereo for the effects, whatever the output's channels.
+    if (effectsBuffer.getNumSamples() < numSamples)
+        effectsBuffer.setSize (2, numSamples, false, false, true);
+
+    effectsBuffer.clear (0, numSamples);
+    juce::AudioBuffer<float> voices (effectsBuffer.getArrayOfWritePointers(), 2, numSamples);
+    synth.renderNextBlock (voices, midi, 0, numSamples);
+
+    // Then through the effects, in a chain: chorus, delay, reverb. The delay syncs to the host's tempo if it has one.
+    if (auto* playHead = getPlayHead())
+        if (const auto position = playHead->getPosition())
+            if (const auto bpm = position->getBpm(); bpm.hasValue() && *bpm > 0.0)
+                tempo = *bpm;
+
+    auto* left = voices.getWritePointer (0);
+    auto* right = voices.getWritePointer (1);
+    const Chorus::Pair pair { left, right };
+
+    chorus.process (&pair, 1, numSamples, { fx.chorusRate->load(), fx.chorusDepth->load(), fx.chorusDelay->load(),
+                                            fx.chorusFeedback->load(), mixOf (fx.chorusOn, fx.chorusMix) });
+    delay.process (left, right, numSamples, { getDelayTime(), fx.delayFeedback->load(), mixOf (fx.delayOn, fx.delayMix) });
+    reverb.process (left, right, numSamples, { fx.reverbDelay->load(), fx.reverbSize->load(), fx.reverbDecay->load(),
+                                               mixOf (fx.reverbOn, fx.reverbMix) });
+
+    if (buffer.getNumChannels() == 1)
+    {
+        buffer.addFrom (0, 0, voices, 0, 0, numSamples, 0.5f);
+        buffer.addFrom (0, 0, voices, 1, 0, numSamples, 0.5f);
+    }
+    else
+    {
+        buffer.copyFrom (0, 0, voices, 0, 0, numSamples);
+        buffer.copyFrom (1, 0, voices, 1, 0, numSamples);
+    }
 
     const auto peak = buffer.getMagnitude (0, numSamples);
     const auto decay = std::pow (0.5f, (float) numSamples / (float) (getSampleRate() * 0.15));
     outputLevel.store (juce::jmax (peak, outputLevel.load() * decay));
+}
+
+float WavefrontsProcessor::mixOf (const std::atomic<float>* on, const std::atomic<float>* mix)
+{
+    return on->load() >= 0.5f ? mix->load() : 0.0f;
+}
+
+float WavefrontsProcessor::getDelayTime() const
+{
+    if (fx.delaySync->load() < 0.5f)
+        return fx.delayTime->load();
+
+    return (float) (Delay::getDivisionBeats (juce::roundToInt (fx.delayDivision->load())) * 60000.0 / tempo);
+}
+
+const std::vector<WavefrontsProcessor::ReverbRoom>& WavefrontsProcessor::getReverbRooms()
+{
+    // A small size with a long decay rings metallic; the bigger the room, the later its first reflection and the
+    // longer it rings.
+    static const std::vector<ReverbRoom> rooms {
+        { "Metal Tank", 0.0f, 4.0f, 3.5f },
+        { "Small Room", 4.0f, 16.0f, 0.5f },
+        { "Studio", 8.0f, 28.0f, 0.9f },
+        { "Lounge", 15.0f, 45.0f, 1.4f },
+        { "Concert Hall", 30.0f, 82.0f, 2.6f },
+        { "Cathedral", 55.0f, 100.0f, 6.0f },
+    };
+
+    return rooms;
+}
+
+void WavefrontsProcessor::setReverbRoom (int room)
+{
+    const auto& rooms = getReverbRooms();
+
+    if (! juce::isPositiveAndBelow (room, (int) rooms.size()))
+        return;
+
+    const auto& chosen = rooms[(size_t) room];
+
+    for (const auto& [id, value] : { std::pair (ParamIDs::reverbDelay, chosen.preDelay), std::pair (ParamIDs::reverbSize, chosen.size),
+                                     std::pair (ParamIDs::reverbDecay, chosen.decay) })
+    {
+        if (auto* parameter = parameters.getParameter (id))
+        {
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+            parameter->endChangeGesture();
+        }
+    }
+}
+
+int WavefrontsProcessor::getReverbRoom() const
+{
+    const auto close = [] (float value, float target) { return std::abs (value - target) <= 0.005f * std::max (1.0f, std::abs (target)); };
+    const auto& rooms = getReverbRooms();
+
+    for (size_t i = 0; i < rooms.size(); ++i)
+        if (close (fx.reverbDelay->load(), rooms[i].preDelay) && close (fx.reverbSize->load(), rooms[i].size)
+            && close (fx.reverbDecay->load(), rooms[i].decay))
+            return (int) i;
+
+    return -1;
 }
 
 void WavefrontsProcessor::setParameterValue (const juce::String& id, float value)

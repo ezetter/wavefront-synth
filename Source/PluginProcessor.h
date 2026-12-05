@@ -3,6 +3,9 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "Chorus.h"
+#include "Delay.h"
+#include "Reverb.h"
 #include "Wavetables.h"
 
 #include <atomic>
@@ -13,8 +16,30 @@ namespace ParamIDs
     inline constexpr auto shape2 = "shape2";
     inline constexpr auto position1 = "position1";
     inline constexpr auto position2 = "position2";
-    inline constexpr auto mix = "mix";
+    inline constexpr auto level1 = "level1";
+    inline constexpr auto level2 = "level2";
     inline constexpr auto volume = "volume";
+
+    // The effects, which run in a chain, chorus, then delay, then reverb, each switched off to begin with.
+    inline constexpr auto chorusOn = "chorusOn";
+    inline constexpr auto chorusRate = "chorusRate";
+    inline constexpr auto chorusDepth = "chorusDepth";
+    inline constexpr auto chorusDelay = "chorusDelay";
+    inline constexpr auto chorusFeedback = "chorusFeedback";
+    inline constexpr auto chorusMix = "chorusMix";
+
+    inline constexpr auto delayOn = "delayOn";
+    inline constexpr auto delaySync = "delaySync";
+    inline constexpr auto delayTime = "delayTime";
+    inline constexpr auto delayDivision = "delayDivision";
+    inline constexpr auto delayFeedback = "delayFeedback";
+    inline constexpr auto delayMix = "delayMix";
+
+    inline constexpr auto reverbOn = "reverbOn";
+    inline constexpr auto reverbDelay = "reverbDelay";
+    inline constexpr auto reverbSize = "reverbSize";
+    inline constexpr auto reverbDecay = "reverbDecay";
+    inline constexpr auto reverbMix = "reverbMix";
 }
 
 /** Per-sample control values for one block, shared by every voice. */
@@ -43,7 +68,7 @@ public:
     bool acceptsMidi() const override                       { return true; }
     bool producesMidi() const override                      { return false; }
     bool isMidiEffect() const override                      { return false; }
-    double getTailLengthSeconds() const override            { return 0.5; }
+    double getTailLengthSeconds() const override            { return ::Reverb::longestDecay; }
 
     int getNumPrograms() override                           { return 1; }
     int getCurrentProgram() override                        { return 0; }
@@ -63,12 +88,41 @@ public:
     /** Sets a parameter from the editor, as if a host had, with the value in its own range. */
     void setParameterValue (const juce::String& id, float value);
 
+    /** A room the reverb can be set to at once: its pre-delay in milliseconds, its size, and its decay in seconds. */
+    struct ReverbRoom
+    {
+        juce::String name;
+        float preDelay, size, decay;
+    };
+
+    /** The reverb's rooms, smallest to largest. */
+    static const std::vector<ReverbRoom>& getReverbRooms();
+
+    /** Sets the reverb's pre-delay, size and decay to one of getReverbRooms(). */
+    void setReverbRoom (int room);
+
+    /** Which of getReverbRooms() the reverb is set to, or -1 if none of them. */
+    int getReverbRoom() const;
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     juce::Synthesiser synth;
     BlockControls controls;
-    juce::SmoothedValue<float> position1, position2, mix, volume;
+    juce::SmoothedValue<float> position1, position2, level1, level2, volume;
+
+    // The effects, and the stereo buffer the voices play into for them, whatever the output's channels.
+    Chorus chorus;
+    Delay delay;
+    Reverb reverb;
+    juce::AudioBuffer<float> effectsBuffer;
+    double tempo = 120.0;
+
+    /** How long the delay waits, in milliseconds: its time, or its note at the tempo if it's synced. */
+    float getDelayTime() const;
+
+    /** How much of an effect is mixed in: none when it's switched off, so it plays dry and rests. */
+    static float mixOf (const std::atomic<float>* on, const std::atomic<float>* mix);
     std::atomic<float> outputLevel { 0.0f };
 
     /** Makes each oscillator's table in the background when a new one is chosen, so the audio never waits for it. */
@@ -92,8 +146,16 @@ private:
     std::atomic<float>* shape2Param = nullptr;
     std::atomic<float>* position1Param = nullptr;
     std::atomic<float>* position2Param = nullptr;
-    std::atomic<float>* mixParam = nullptr;
+    std::atomic<float>* level1Param = nullptr;
+    std::atomic<float>* level2Param = nullptr;
     std::atomic<float>* volumeParam = nullptr;
+
+    struct EffectParams
+    {
+        std::atomic<float>* chorusOn, * chorusRate, * chorusDepth, * chorusDelay, * chorusFeedback, * chorusMix;
+        std::atomic<float>* delayOn, * delaySync, * delayTime, * delayDivision, * delayFeedback, * delayMix;
+        std::atomic<float>* reverbOn, * reverbDelay, * reverbSize, * reverbDecay, * reverbMix;
+    } fx {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WavefrontsProcessor)
 };

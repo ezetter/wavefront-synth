@@ -84,7 +84,7 @@ namespace
         WavefrontsProcessor processor;
         processor.prepareToPlay (48000.0, 512);
         processor.setParameterValue (ParamIDs::shape1, (float) Wavetables::indexOf ("Glass"));
-        processor.setParameterValue (ParamIDs::mix, 0.0f);
+        processor.setParameterValue (ParamIDs::level2, 0.0f);
 
         juce::AudioBuffer<float> buffer (2, 512);
         juce::MidiBuffer midi;
@@ -109,6 +109,48 @@ namespace
         check (loudest > 0.01f && loudest < 1.0f, "a note peaks at " + juce::String (loudest));
         check (Wavetables::tryGet (Wavetables::indexOf ("Glass")) != nullptr, "the newly chosen table was never made");
     }
+
+    /** With every effect on, a note stays finite and in range, and the reverb rings on after it ends. */
+    void checkEffects()
+    {
+        WavefrontsProcessor processor;
+        processor.prepareToPlay (48000.0, 512);
+
+        for (auto* id : { ParamIDs::chorusOn, ParamIDs::delayOn, ParamIDs::reverbOn })
+            processor.setParameterValue (id, 1.0f);
+
+        processor.setReverbRoom (5);
+
+        juce::AudioBuffer<float> buffer (2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+
+        float loudest = 0.0f, tail = 0.0f;
+        bool finite = true;
+
+        for (int block = 0; block < 300; ++block)
+        {
+            if (block == 50)
+                midi.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+
+            processor.processBlock (buffer, midi);
+            midi.clear();
+
+            for (int channel = 0; channel < 2; ++channel)
+                for (int i = 0; i < 512; ++i)
+                    finite = finite && std::isfinite (buffer.getSample (channel, i));
+
+            loudest = juce::jmax (loudest, buffer.getMagnitude (0, 512));
+
+            if (block >= 120)   // over half a second after the note's release has ended
+                tail = juce::jmax (tail, buffer.getMagnitude (0, 512));
+        }
+
+        check (finite, "with effects on, the output has a sample that isn't a number");
+        check (loudest > 0.01f && loudest < 1.5f, "with effects on, a note peaks at " + juce::String (loudest));
+        check (tail > 1.0e-4f, "the reverb doesn't ring on after the note");
+        std::cout << "Effects: peak " << loudest << ", tail " << tail << "\n";
+    }
 }
 
 int main()
@@ -116,6 +158,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI juce;
 
     checkPlaying();
+    checkEffects();
     checkTables();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");

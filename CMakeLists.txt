@@ -40,7 +40,12 @@ target_sources(Wavefronts
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/WaveViewport.cpp
-        Source/SetupPage.cpp)
+        Source/OscillatorsPage.cpp
+        Source/EffectsPage.cpp
+        Source/Controls.cpp
+        Source/Chorus.cpp
+        Source/Delay.cpp
+        Source/Reverb.cpp)
 
 target_compile_definitions(Wavefronts
     PUBLIC

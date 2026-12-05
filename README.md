@@ -4,7 +4,7 @@ A two-oscillator wavetable synthesizer, built with [JUCE](https://juce.com), tha
 
 ## Playing it
 
-Wavefronts has two screens, switched with the **Play** and **Setup** tabs at the top.
+Wavefronts has three screens, switched with the **Play**, **Oscillators** and **Effects** tabs at the top.
 
 ### Play
 
@@ -23,13 +23,23 @@ Play notes with:
 - the **on-screen keyboard**, by clicking its keys.
 - your **computer keyboard** (A, W, S, E, D, F, T, G …) while the on-screen keyboard has focus.
 
-### Setup
+### Oscillators
 
 - **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
-- **Mix:** crossfades from oscillator 1 to oscillator 2. It's an equal-power crossfade, so the middle isn't quieter.
+- **Osc 1 Level, Osc 2 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
 - **Volume:** sets the output level.
 
-Double-click either slider to reset it.
+### Effects
+
+The sound goes through three effects in turn: chorus, then delay, then reverb. Each has an **On** switch; an effect that's switched off shows faintly, and its settings are kept for when it's switched back on.
+
+- **Chorus** thickens the sound with slowly swept copies of it. **Rate** sets how fast they sweep, **Depth** how far, **Delay** how far behind the sound they sit, and **Feedback** how much of them is fed back in.
+- **Delay** repeats the sound, each repeat quieter than the last. **Time** sets the gap in milliseconds; with **Sync to tempo** on, **Note** sets it as a note length at the tempo instead (the host's, or 120 BPM in the standalone app). **Feedback** sets how slowly the repeats die away.
+- **Reverb** puts a room around the sound. **Pre-delay** sets the gap before the room answers, **Size** the room's size, and **Decay** how long it rings. The **Room** menu sets all three at once to one of six rooms, from Metal Tank to Cathedral; it shows *Custom* once you turn them away from every room.
+
+Each effect's **Mix** sets how much of the effected sound you hear.
+
+Drag a dial up and down to turn it, and double-click it to reset it.
 
 ## The wavetables
 
@@ -50,7 +60,7 @@ There are 83 tables in 8 categories. Most come from EZ Wavetable; the six marked
 
 Each table's recipe, and what it does from one end to the other, is in `Source/Wavetables.cpp`.
 
-Every frame is kept at 11 band limits, one per octave. Each note plays from the band limit that fits under the sample rate's Nyquist frequency, so high notes don't alias. Duller band limits are stored with fewer samples (from 2048 down to 256), so a table takes about 3 MB. A table is made the first time it's chosen (in about 10 ms, spread across the processor's cores) and kept from then on; every instance of the synth shares them. Until a newly chosen table is ready, the one before it keeps playing. The Setup screen's tiles show quick, rough previews, made all at once when it first opens.
+Every frame is kept at 11 band limits, one per octave. Each note plays from the band limit that fits under the sample rate's Nyquist frequency, so high notes don't alias. Duller band limits are stored with fewer samples (from 2048 down to 256), so a table takes about 3 MB. A table is made the first time it's chosen (in about 10 ms, spread across the processor's cores) and kept from then on; every instance of the synth shares them. Until a newly chosen table is ready, the one before it keeps playing. The Oscillators screen's tiles show quick, rough previews, made all at once when it first opens.
 
 ## Building
 
@@ -73,11 +83,14 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | File | What it does |
 | --- | --- |
 | `Source/Wavetables.*` | Defines the 83 tables and their categories, and makes their band-limited frames |
-| `Source/PluginProcessor.*` | The parameters, the voices (16 at once) and the mix |
+| `Source/PluginProcessor.*` | The parameters, the voices (16 at once), the levels and the effects chain |
+| `Source/Chorus.*`, `Source/Delay.*`, `Source/Reverb.*` | The effects, from EZ Synth |
 | `Source/PluginEditor.*` | The window, the tabs and the Play screen's layout |
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
-| `Source/SetupPage.*` | The Setup screen: the category tabs, table tiles and sliders |
-| `Tests/Tests.cpp` | Checks every table and the synth's output (run `build/WavefrontsTests`) |
+| `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles and level dials |
+| `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
+| `Source/Controls.*` | The glowing dials and switches the screens share |
+| `Tests/Tests.cpp` | Checks every table, and the synth's output with and without effects (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -88,8 +101,22 @@ All of these can be automated from a host:
 | --- | --- |
 | Osc 1 Shape, Osc 2 Shape | one of the 83 tables |
 | Osc 1 Position, Osc 2 Position | 0 – 1, through the table |
-| Osc Mix | 0 (all oscillator 1) – 1 (all oscillator 2) |
-| Volume | 0 – 1 |
+| Osc 1 Level, Osc 2 Level | 0 – 100% |
+| Volume | 0 – 100% |
+| Chorus On | on or off |
+| Chorus Rate | 0.05 – 10 Hz |
+| Chorus Depth | 0 – 100% |
+| Chorus Delay | 1 – 40 ms |
+| Chorus Feedback | 0 – 95% |
+| Delay On, Delay Sync | on or off |
+| Delay Time | 1 – 2000 ms |
+| Delay Note | a note length, used when Delay Sync is on |
+| Delay Feedback | 0 – 100% |
+| Reverb On | on or off |
+| Reverb Pre-delay | 0 – 1000 ms |
+| Reverb Size | 1 – 100 |
+| Reverb Decay | 0.1 – 20 s |
+| Chorus Mix, Delay Mix, Reverb Mix | 0 – 100% |
 
 ### Things to tweak
 

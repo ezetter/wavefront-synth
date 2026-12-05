@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Controls.h"
 #include "PluginProcessor.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -31,19 +32,17 @@ private:
     int shownCategory = 0;
 };
 
-/** The setup screen: each oscillator's table, and the mix between them. */
-class SetupPage final : public juce::Component
+/** The Oscillators screen: each oscillator's table and level, and the volume. */
+class OscillatorsPage final : public juce::Component
 {
 public:
-    explicit SetupPage (WavefrontsProcessor&);
+    explicit OscillatorsPage (WavefrontsProcessor&);
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     ShapeGrid grid1, grid2;
-    juce::Slider mix, volume;
-    juce::Label mixLabel, volumeLabel;
-    juce::AudioProcessorValueTreeState::SliderAttachment mixAttachment, volumeAttachment;
-    juce::Rectangle<int> mixArea;
+    Dial level1, level2, volume;
+    int dividerY = 0;
 };

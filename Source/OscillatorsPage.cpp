@@ -1,4 +1,5 @@
-#include "SetupPage.h"
+#include "OscillatorsPage.h"
+#include "Controls.h"
 #include "WaveViewport.h"
 #include "Wavetables.h"
 
@@ -183,76 +184,42 @@ void ShapeGrid::resized()
     }
 }
 
-SetupPage::SetupPage (WavefrontsProcessor& p)
+OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     : grid1 (p, 0),
       grid2 (p, 1),
-      mixAttachment (p.parameters, ParamIDs::mix, mix),
-      volumeAttachment (p.parameters, ParamIDs::volume, volume)
+      level1 (p.parameters, ParamIDs::level1, "Osc 1 Level", Look::oscColour (0, 0.5f)),
+      level2 (p.parameters, ParamIDs::level2, "Osc 2 Level", Look::oscColour (1, 0.5f)),
+      volume (p.parameters, ParamIDs::volume, "Volume", Look::text)
 {
-    addAndMakeVisible (grid1);
-    addAndMakeVisible (grid2);
-
-    for (auto* slider : { &mix, &volume })
-    {
-        slider->setSliderStyle (juce::Slider::LinearHorizontal);
-        slider->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        slider->setColour (juce::Slider::backgroundColourId, Look::outline);
-        slider->setColour (juce::Slider::trackColourId, Look::outline);
-        slider->setColour (juce::Slider::thumbColourId, Look::text);
-        addAndMakeVisible (slider);
-    }
-
-    mix.setDoubleClickReturnValue (true, 0.5);
-    volume.setDoubleClickReturnValue (true, 0.7);
-
-    mixLabel.setText ("Mix", juce::dontSendNotification);
-    volumeLabel.setText ("Volume", juce::dontSendNotification);
-
-    for (auto* label : { &mixLabel, &volumeLabel })
-    {
-        label->setColour (juce::Label::textColourId, Look::text);
-        label->setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        addAndMakeVisible (label);
-    }
+    for (auto* child : std::initializer_list<juce::Component*> { &grid1, &grid2, &level1, &level2, &volume })
+        addAndMakeVisible (child);
 }
 
-void SetupPage::paint (juce::Graphics& g)
+void OscillatorsPage::paint (juce::Graphics& g)
 {
     g.fillAll (Look::background);
 
-    // Ends of the mix slider, each in its oscillator's colour.
-    if (! mixArea.isEmpty())
-    {
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.setColour (Look::oscColour (0, 0.5f));
-        g.drawText ("OSC 1", mixArea.withWidth (60), juce::Justification::centredLeft);
-        g.setColour (Look::oscColour (1, 0.5f));
-        g.drawText ("OSC 2", mixArea.withTrimmedLeft (mixArea.getWidth() - 60), juce::Justification::centredRight);
-    }
-
+    // A rule between the tables and the levels.
     g.setColour (Look::outline);
-    g.drawHorizontalLine (getHeight() - 76, 20.0f, (float) getWidth() - 20.0f);
+    g.drawHorizontalLine (dividerY, 20.0f, (float) getWidth() - 20.0f);
 }
 
-void SetupPage::resized()
+void OscillatorsPage::resized()
 {
-    auto area = getLocalBounds().reduced (20, 16);
+    auto area = getLocalBounds().reduced (20, 12);
 
-    auto bottom = area.removeFromBottom (48);
-    area.removeFromBottom (24);
+    // Each oscillator's level under its tables, and the volume at the far right.
+    auto bottom = area.removeFromBottom (Dial::preferredHeight);
+    area.removeFromBottom (10);
+    dividerY = area.getBottom() + 4;
+    area.removeFromBottom (8);
 
     auto left = area.removeFromLeft ((area.getWidth() - 30) / 2);
     area.removeFromLeft (30);
     grid1.setBounds (left);
     grid2.setBounds (area);
 
-    auto volumeArea = bottom.removeFromRight (juce::jmin (320, bottom.getWidth() / 3));
-    bottom.removeFromRight (40);
-
-    mixLabel.setBounds (bottom.removeFromLeft (56));
-    mixArea = bottom;
-    mix.setBounds (bottom.reduced (64, 0));
-
-    volumeLabel.setBounds (volumeArea.removeFromLeft (70));
-    volume.setBounds (volumeArea);
+    level1.setBounds (bottom.getX(), bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
+    level2.setBounds (area.getX(), bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
+    volume.setBounds (bottom.getRight() - Dial::preferredWidth, bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
 }
