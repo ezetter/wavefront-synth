@@ -5,6 +5,7 @@
 
 #include "Chorus.h"
 #include "Delay.h"
+#include "Modulation.h"
 #include "Reverb.h"
 #include "Wavetables.h"
 
@@ -86,6 +87,13 @@ public:
     juce::AudioProcessorValueTreeState parameters;
     juce::MidiKeyboardState keyboardState;
 
+    /** The LFOs and envelopes, and what each moves. */
+    Modulation::Engine modulation;
+
+    /** Where a target's been moved to along its travel, from 0 to 1, as of the last block played: where it's set,
+        plus how far an LFO or envelope has moved it. */
+    float getMovedPosition (int target) const;
+
     /** How loud the output is, smoothed, for the visuals: 0 is silent. */
     float getOutputLevel() const noexcept                   { return outputLevel.load (std::memory_order_relaxed); }
 
@@ -126,8 +134,14 @@ private:
     /** How long the delay waits, in milliseconds: its time, or its note at the tempo if it's synced. */
     float getDelayTime() const;
 
-    /** How much of an effect is mixed in: none when it's switched off, so it plays dry and rests. */
-    static float mixOf (const std::atomic<float>* on, const std::atomic<float>* mix);
+    /** How much of an effect is mixed in for an oscillator: none when it's switched off, so it plays dry and rests. */
+    float mixOf (const std::atomic<float>* on, int mixTarget) const;
+
+    /** A target's value for the block just begun, in its own range: where it's set, moved by its LFO or envelope as
+        it is at the end of the block. */
+    float valueOf (int target) const;
+    std::array<juce::RangedAudioParameter*, Modulation::numTargets> targetParameters {};
+    std::array<std::atomic<float>*, Modulation::numTargets> targetValues {};
     std::atomic<float> outputLevel { 0.0f };
 
     /** Makes each oscillator's table in the background when a new one is chosen, so the audio never waits for it. */

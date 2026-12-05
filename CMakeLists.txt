@@ -45,7 +45,10 @@ target_sources(Wavefronts
         Source/Controls.cpp
         Source/Chorus.cpp
         Source/Delay.cpp
-        Source/Reverb.cpp)
+        Source/Reverb.cpp
+        Source/Modulation.cpp
+        Source/ModulationEditor.cpp
+        Source/ModulationPage.cpp)
 
 target_compile_definitions(Wavefronts
     PUBLIC

@@ -158,8 +158,9 @@ void WaveViewport::timerCallback()
     const auto elapsed = lastTick > 0.0 ? (float) juce::jmin (0.25, now - lastTick) : 0.0f;
     lastTick = now;
 
-    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), position1->convertFrom0to1 (position1->getValue()), elapsed);
-    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), position2->convertFrom0to1 (position2->getValue()), elapsed);
+    // Where each wavefront is playing: where the pointer put it, moved by any LFO or envelope on it.
+    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), processor.getMovedPosition (Modulation::position1), elapsed);
+    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), processor.getMovedPosition (Modulation::position2), elapsed);
 
     if (isShowing())
         repaint();
@@ -208,8 +209,8 @@ void WaveViewport::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
     const auto w = bounds.getWidth(), h = bounds.getHeight();
-    const auto p1 = position1->convertFrom0to1 (position1->getValue());
-    const auto p2 = position2->convertFrom0to1 (position2->getValue());
+    const auto p1 = processor.getMovedPosition (Modulation::position1);
+    const auto p2 = processor.getMovedPosition (Modulation::position2);
 
     g.setGradientFill (juce::ColourGradient (Look::background.brighter (0.06f), w * 0.5f, h * 0.45f,
                                              Look::background.darker (0.4f), 0.0f, 0.0f, true));
@@ -258,13 +259,15 @@ void WaveViewport::drawLabels (juce::Graphics& g, float p1, float p2)
     auto area = getLocalBounds().reduced (18, 14);
     const auto line = [&] (int osc, juce::RangedAudioParameter* shape, float position)
     {
+        const auto assignment = processor.modulation.getAssignment (osc == 0 ? Modulation::position1 : Modulation::position2);
+        const auto movedBy = assignment.isActive() ? "   moved by " + Modulation::getSourceName (assignment.source) : juce::String();
         auto row = area.removeFromTop (22);
         g.setColour (Look::oscColour (osc, position));
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         g.drawText ("OSC " + juce::String (osc + 1), row.removeFromLeft (52), juce::Justification::centredLeft);
         g.setColour (Look::text);
         g.setFont (juce::FontOptions (14.0f));
-        g.drawText (shape->getCurrentValueAsText() + "   " + juce::String (juce::roundToInt (position * 100.0f)) + "%",
+        g.drawText (shape->getCurrentValueAsText() + "   " + juce::String (juce::roundToInt (position * 100.0f)) + "%" + movedBy,
                     row, juce::Justification::centredLeft);
     };
 

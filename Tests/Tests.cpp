@@ -191,6 +191,143 @@ namespace
         check (dry < 1.0e-6f, "oscillator 2 rings on in oscillator 1's reverb, at " + juce::String (dry));
         check (wet > 1.0e-4f, "oscillator 2's own reverb mix doesn't ring on");
     }
+
+    /** Plays silence through a processor for a number of blocks, with the MIDI given at the start of the first. */
+    void run (WavefrontsProcessor& processor, int blocks, juce::MidiBuffer midi = {}, std::function<void()> afterEach = {})
+    {
+        juce::AudioBuffer<float> buffer (2, 512);
+
+        for (int block = 0; block < blocks; ++block)
+        {
+            processor.processBlock (buffer, midi);
+            midi.clear();
+
+            if (afterEach)
+                afterEach();
+        }
+    }
+
+    void checkModulation()
+    {
+        using namespace Modulation;
+
+        // An LFO on a position sweeps it through the whole table and back, with the pad holding it in the middle.
+        {
+            WavefrontsProcessor processor;
+            processor.setParameterValue (ParamIDs::position1, 0.5f);
+            processor.prepareToPlay (48000.0, 512);
+            processor.modulation.setAssignment (position1, { 0, 1.0f, 0.0f, false });     // LFO 1, a 0.5 Hz sine
+
+            float lowest = 1.0f, highest = 0.0f;
+            run (processor, 200, {}, [&]
+            {
+                lowest = juce::jmin (lowest, processor.getMovedPosition (position1));
+                highest = juce::jmax (highest, processor.getMovedPosition (position1));
+            });
+
+            check (lowest < 0.05f && highest > 0.95f, "an LFO on a position swept from " + juce::String (lowest) + " to " + juce::String (highest));
+        }
+
+        // A position moved past its end bounces back off it; anything else stops there.
+        check (std::abs (applyOffset (position1, 0.9f, 0.3f) - 0.8f) < 1.0e-5f, "a position doesn't bounce off its end");
+        check (std::abs (applyOffset (position2, 0.1f, -0.3f) - 0.2f) < 1.0e-5f, "a position doesn't bounce off its start");
+        check (juce::exactlyEqual (applyOffset (level1, 0.9f, 0.3f), 1.0f), "a level isn't stopped at its end");
+
+        // An envelope rises with a note, falls to its sustain, and lets go when the note ends.
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.modulation.setAssignment (reverbMix1, { envelopeSource (0), 1.0f, 0.0f, false });
+
+            juce::MidiBuffer on, off;
+            on.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+            off.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+
+            float peak = 0.0f;
+            run (processor, 4, on, [&] { peak = juce::jmax (peak, processor.modulation.getOffsetAtEnd (reverbMix1)); });
+            check (peak > 0.9f, "Env 1 peaked at " + juce::String (peak));
+
+            run (processor, 150);     // over a second and a half, long past its decay
+            const auto held = processor.modulation.getOffsetAtEnd (reverbMix1);
+            check (std::abs (held - 0.7f) < 0.02f, "Env 1 held at " + juce::String (held) + " rather than its sustain, 70%");
+
+            run (processor, 100, off);
+            const auto after = processor.modulation.getOffsetAtEnd (reverbMix1);
+            check (after < 0.001f, "Env 1 was still at " + juce::String (after) + " a second after its note ended");
+        }
+
+        // Half a cycle's phase turns a triangle upside down; inverted does the same.
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.modulation.setAssignment (chorusDepth, { 1, 1.0f, 0.0f, false });     // LFO 2, a 2 Hz triangle
+            processor.modulation.setAssignment (chorusFeedback, { 1, 1.0f, 0.5f, false });
+            processor.modulation.setAssignment (chorusDelay, { 1, 1.0f, 0.0f, true });
+
+            float phaseError = 0.0f, invertError = 0.0f, swing = 0.0f;
+            run (processor, 60, {}, [&]
+            {
+                auto& engine = processor.modulation;
+                for (int i = 0; i < 512; ++i)
+                {
+                    phaseError = juce::jmax (phaseError, std::abs (engine.getOffset (chorusDepth, i) + engine.getOffset (chorusFeedback, i)));
+                    invertError = juce::jmax (invertError, std::abs (engine.getOffset (chorusDepth, i) + engine.getOffset (chorusDelay, i)));
+                    swing = juce::jmax (swing, std::abs (engine.getOffset (chorusDepth, i)));
+                }
+            });
+
+            check (phaseError < 0.002f, "half a cycle's phase is off by " + juce::String (phaseError));
+            check (invertError < 1.0e-6f, "inverting is off by " + juce::String (invertError));
+            check (std::abs (swing - 0.5f) < 0.01f, "a range of 100% swung " + juce::String (swing) + " either way, not 50%");
+        }
+
+        // A retriggered LFO starts its wave again with each note.
+        {
+            WavefrontsProcessor processor;
+            processor.setParameterValue (Engine::lfoRetriggerID (0), 1.0f);
+            processor.prepareToPlay (48000.0, 512);
+            processor.modulation.setAssignment (volume, { 0, 1.0f, 0.0f, false });
+
+            run (processor, 37);       // some way into its cycle
+            juce::MidiBuffer on;
+            on.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 100);
+            run (processor, 1, on);
+
+            const auto atNote = processor.modulation.getOffset (volume, 100);
+            const auto after = processor.modulation.getOffset (volume, 511);
+            check (std::abs (atNote) < 1.0e-4f && after > 0.0f, "a retriggered sine didn't start again from 0 at the note");
+        }
+
+        // What the LFOs and envelopes move is saved and loaded with the sound.
+        {
+            WavefrontsProcessor saved;
+            const Assignment assignment { envelopeSource (2), 0.35f, 0.25f, true };
+            saved.modulation.setAssignment (position2, assignment);
+            saved.modulation.setAssignment (delayMix2, { 3, 0.8f, 0.0f, false });
+
+            juce::MemoryBlock state;
+            saved.getStateInformation (state);
+
+            WavefrontsProcessor loaded;
+            loaded.modulation.setAssignment (level1, { 1, 0.5f, 0.0f, false });     // not in the saved sound, so it goes
+            loaded.setStateInformation (state.getData(), (int) state.getSize());
+
+            check (loaded.modulation.getAssignment (position2) == assignment, "Osc 2 Position's envelope wasn't loaded");
+            check (loaded.modulation.getAssignment (delayMix2).source == 3, "Delay Osc 2 Mix's LFO wasn't loaded");
+            check (! loaded.modulation.getAssignment (level1).isActive(), "loading a sound left an LFO the sound doesn't have");
+
+            // Saving again doesn't keep the old list alongside the new one.
+            juce::MemoryBlock again;
+            loaded.getStateInformation (again);
+            auto xml = juce::AudioProcessor::getXmlFromBinary (again.getData(), (int) again.getSize());
+            int lists = 0;
+            for (auto* child : xml->getChildIterator())
+                lists += child->hasTagName (Engine::treeType.toString()) ? 1 : 0;
+            check (lists == 1, "the saved sound has " + juce::String (lists) + " lists of what's moved");
+        }
+
+        std::cout << "Modulation: checked\n";
+    }
 }
 
 int main()
@@ -200,6 +337,7 @@ int main()
     checkPlaying();
     checkEffects();
     checkSeparateMixes();
+    checkModulation();
     checkTables();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");

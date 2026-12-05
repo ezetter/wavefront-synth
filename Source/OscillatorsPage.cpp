@@ -1,5 +1,6 @@
 #include "OscillatorsPage.h"
 #include "Controls.h"
+#include "ModulationEditor.h"
 #include "WaveViewport.h"
 #include "Wavetables.h"
 
@@ -35,13 +36,32 @@ public:
         g.setColour (isSelected ? Look::text.brighter (0.3f) : Look::dimText);
         g.setFont (juce::FontOptions (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
         g.drawFittedText (Wavetables::names()[index], nameArea.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+
+        // The chosen table names what moves the position through it, in its colour.
+        if (isSelected && grid.shownAssignment.isActive())
+        {
+            const auto sourceColour = Look::sourceColour (grid.shownAssignment.source);
+            const auto badge = juce::Rectangle<float> (46.0f, 17.0f).withPosition (bounds.getRight() - 51.0f, bounds.getY() + 5.0f);
+            g.setColour (sourceColour.withAlpha (0.18f));
+            g.fillRoundedRectangle (badge, 8.5f);
+            g.setColour (sourceColour);
+            g.drawRoundedRectangle (badge, 8.5f, 1.0f);
+            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+            g.drawText (Modulation::getSourceName (grid.shownAssignment.source), badge, juce::Justification::centred);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+            ModulationEditor::show (grid.processor, grid.positionTarget(), *this);
     }
 
     void mouseEnter (const juce::MouseEvent&) override    { repaint(); }
     void mouseExit (const juce::MouseEvent&) override     { repaint(); }
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (e.mouseWasClicked())
+        if (e.mouseWasClicked() && ! e.mods.isPopupMenu())
             grid.select (index);
     }
 
@@ -92,7 +112,8 @@ private:
 };
 
 ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
-    : osc (oscIndex),
+    : processor (p),
+      osc (oscIndex),
       parameterID (oscIndex == 0 ? ParamIDs::shape1 : ParamIDs::shape2),
       attachment (*p.parameters.getParameter (parameterID),
                   [this] (float value)
@@ -109,9 +130,24 @@ ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
         addChildComponent (tiles.add (new Tile (*this, i)));
 
     attachment.sendInitialUpdate();
+    startTimerHz (10);
 }
 
 ShapeGrid::~ShapeGrid() = default;
+
+void ShapeGrid::timerCallback()
+{
+    const auto assignment = processor.modulation.getAssignment (positionTarget());
+
+    if (assignment != shownAssignment)
+    {
+        shownAssignment = assignment;
+        repaint();
+
+        if (juce::isPositiveAndBelow (selected, tiles.size()))
+            tiles[selected]->repaint();
+    }
+}
 
 void ShapeGrid::select (int index)
 {
@@ -141,10 +177,16 @@ void ShapeGrid::paint (juce::Graphics& g)
     g.setColour (Look::oscColour (osc, 0.5f));
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     g.drawText ("OSC " + juce::String (osc + 1), header.removeFromLeft (70), juce::Justification::centredLeft);
+    auto text = Wavetables::names()[selected] + juce::String ("  -  moved by ") + (osc == 0 ? "up/down" : "left/right") + " on the pad";
+
+    if (shownAssignment.isActive())
+        text << " and " << Modulation::getSourceName (shownAssignment.source);
+    else
+        text << ";  right-click a table for an LFO";
+
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (13.0f));
-    g.drawText (Wavetables::names()[selected] + juce::String ("  -  moved by ") + (osc == 0 ? "up/down" : "left/right") + " on the pad",
-                header, juce::Justification::centredLeft);
+    g.drawFittedText (text, header, juce::Justification::centredLeft, 1, 0.8f);
 }
 
 void ShapeGrid::resized()
@@ -193,6 +235,10 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
 {
     for (auto* child : std::initializer_list<juce::Component*> { &grid1, &grid2, &level1, &level2, &volume })
         addAndMakeVisible (child);
+
+    level1.setModulation (p, Modulation::level1);
+    level2.setModulation (p, Modulation::level2);
+    volume.setModulation (p, Modulation::volume);
 }
 
 void OscillatorsPage::paint (juce::Graphics& g)

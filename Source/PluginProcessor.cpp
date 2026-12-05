@@ -140,8 +140,16 @@ namespace
 
 WavefrontsProcessor::WavefrontsProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters (*this, nullptr, "Wavefronts", createLayout())
+      parameters (*this, nullptr, "Wavefronts", createLayout()),
+      modulation (parameters)
 {
+    for (int t = 0; t < Modulation::numTargets; ++t)
+    {
+        targetParameters[(size_t) t] = parameters.getParameter (Modulation::getParameterID (t));
+        targetValues[(size_t) t] = parameters.getRawParameterValue (Modulation::getParameterID (t));
+        jassert (targetParameters[(size_t) t] != nullptr);
+    }
+
     shape1Param = parameters.getRawParameterValue (ParamIDs::shape1);
     shape2Param = parameters.getRawParameterValue (ParamIDs::shape2);
     position1Param = parameters.getRawParameterValue (ParamIDs::position1);
@@ -272,6 +280,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix2, 1 }, "Reverb Osc 2 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
     }
 
+    Modulation::Engine::addParameters (layout);
     return layout;
 }
 
@@ -305,6 +314,7 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     }
 
     effectsBuffer.setSize (4, samplesPerBlock);
+    modulation.prepare (sampleRate, samplesPerBlock);
 }
 
 void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -317,8 +327,16 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
     if ((size_t) numSamples > controls.position1.size())
+    {
         for (auto* list : { &controls.position1, &controls.position2, &controls.gain1, &controls.gain2 })
             list->resize ((size_t) numSamples);
+
+        modulation.prepare (getSampleRate(), numSamples);
+    }
+
+    // The LFOs and envelopes run through the block first, following its notes.
+    modulation.process (midi, numSamples);
+    using namespace Modulation;
 
     if (auto* table = Wavetables::tryGet ((int) shape1Param->load()))
         playing1 = table;
@@ -335,14 +353,16 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     for (int i = 0; i < numSamples; ++i)
     {
-        controls.position1[(size_t) i] = position1.getNextValue();
-        controls.position2[(size_t) i] = position2.getNextValue();
+        // Where each is set (by the pad, say), moved by its LFO or envelope: the two add, so moving across the pad
+        // with an LFO speeds the wavefront up, and against it slows it, or turns it back.
+        controls.position1[(size_t) i] = applyOffset (Target::position1, position1.getNextValue(), modulation.getOffset (Target::position1, i));
+        controls.position2[(size_t) i] = applyOffset (Target::position2, position2.getNextValue(), modulation.getOffset (Target::position2, i));
 
         // Each oscillator at its own level, both under the volume.
-        const auto level = volume.getNextValue();
+        const auto level = applyOffset (Target::volume, volume.getNextValue(), modulation.getOffset (Target::volume, i));
         const auto amount = level * level * headroom;
-        controls.gain1[(size_t) i] = level1.getNextValue() * amount;
-        controls.gain2[(size_t) i] = level2.getNextValue() * amount;
+        controls.gain1[(size_t) i] = applyOffset (Target::level1, level1.getNextValue(), modulation.getOffset (Target::level1, i)) * amount;
+        controls.gain2[(size_t) i] = applyOffset (Target::level2, level2.getNextValue(), modulation.getOffset (Target::level2, i)) * amount;
     }
 
     // The voices play each oscillator in stereo for the effects, whatever the output's channels.
@@ -368,11 +388,12 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         auto* right = voices.getWritePointer (osc * 2 + 1);
         const Chorus::Pair pair { left, right };
 
-        chorus[(size_t) osc].process (&pair, 1, numSamples, { fx.chorusRate->load(), fx.chorusDepth->load(), fx.chorusDelay->load(),
-                                                              fx.chorusFeedback->load(), mixOf (fx.chorusOn, fx.chorusMix[osc]) });
-        delay[(size_t) osc].process (left, right, numSamples, { delayTime, fx.delayFeedback->load(), mixOf (fx.delayOn, fx.delayMix[osc]) });
-        reverb[(size_t) osc].process (left, right, numSamples, { fx.reverbDelay->load(), fx.reverbSize->load(), fx.reverbDecay->load(),
-                                                                 mixOf (fx.reverbOn, fx.reverbMix[osc]) });
+        chorus[(size_t) osc].process (&pair, 1, numSamples, { valueOf (chorusRate), valueOf (chorusDepth), valueOf (chorusDelay),
+                                                              valueOf (chorusFeedback), mixOf (fx.chorusOn, osc == 0 ? chorusMix1 : chorusMix2) });
+        delay[(size_t) osc].process (left, right, numSamples, { delayTime, valueOf (delayFeedback),
+                                                                mixOf (fx.delayOn, osc == 0 ? delayMix1 : delayMix2) });
+        reverb[(size_t) osc].process (left, right, numSamples, { valueOf (reverbDelay), valueOf (reverbSize), valueOf (reverbDecay),
+                                                                 mixOf (fx.reverbOn, osc == 0 ? reverbMix1 : reverbMix2) });
     }
 
     // The two oscillators together, after their effects.
@@ -395,17 +416,40 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     outputLevel.store (juce::jmax (peak, outputLevel.load() * decay));
 }
 
-float WavefrontsProcessor::mixOf (const std::atomic<float>* on, const std::atomic<float>* mix)
+float WavefrontsProcessor::mixOf (const std::atomic<float>* on, int mixTarget) const
 {
-    return on->load() >= 0.5f ? mix->load() : 0.0f;
+    return on->load() >= 0.5f ? valueOf (mixTarget) : 0.0f;
+}
+
+float WavefrontsProcessor::valueOf (int target) const
+{
+    const auto value = targetValues[(size_t) target]->load();
+
+    if (! modulation.isMoved (target))
+        return value;
+
+    // Moved along the control's travel, as its dial turns, so a rate or a time moves evenly through its range.
+    const auto* parameter = targetParameters[(size_t) target];
+    return parameter->convertFrom0to1 (Modulation::applyOffset (target, parameter->convertTo0to1 (value), modulation.getOffsetAtEnd (target)));
+}
+
+float WavefrontsProcessor::getMovedPosition (int target) const
+{
+    const auto* parameter = targetParameters[(size_t) target];
+    const auto position = parameter->convertTo0to1 (targetValues[(size_t) target]->load());
+
+    if (! modulation.getAssignment (target).isActive())
+        return position;
+
+    return Modulation::applyOffset (target, position, modulation.getOffsetAtEnd (target));
 }
 
 float WavefrontsProcessor::getDelayTime() const
 {
     if (fx.delaySync->load() < 0.5f)
-        return fx.delayTime->load();
+        return valueOf (Modulation::delayTime);
 
-    return (float) (Delay::getDivisionBeats (juce::roundToInt (fx.delayDivision->load())) * 60000.0 / tempo);
+    return (float) (Delay::getDivisionBeats (juce::roundToInt (valueOf (Modulation::delayDivision))) * 60000.0 / tempo);
 }
 
 const std::vector<WavefrontsProcessor::ReverbRoom>& WavefrontsProcessor::getReverbRooms()
@@ -466,15 +510,28 @@ void WavefrontsProcessor::setParameterValue (const juce::String& id, float value
 
 void WavefrontsProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = parameters.copyState().createXml())
+    // The parameters, with what the LFOs and envelopes move alongside them.
+    auto state = parameters.copyState();
+    state.removeChild (state.getChildWithName (Modulation::Engine::treeType), nullptr);
+    state.appendChild (modulation.toValueTree(), nullptr);
+
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
 void WavefrontsProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
+    {
         if (xml->hasTagName (parameters.state.getType()))
-            parameters.replaceState (juce::ValueTree::fromXml (*xml));
+        {
+            auto state = juce::ValueTree::fromXml (*xml);
+            const auto moves = state.getChildWithName (Modulation::Engine::treeType);
+            modulation.fromValueTree (moves);
+            state.removeChild (moves, nullptr);
+            parameters.replaceState (state);
+        }
+    }
 }
 
 juce::AudioProcessorEditor* WavefrontsProcessor::createEditor()

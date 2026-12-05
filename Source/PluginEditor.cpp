@@ -40,12 +40,13 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
     : AudioProcessorEditor (p),
       playPage (p),
       oscillatorsPage (p),
-      effectsPage (p)
+      effectsPage (p),
+      modulationPage (p)
 {
     lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
     setLookAndFeel (&lookAndFeel);
 
-    for (auto* tab : { &playTab, &oscillatorsTab, &effectsTab })
+    for (auto* tab : { &playTab, &oscillatorsTab, &effectsTab, &modulationTab })
     {
         tab->setClickingTogglesState (false);
         tab->setColour (juce::TextButton::buttonColourId, Look::panel);
@@ -59,14 +60,17 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
 
     playTab.setConnectedEdges (juce::Button::ConnectedOnRight);
     oscillatorsTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    effectsTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    effectsTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    modulationTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
     playTab.onClick = [this] { showPage (play); };
     oscillatorsTab.onClick = [this] { showPage (oscillators); };
     effectsTab.onClick = [this] { showPage (effects); };
+    modulationTab.onClick = [this] { showPage (modulation); };
 
     addChildComponent (playPage);
     addChildComponent (oscillatorsPage);
     addChildComponent (effectsPage);
+    addChildComponent (modulationPage);
     showPage (play);
 
     setResizable (true, true);
@@ -84,9 +88,11 @@ void WavefrontsEditor::showPage (Page page)
     playPage.setVisible (page == play);
     oscillatorsPage.setVisible (page == oscillators);
     effectsPage.setVisible (page == effects);
+    modulationPage.setVisible (page == modulation);
     playTab.setToggleState (page == play, juce::dontSendNotification);
     oscillatorsTab.setToggleState (page == oscillators, juce::dontSendNotification);
     effectsTab.setToggleState (page == effects, juce::dontSendNotification);
+    modulationTab.setToggleState (page == modulation, juce::dontSendNotification);
 
     // The computer keyboard plays notes too (A, W, S, E, D ...) while the keyboard has focus.
     if (page == play && isShowing())
@@ -113,12 +119,14 @@ void WavefrontsEditor::resized()
     auto area = getLocalBounds();
     auto header = area.removeFromTop (headerHeight);
 
-    auto tabs = header.withSizeKeepingCentre (330, 28);
+    auto tabs = header.withSizeKeepingCentre (440, 28);
     playTab.setBounds (tabs.removeFromLeft (110));
     oscillatorsTab.setBounds (tabs.removeFromLeft (110));
-    effectsTab.setBounds (tabs);
+    effectsTab.setBounds (tabs.removeFromLeft (110));
+    modulationTab.setBounds (tabs);
 
     playPage.setBounds (area);
     oscillatorsPage.setBounds (area);
     effectsPage.setBounds (area);
+    modulationPage.setBounds (area);
 }

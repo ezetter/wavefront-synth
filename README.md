@@ -4,7 +4,7 @@ A two-oscillator wavetable synthesizer, built with [JUCE](https://juce.com), tha
 
 ## Playing it
 
-Wavefronts has three screens, switched with the **Play**, **Oscillators** and **Effects** tabs at the top.
+Wavefronts has four screens, switched with the **Play**, **Oscillators**, **Effects** and **Modulation** tabs at the top.
 
 ### Play
 
@@ -40,6 +40,32 @@ The sound goes through three effects in turn: chorus, then delay, then reverb. E
 Each effect has two mix dials, **Osc 1 Mix** and **Osc 2 Mix**, at its panel's right, in the oscillators' colours. Each sets how much of the effected sound you hear from that oscillator. The other dials are shared by both oscillators.
 
 Drag a dial up and down to turn it, and double-click it to reset it.
+
+### Modulation
+
+Five LFOs and five envelopes can move the synth's controls: every dial on the Oscillators and Effects screens, and each oscillator's position through its table. Their settings follow EZ Wavetable's, and giving them something to move follows EZ Synth.
+
+The screen has a card for each across the top, LFO 1 to 5, then Env 1 to 5, each with a small live picture and how many controls it moves. Click a card to open its panel below, with a large picture (a dot shows where it's got to), its settings, and the list of what it moves.
+
+- **An LFO** swings what it moves either side of where it's set, all the time.
+  - **Wave:** Sine, Triangle, Saw, Ramp, Square, S&H (a new random level each cycle), or Random (a smooth glide to a new random level each cycle).
+  - **Rate:** 0.02 to 30 Hz.
+  - **Retrigger:** starts the wave again from the beginning with each note.
+  - **Unipolar:** moves controls one way from where they're set, rather than either side.
+- **An envelope** moves what it moves one way from where it's set, with each note: up over its **Attack** (1 ms to 10 s), down over its **Decay** (5 ms to 10 s) to its **Sustain** level while keys are held, and back over its **Release** (5 ms to 10 s) once every key's let go. A new note starts its attack again from wherever it is.
+
+The LFOs and envelopes run once for the whole synth, not separately for each note. They move what every note shares: the positions, the levels, the volume and the effects. The notes' own loudness envelope stays as it was, so an envelope on the volume shapes the sound within each note but doesn't make it last longer.
+
+**Giving one something to move.** Right-click (or Control-click) a dial to open its editor. To move an oscillator's position through its table, right-click any of that oscillator's tiles on the Oscillators screen. You can also use **Move a control...** at the foot of a panel's list. In the editor:
+
+- **Moved by** chooses the LFO or envelope (or None). A control is moved by one at a time.
+- **Range** is how far it moves the control, as a share of the control's travel. An LFO at 100% swings it half its travel either side of where it's set; an envelope at 100% moves it the whole way at its peak.
+- **Phase** (for an LFO) shifts its wave for this control alone, so two controls on one LFO can move out of step.
+- **Polarity:** **Normal** raises the control as the LFO or envelope rises; **Inverted** lowers it.
+
+A dial that's being moved shows a ring, in the LFO's (blue) or envelope's (green) colour, from where it's set to where it's been moved to, with the LFO's or envelope's name under it. A moved table's chosen tile carries the same name as a badge. In a panel's list, click a control to open its editor, or its cross to stop moving it.
+
+**Moving a wavefront by hand and by LFO at once.** With an LFO or envelope on an oscillator's position, the pad still works: the pad sets where the position is set, and the LFO or envelope moves it from there. The two add up, so moving the pointer the same way the LFO is moving speeds the wavefront up. Moving against it slows it down, or turns it back if you move fast enough. Taken past either end of its table, the wavefront bounces back off the edge rather than sticking there. The Play screen draws the wavefront where it's playing, so it no longer sits right under the pointer.
 
 ## The wavetables
 
@@ -89,8 +115,11 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
 | `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles and level dials |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
-| `Source/Controls.*` | The glowing dials and switches the screens share |
-| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, and that each oscillator's effect mixes are its own (run `build/WavefrontsTests`) |
+| `Source/Controls.*` | The glowing dials and switches the screens share; a dial shows what moves it |
+| `Source/Modulation.*` | The LFOs and envelopes, what they move, and saving that with the sound |
+| `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
+| `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
+| `Tests/Tests.cpp` | Checks every table, the synth's output with and without effects, that each oscillator's effect mixes are its own, and the LFOs and envelopes (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -117,6 +146,14 @@ All of these can be automated from a host:
 | Reverb Size | 1 – 100 |
 | Reverb Decay | 0.1 – 20 s |
 | Chorus, Delay and Reverb Osc 1 Mix and Osc 2 Mix | 0 – 100% |
+| LFO 1–5 Shape | Sine, Triangle, Saw, Ramp, Square, S&H, Random |
+| LFO 1–5 Rate | 0.02 – 30 Hz |
+| LFO 1–5 Retrigger, Unipolar | on or off |
+| Env 1–5 Attack | 1 ms – 10 s |
+| Env 1–5 Decay, Release | 5 ms – 10 s |
+| Env 1–5 Sustain | 0 – 100% |
+
+What the LFOs and envelopes move isn't a parameter, but it's saved with the plugin's state (and the standalone app's), so a host's project keeps it.
 
 ### Things to tweak
 

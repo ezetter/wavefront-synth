@@ -1,0 +1,484 @@
+#include "Modulation.h"
+
+namespace Modulation
+{
+namespace
+{
+    struct TargetInfo
+    {
+        const char* parameterID;
+        const char* name;
+    };
+
+    // In the order of the Target enum.
+    constexpr std::array<TargetInfo, numTargets> targetInfo { {
+        { "position1", "Osc 1 Position" }, { "position2", "Osc 2 Position" },
+        { "level1", "Osc 1 Level" }, { "level2", "Osc 2 Level" }, { "volume", "Volume" },
+        { "chorusRate", "Chorus Rate" }, { "chorusDepth", "Chorus Depth" }, { "chorusDelay", "Chorus Delay" },
+        { "chorusFeedback", "Chorus Feedback" }, { "chorusMix1", "Chorus Osc 1 Mix" }, { "chorusMix2", "Chorus Osc 2 Mix" },
+        { "delayTime", "Delay Time" }, { "delayDivision", "Delay Note" }, { "delayFeedback", "Delay Feedback" },
+        { "delayMix1", "Delay Osc 1 Mix" }, { "delayMix2", "Delay Osc 2 Mix" },
+        { "reverbDelay", "Reverb Pre-delay" }, { "reverbSize", "Reverb Size" }, { "reverbDecay", "Reverb Decay" },
+        { "reverbMix1", "Reverb Osc 1 Mix" }, { "reverbMix2", "Reverb Osc 2 Mix" },
+    } };
+
+    // Each LFO and envelope starts out different, so they're ready to use as they are.
+    constexpr std::array<int, numLfos> defaultShapes { sine, triangle, saw, random, square };
+    constexpr std::array<float, numLfos> defaultRates { 0.5f, 2.0f, 5.0f, 0.2f, 8.0f };
+
+    struct EnvelopeDefaults { float attack, decay, sustain, release; };
+    constexpr std::array<EnvelopeDefaults, numEnvelopes> envelopeDefaults { {
+        { 0.005f, 0.4f, 0.7f, 0.35f },      // a quick pluck that holds
+        { 0.01f, 0.6f, 0.3f, 0.4f },        // falls back further
+        { 0.5f, 1.0f, 0.5f, 1.0f },         // a slow swell
+        { 2.0f, 2.0f, 0.6f, 2.0f },         // slower still
+        { 0.001f, 0.15f, 0.0f, 0.1f },      // a short blip, for a snap of movement with each note
+    } };
+
+    /** A range that runs evenly through the octaves, as rates and times feel. */
+    juce::NormalisableRange<float> exponentialRange (float lowest, float highest)
+    {
+        return { lowest, highest,
+                 [] (float start, float end, float proportion) { return start * std::pow (end / start, proportion); },
+                 [] (float start, float end, float value) { return std::log (value / start) / std::log (end / start); } };
+    }
+
+    juce::String formatTime (float seconds)
+    {
+        if (const auto milliseconds = juce::roundToInt (seconds * 1000.0f); milliseconds < 1000)
+            return juce::String (milliseconds) + " ms";
+
+        return juce::String (seconds, seconds < 10.0f ? 2 : 1) + " s";
+    }
+
+    float parseTime (const juce::String& text)
+    {
+        const auto value = text.retainCharacters ("0123456789.").getFloatValue();
+        return text.containsIgnoreCase ("ms") || ! text.containsIgnoreCase ("s") ? value / 1000.0f : value;
+    }
+
+    juce::String formatRate (float hertz)
+    {
+        return juce::String (hertz, hertz < 1.0f ? 2 : (hertz < 10.0f ? 1 : 0)) + " Hz";
+    }
+
+    float randomValue (juce::uint32 cycle, juce::uint32 seed) noexcept
+    {
+        // A hash of the cycle, so each cycle's value is the same however it's reached.
+        auto x = cycle * 0x9E3779B1u + seed * 0x85EBCA6Bu + 0x0BAD5EEDu;
+        x ^= x >> 15; x *= 0x2C1B3C6Du;
+        x ^= x >> 12; x *= 0x297A2D39u;
+        x ^= x >> 15;
+        return (float) (x >> 8) / 8388608.0f - 1.0f;
+    }
+}
+
+juce::String getSourceName (int source)
+{
+    return isEnvelope (source) ? "Env " + juce::String (source - numLfos + 1) : "LFO " + juce::String (source + 1);
+}
+
+const char* getParameterID (int target)        { return targetInfo[(size_t) target].parameterID; }
+juce::String getTargetName (int target)        { return targetInfo[(size_t) target].name; }
+
+std::optional<int> findTarget (const juce::String& parameterID)
+{
+    for (int t = 0; t < numTargets; ++t)
+        if (parameterID == targetInfo[(size_t) t].parameterID)
+            return t;
+
+    return std::nullopt;
+}
+
+float applyOffset (int target, float position, float offset) noexcept
+{
+    const auto moved = position + offset;
+
+    if (! isPosition (target))
+        return juce::jlimit (0.0f, 1.0f, moved);
+
+    // Folded back at either end, so it bounces off rather than sticking there.
+    auto folded = std::fmod (std::abs (moved), 2.0f);
+    return folded > 1.0f ? 2.0f - folded : folded;
+}
+
+juce::StringArray getShapeNames()
+{
+    return { "Sine", "Triangle", "Saw", "Ramp", "Square", "S&H", "Random" };
+}
+
+float shapeValue (int shape, float phase, juce::uint32 cycle, juce::uint32 seed) noexcept
+{
+    switch (shape)
+    {
+        case sine:          return std::sin (juce::MathConstants<float>::twoPi * phase);
+        case triangle:      { const auto x = phase + 0.25f; return 1.0f - 4.0f * std::abs (x - std::floor (x) - 0.5f); }
+        case saw:           return 2.0f * phase - 1.0f;
+        case ramp:          return 1.0f - 2.0f * phase;
+        case square:        return phase < 0.5f ? 1.0f : -1.0f;
+        case sampleAndHold: return randomValue (cycle, seed);
+        case random:
+        {
+            // Smoothly from one random value to the next over each cycle.
+            const auto from = randomValue (cycle, seed), to = randomValue (cycle + 1, seed);
+            const auto s = phase * phase * (3.0f - 2.0f * phase);
+            return from + (to - from) * s;
+        }
+        default:            return 0.0f;
+    }
+}
+
+//==============================================================================
+Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
+{
+    for (int i = 0; i < numLfos; ++i)
+    {
+        auto& lfo = lfos[(size_t) i];
+        lfo.shape = parameters.getRawParameterValue (lfoShapeID (i));
+        lfo.rate = parameters.getRawParameterValue (lfoRateID (i));
+        lfo.retrigger = parameters.getRawParameterValue (lfoRetriggerID (i));
+        lfo.unipolar = parameters.getRawParameterValue (lfoUnipolarID (i));
+    }
+
+    for (int i = 0; i < numEnvelopes; ++i)
+    {
+        auto& envelope = envelopes[(size_t) i];
+        envelope.attack = parameters.getRawParameterValue (envelopeAttackID (i));
+        envelope.decay = parameters.getRawParameterValue (envelopeDecayID (i));
+        envelope.sustain = parameters.getRawParameterValue (envelopeSustainID (i));
+        envelope.release = parameters.getRawParameterValue (envelopeReleaseID (i));
+    }
+}
+
+void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout& layout)
+{
+    using namespace juce;
+
+    const auto timeAttributes = AudioParameterFloatAttributes()
+                                    .withStringFromValueFunction ([] (float seconds, int) { return formatTime (seconds); })
+                                    .withValueFromStringFunction (parseTime);
+
+    for (int i = 0; i < numLfos; ++i)
+    {
+        const auto name = "LFO " + String (i + 1);
+        auto rateRange = exponentialRange (0.02f, 30.0f);
+
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { lfoShapeID (i), 1 }, name + " Shape", getShapeNames(),
+                                                            defaultShapes[(size_t) i]));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { lfoRateID (i), 1 }, name + " Rate", rateRange,
+                                                           defaultRates[(size_t) i],
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float hertz, int) { return formatRate (hertz); })
+                                                               .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("0123456789.").getFloatValue(); })));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoRetriggerID (i), 1 }, name + " Retrigger", false));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoUnipolarID (i), 1 }, name + " Unipolar", false));
+    }
+
+    for (int i = 0; i < numEnvelopes; ++i)
+    {
+        const auto name = "Env " + String (i + 1);
+        const auto& defaults = envelopeDefaults[(size_t) i];
+
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { envelopeAttackID (i), 1 }, name + " Attack",
+                                                           exponentialRange (0.001f, 10.0f), defaults.attack, timeAttributes));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { envelopeDecayID (i), 1 }, name + " Decay",
+                                                           exponentialRange (0.005f, 10.0f), defaults.decay, timeAttributes));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { envelopeSustainID (i), 1 }, name + " Sustain",
+                                                           NormalisableRange<float> (0.0f, 1.0f), defaults.sustain,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float value, int) { return String (roundToInt (value * 100.0f)) + "%"; })
+                                                               .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("0123456789.").getFloatValue() / 100.0f; })));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { envelopeReleaseID (i), 1 }, name + " Release",
+                                                           exponentialRange (0.005f, 10.0f), defaults.release, timeAttributes));
+    }
+}
+
+void Engine::prepare (double newSampleRate, int maximumBlockSize)
+{
+    sampleRate = newSampleRate;
+    const auto size = (size_t) maximumBlockSize;
+
+    for (auto& list : lfoPhases)        list.assign (size, 0.0f);
+    for (auto& list : lfoCycles)        list.assign (size, 0);
+    for (auto& list : sourceValues)     list.assign (size, 0.0f);
+    for (auto& list : offsets)          list.assign (size, 0.0f);
+}
+
+void Engine::noteStarted()
+{
+    for (auto& envelope : envelopes)
+        envelope.stage = 1;     // from wherever it is, so it never jumps
+
+    for (auto& lfo : lfos)
+    {
+        if (lfo.retrigger->load() >= 0.5f)
+        {
+            lfo.phase = 0.0f;
+            ++lfo.cycle;        // a new random value for the random waves
+        }
+    }
+}
+
+void Engine::allNotesEnded()
+{
+    for (auto& envelope : envelopes)
+        if (envelope.stage == 1 || envelope.stage == 2)
+            envelope.stage = 3;
+}
+
+void Engine::runSources (int start, int end)
+{
+    if (start >= end)
+        return;
+
+    const auto dt = (float) (1.0 / sampleRate);
+
+    for (int l = 0; l < numLfos; ++l)
+    {
+        auto& lfo = lfos[(size_t) l];
+        const auto step = lfo.rate->load() * dt;
+        const auto shape = (int) lfo.shape->load();
+        const auto seed = (juce::uint32) (l * 77 + 1);
+        auto* phases = lfoPhases[(size_t) l].data();
+        auto* cycles = lfoCycles[(size_t) l].data();
+        auto* values = sourceValues[(size_t) l].data();
+
+        for (int i = start; i < end; ++i)
+        {
+            phases[i] = lfo.phase;
+            cycles[i] = lfo.cycle;
+            values[i] = shapeValue (shape, lfo.phase, lfo.cycle, seed);
+
+            lfo.phase += step;
+            if (lfo.phase >= 1.0f)
+            {
+                lfo.phase -= std::floor (lfo.phase);
+                ++lfo.cycle;
+            }
+        }
+    }
+
+    for (int e = 0; e < numEnvelopes; ++e)
+    {
+        auto& envelope = envelopes[(size_t) e];
+        const auto sustain = envelope.sustain->load();
+
+        // As EZ Wavetable's envelopes: the attack aims past the top so it rises nearly straight, then the decay and
+        // release fall away in curves, each over about the time it's set to.
+        const auto attackStep = 1.0f - std::exp (-dt * 1.466f / envelope.attack->load());
+        const auto decayFactor = std::exp (-dt * 5.0f / envelope.decay->load());
+        const auto releaseFactor = std::exp (-dt * 5.0f / envelope.release->load());
+        auto* values = sourceValues[(size_t) envelopeSource (e)].data();
+
+        for (int i = start; i < end; ++i)
+        {
+            switch (envelope.stage)
+            {
+                case 1:
+                    envelope.level += (1.3f - envelope.level) * attackStep;
+                    if (envelope.level >= 1.0f)
+                    {
+                        envelope.level = 1.0f;
+                        envelope.stage = 2;
+                    }
+                    break;
+
+                case 2:
+                    envelope.level = sustain + (envelope.level - sustain) * decayFactor;
+                    break;
+
+                case 3:
+                    envelope.level *= releaseFactor;
+                    if (envelope.level < 0.0003f)
+                    {
+                        envelope.level = 0.0f;
+                        envelope.stage = 0;
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+
+            values[i] = envelope.level;
+        }
+    }
+}
+
+float Engine::lfoOutput (int lfo, int sample, float phaseShift) const noexcept
+{
+    const auto& state = lfos[(size_t) lfo];
+    float value;
+
+    if (phaseShift <= 0.0f)
+    {
+        value = sourceValues[(size_t) lfo][(size_t) sample];
+    }
+    else
+    {
+        // Where the wave was that share of a cycle ago.
+        auto phase = lfoPhases[(size_t) lfo][(size_t) sample] - phaseShift;
+        auto cycle = lfoCycles[(size_t) lfo][(size_t) sample];
+
+        if (phase < 0.0f)
+        {
+            phase += 1.0f;
+            --cycle;
+        }
+
+        value = shapeValue ((int) state.shape->load(), phase, cycle, (juce::uint32) (lfo * 77 + 1));
+    }
+
+    return state.unipolar->load() >= 0.5f ? 0.5f + 0.5f * value : 0.5f * value;
+}
+
+void Engine::process (const juce::MidiBuffer& midi, int numSamples)
+{
+    int done = 0;
+
+    for (const auto metadata : midi)
+    {
+        const auto message = metadata.getMessage();
+        const auto position = juce::jlimit (0, numSamples, metadata.samplePosition);
+        runSources (done, position);
+        done = juce::jmax (done, position);
+
+        const auto key = (size_t) ((message.getChannel() - 1) * 128 + message.getNoteNumber());
+
+        if (message.isNoteOn())
+        {
+            heldKeys.set (key);
+            noteStarted();
+        }
+        else if (message.isNoteOff())
+        {
+            heldKeys.reset (key);
+            if (heldKeys.none())
+                allNotesEnded();
+        }
+        else if (message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            heldKeys.reset();
+            allNotesEnded();
+        }
+    }
+
+    runSources (done, numSamples);
+
+    // How far each target's moved, sample by sample.
+    for (int t = 0; t < numTargets; ++t)
+    {
+        const auto assignment = getAssignment (t);
+        moved[(size_t) t] = assignment.isActive() && numSamples > 0;
+
+        if (! moved[(size_t) t])
+        {
+            endOffsets[(size_t) t].store (0.0f, std::memory_order_relaxed);
+            continue;
+        }
+
+        const auto scale = (assignment.inverted ? -1.0f : 1.0f) * assignment.range;
+        auto* out = offsets[(size_t) t].data();
+
+        if (isEnvelope (assignment.source))
+        {
+            const auto* values = sourceValues[(size_t) assignment.source].data();
+            for (int i = 0; i < numSamples; ++i)
+                out[i] = scale * values[i];
+        }
+        else
+        {
+            for (int i = 0; i < numSamples; ++i)
+                out[i] = scale * lfoOutput (assignment.source, i, assignment.phase);
+        }
+
+        endOffsets[(size_t) t].store (out[numSamples - 1], std::memory_order_relaxed);
+    }
+
+    if (numSamples > 0)
+    {
+        for (int l = 0; l < numLfos; ++l)
+            lfoPhaseShown[(size_t) l].store (lfoPhases[(size_t) l][(size_t) numSamples - 1], std::memory_order_relaxed);
+
+        for (int s = 0; s < numSources; ++s)
+            sourceShown[(size_t) s].store (sourceValues[(size_t) s][(size_t) numSamples - 1], std::memory_order_relaxed);
+
+        for (int e = 0; e < numEnvelopes; ++e)
+            envelopeStageShown[(size_t) e].store (envelopes[(size_t) e].stage, std::memory_order_relaxed);
+    }
+}
+
+Assignment Engine::getAssignment (int target) const noexcept
+{
+    const auto& shared = assignments[(size_t) target];
+    Assignment result;
+    result.source = shared.source.load();
+    result.range = shared.range.load();
+    result.phase = shared.phase.load();
+    result.inverted = shared.inverted.load();
+    return result;
+}
+
+void Engine::setAssignment (int target, const Assignment& assignment)
+{
+    auto& shared = assignments[(size_t) target];
+    shared.range.store (juce::jlimit (0.0f, 1.0f, assignment.range));
+    shared.phase.store (juce::jlimit (0.0f, 0.9999f, assignment.phase));
+    shared.inverted.store (assignment.inverted);
+    shared.source.store (juce::isPositiveAndBelow (assignment.source, numSources) ? assignment.source : -1);
+    ++version;
+}
+
+juce::Array<int> Engine::getTargetsOf (int source) const
+{
+    juce::Array<int> result;
+
+    for (int t = 0; t < numTargets; ++t)
+        if (assignments[(size_t) t].source.load() == source)
+            result.add (t);
+
+    return result;
+}
+
+juce::ValueTree Engine::toValueTree() const
+{
+    juce::ValueTree tree (treeType);
+
+    for (int t = 0; t < numTargets; ++t)
+    {
+        const auto assignment = getAssignment (t);
+
+        if (! assignment.isActive())
+            continue;
+
+        juce::ValueTree child ("Assignment");
+        child.setProperty ("target", getParameterID (t), nullptr);
+        child.setProperty ("source", assignment.source, nullptr);
+        child.setProperty ("range", assignment.range, nullptr);
+        child.setProperty ("phase", assignment.phase, nullptr);
+        child.setProperty ("inverted", assignment.inverted, nullptr);
+        tree.appendChild (child, nullptr);
+    }
+
+    return tree;
+}
+
+void Engine::fromValueTree (const juce::ValueTree& tree)
+{
+    for (int t = 0; t < numTargets; ++t)
+        setAssignment (t, {});
+
+    for (const auto& child : tree)
+    {
+        if (const auto target = findTarget (child.getProperty ("target").toString()))
+        {
+            Assignment assignment;
+            assignment.source = child.getProperty ("source", -1);
+            assignment.range = child.getProperty ("range", 0.5f);
+            assignment.phase = child.getProperty ("phase", 0.0f);
+            assignment.inverted = child.getProperty ("inverted", false);
+            setAssignment (*target, assignment);
+        }
+    }
+}
+}

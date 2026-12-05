@@ -99,6 +99,9 @@ EffectsPage::Section& EffectsPage::addSection (const juce::String& name, const j
 Dial& EffectsPage::addDial (Section& section, const char* parameterID, const juce::String& caption)
 {
     section.dials.push_back (std::make_unique<Dial> (processor.parameters, parameterID, caption, section.colour));
+
+    if (const auto target = Modulation::findTarget (parameterID))
+        section.dials.back()->setModulation (processor, *target);
     addAndMakeVisible (*section.dials.back());
     return *section.dials.back();
 }
@@ -111,6 +114,9 @@ void EffectsPage::addMixes (Section& section, const char* mix1ID, const char* mi
 
     for (auto& mix : section.mixes)
         addAndMakeVisible (*mix);
+
+    section.mixes[0]->setModulation (processor, *Modulation::findTarget (mix1ID));
+    section.mixes[1]->setModulation (processor, *Modulation::findTarget (mix2ID));
 }
 
 void EffectsPage::showOnOff (Section& section)

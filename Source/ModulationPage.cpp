@@ -1,0 +1,681 @@
+#include "ModulationPage.h"
+#include "ModulationEditor.h"
+
+using namespace Modulation;
+
+namespace
+{
+    constexpr int cardHeight = 78;
+    constexpr int movesRowHeight = 40;
+
+    juce::uint32 seedOf (int lfo)   { return (juce::uint32) (lfo * 77 + 1); }
+
+    float raw (WavefrontsProcessor& p, const juce::String& id)          { return p.parameters.getRawParameterValue (id)->load(); }
+    float normalised (WavefrontsProcessor& p, const juce::String& id)   { return p.parameters.getParameter (id)->getValue(); }
+
+    /** Where an LFO's value, from -1 to 1, sits up an area: across the whole height, or for a unipolar LFO, which
+        moves controls one way from where they're set, the same, but read from the bottom. */
+    float yOf (juce::Rectangle<float> area, float value)
+    {
+        return area.getCentreY() - value * area.getHeight() * 0.5f;
+    }
+
+    /** An LFO's wave across an area: one cycle of it, or for the random waves, four cycles' worth, as each cycle is
+        different. */
+    juce::Path lfoPath (juce::Rectangle<float> area, int shape, int lfo)
+    {
+        const auto cycles = shape >= sampleAndHold ? 4.0f : 1.0f;
+        constexpr int points = 160;
+        juce::Path path;
+
+        for (int i = 0; i <= points; ++i)
+        {
+            const auto along = (float) i / (float) points;
+            const auto through = juce::jmin (along * cycles, cycles - 0.0001f);
+            const auto value = shapeValue (shape, through - std::floor (through), (juce::uint32) through, seedOf (lfo));
+            const juce::Point<float> point { area.getX() + along * area.getWidth(), yOf (area, value) };
+
+            if (i == 0)
+                path.startNewSubPath (point);
+            else
+                path.lineTo (point);
+        }
+
+        return path;
+    }
+
+    /** An envelope's shape, and where in it a level at a stage sits. Each stage's width follows its time along its
+        dial, so a long stage looks long without a 10-second attack squeezing everything else away. */
+    struct EnvelopeShape
+    {
+        float attack, decay, sustainWidth = 0.55f, release, sustain;
+
+        EnvelopeShape (WavefrontsProcessor& p, int envelope)
+            : attack (0.12f + 0.88f * normalised (p, Engine::envelopeAttackID (envelope))),
+              decay (0.12f + 0.88f * normalised (p, Engine::envelopeDecayID (envelope))),
+              release (0.12f + 0.88f * normalised (p, Engine::envelopeReleaseID (envelope))),
+              sustain (raw (p, Engine::envelopeSustainID (envelope)))
+        {}
+
+        float total() const     { return attack + decay + sustainWidth + release; }
+
+        /** The level at a point across the shape, from 0 to total(). */
+        float levelAt (float x) const
+        {
+            if (x < attack)
+                return juce::jmin (1.0f, 1.3f * (1.0f - std::exp (-1.466f * x / attack)));
+            x -= attack;
+            if (x < decay)
+                return sustain + (1.0f - sustain) * std::exp (-5.0f * x / decay);
+            x -= decay;
+            if (x < sustainWidth)
+                return sustain;
+            x -= sustainWidth;
+            return sustain * std::exp (-5.0f * juce::jmin (x, release) / release);
+        }
+
+        /** Where across the shape a level at a stage is, worked back from the curves. */
+        std::optional<float> placeOf (int stage, float level) const
+        {
+            switch (stage)
+            {
+                case 1:
+                {
+                    const auto share = -std::log (juce::jmax (0.0001f, 1.0f - level / 1.3f)) / 1.466f;
+                    return attack * juce::jlimit (0.0f, 1.0f, share);
+                }
+                case 2:
+                {
+                    // Close enough to the sustain, it sits in the middle of the sustain.
+                    const auto above = (level - sustain) / juce::jmax (0.0001f, 1.0f - sustain);
+                    if (above < 0.01f)
+                        return attack + decay + sustainWidth * 0.5f;
+                    return attack + decay * juce::jlimit (0.0f, 1.0f, -std::log (above) / 5.0f);
+                }
+                case 3:
+                {
+                    const auto from = sustain > 0.01f ? sustain : 1.0f;
+                    const auto share = -std::log (juce::jmax (0.0001f, level / from)) / 5.0f;
+                    return attack + decay + sustainWidth + release * juce::jlimit (0.0f, 1.0f, share);
+                }
+                default:
+                    return std::nullopt;
+            }
+        }
+    };
+
+    juce::Path envelopePath (juce::Rectangle<float> area, const EnvelopeShape& shape)
+    {
+        constexpr int points = 200;
+        juce::Path path;
+
+        for (int i = 0; i <= points; ++i)
+        {
+            const auto x = shape.total() * (float) i / (float) points;
+            const juce::Point<float> point { area.getX() + area.getWidth() * (float) i / (float) points,
+                                             area.getBottom() - shape.levelAt (x) * area.getHeight() };
+            if (i == 0)
+                path.startNewSubPath (point);
+            else
+                path.lineTo (point);
+        }
+
+        return path;
+    }
+
+    /** The glowing line drawn in a source's colour, and the dot showing where it's got to. */
+    void drawGlowing (juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width)
+    {
+        g.setColour (colour.withAlpha (0.18f));
+        g.strokePath (path, juce::PathStrokeType (width * 4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (colour);
+        g.strokePath (path, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    void drawDot (juce::Graphics& g, juce::Point<float> at, juce::Colour colour, float size)
+    {
+        g.setColour (colour.withAlpha (0.3f));
+        g.fillEllipse (juce::Rectangle<float> (size * 2.4f, size * 2.4f).withCentre (at));
+        g.setColour (colour.brighter (0.6f));
+        g.fillEllipse (juce::Rectangle<float> (size, size).withCentre (at));
+    }
+
+    /** Draws a source in an area, with where it's got to. */
+    void drawSource (juce::Graphics& g, WavefrontsProcessor& p, int source, juce::Rectangle<float> area, float lineWidth, float dotSize)
+    {
+        const auto colour = Look::sourceColour (source);
+        auto& engine = p.modulation;
+
+        if (isEnvelope (source))
+        {
+            const auto envelope = source - numLfos;
+            const EnvelopeShape shape (p, envelope);
+            const auto path = envelopePath (area, shape);
+
+            juce::Path fill (path);
+            fill.lineTo (area.getBottomRight());
+            fill.lineTo (area.getBottomLeft());
+            fill.closeSubPath();
+            g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.16f), 0.0f, area.getY(), colour.withAlpha (0.0f), 0.0f, area.getBottom(), false));
+            g.fillPath (fill);
+            drawGlowing (g, path, colour, lineWidth);
+
+            const auto level = engine.getSourceValue (source);
+            if (const auto place = shape.placeOf (engine.getEnvelopeStage (envelope), level))
+                drawDot (g, { area.getX() + area.getWidth() * *place / shape.total(), area.getBottom() - level * area.getHeight() }, colour, dotSize);
+
+            return;
+        }
+
+        const auto shape = (int) raw (p, Engine::lfoShapeID (source));
+        const auto unipolar = raw (p, Engine::lfoUnipolarID (source)) >= 0.5f;
+
+        // The middle, where a bipolar LFO leaves a control where it's set; a unipolar one leaves it there at the bottom.
+        g.setColour (Look::outline.withAlpha (0.8f));
+        g.drawHorizontalLine (juce::roundToInt (unipolar ? area.getBottom() : area.getCentreY()), area.getX(), area.getRight());
+
+        drawGlowing (g, lfoPath (area, shape, source), colour.withAlpha (shape >= sampleAndHold ? 0.55f : 1.0f), lineWidth);
+
+        const auto phase = engine.getLfoPhase (source);
+        const auto value = engine.getSourceValue (source);
+        const auto y = yOf (area, value);
+
+        if (shape >= sampleAndHold)
+        {
+            // The random waves differ every cycle: a line across at the value now.
+            g.setColour (colour.withAlpha (0.4f));
+            g.drawHorizontalLine (juce::roundToInt (y), area.getX(), area.getRight());
+            drawDot (g, { area.getX() + area.getWidth() * phase * 0.25f, y }, colour, dotSize);
+        }
+        else
+        {
+            drawDot (g, { area.getX() + area.getWidth() * phase, y }, colour, dotSize);
+        }
+    }
+}
+
+//==============================================================================
+/** A source's card: its name, a small picture of it, and how many controls it moves. */
+class ModulationPage::SourceCard final : public juce::Component
+{
+public:
+    SourceCard (ModulationPage& p, int s) : page (p), source (s)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setTitle (getSourceName (source));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto isSelected = page.selected == source;
+        const auto colour = Look::sourceColour (source);
+        const auto bounds = getLocalBounds().toFloat().reduced (2.0f);
+
+        g.setColour (isSelected ? colour.withAlpha (0.10f) : Look::panel.brighter (isMouseOver() ? 0.06f : 0.0f));
+        g.fillRoundedRectangle (bounds, 8.0f);
+        g.setColour (isSelected ? colour : Look::outline);
+        g.drawRoundedRectangle (bounds, 8.0f, isSelected ? 1.8f : 1.0f);
+
+        auto area = bounds.reduced (9.0f, 6.0f);
+        auto top = area.removeFromTop (16.0f);
+        const auto count = page.processor.modulation.getTargetsOf (source).size();
+
+        g.setColour (isSelected ? colour : colour.withAlpha (0.8f));
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawText (getSourceName (source), top, juce::Justification::centredLeft);
+
+        g.setColour (count > 0 ? Look::text : Look::dimText.withAlpha (0.7f));
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText (count > 0 ? juce::String (count) + " moved" : juce::String ("idle"), top, juce::Justification::centredRight);
+
+        area.removeFromTop (6.0f);
+        drawSource (g, page.processor, source, area.reduced (2.0f, 3.0f), 1.3f, 4.0f);
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override    { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override     { repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.mouseWasClicked())
+            page.select (source);
+    }
+
+private:
+    ModulationPage& page;
+    const int source;
+};
+
+//==============================================================================
+/** The chosen source, large, with where it's got to. */
+class ModulationPage::Picture final : public juce::Component
+{
+public:
+    explicit Picture (ModulationPage& p) : page (p)
+    {
+        setInterceptsMouseClicks (false, false);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto bounds = getLocalBounds().toFloat();
+        g.setColour (Look::background.withAlpha (0.7f));
+        g.fillRoundedRectangle (bounds, 8.0f);
+        g.setColour (Look::outline.withAlpha (0.7f));
+        g.drawRoundedRectangle (bounds.reduced (0.5f), 8.0f, 1.0f);
+
+        drawSource (g, page.processor, page.selected, bounds.reduced (18.0f, 16.0f), 2.2f, 7.0f);
+    }
+
+private:
+    ModulationPage& page;
+};
+
+//==============================================================================
+/** An LFO's wave, chosen from a row of pills. */
+class ModulationPage::ShapePicker final : public juce::Component
+{
+public:
+    ShapePicker (WavefrontsProcessor& p, int lfo)
+        : colour (Look::sourceColour (lfo)),
+          attachment (*p.parameters.getParameter (Engine::lfoShapeID (lfo)), [this] (float value)
+                      {
+                          shape = (int) value;
+                          repaint();
+                      })
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        attachment.sendInitialUpdate();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto names = getShapeNames();
+
+        for (int i = 0; i < numShapes; ++i)
+        {
+            const auto area = pillArea (i).toFloat().reduced (2.0f, 1.0f);
+            const auto isChosen = i == shape;
+
+            g.setColour (isChosen ? colour.withAlpha (0.22f) : Look::panel.brighter (0.06f));
+            g.fillRoundedRectangle (area, area.getHeight() * 0.5f);
+            g.setColour (isChosen ? colour : Look::outline.brighter (0.15f));
+            g.drawRoundedRectangle (area, area.getHeight() * 0.5f, isChosen ? 1.5f : 1.0f);
+
+            g.setColour (isChosen ? Look::text.brighter (0.4f) : Look::dimText);
+            g.setFont (juce::FontOptions (12.0f, isChosen ? juce::Font::bold : juce::Font::plain));
+            g.drawFittedText (names[i], area.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.75f);
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! e.mouseWasClicked())
+            return;
+
+        for (int i = 0; i < numShapes; ++i)
+            if (pillArea (i).contains (e.getPosition()))
+                attachment.setValueAsCompleteGesture ((float) i);
+    }
+
+private:
+    juce::Rectangle<int> pillArea (int i) const
+    {
+        const auto left = getWidth() * i / numShapes;
+        return { left, 0, getWidth() * (i + 1) / numShapes - left, getHeight() };
+    }
+
+    juce::Colour colour;
+    juce::ParameterAttachment attachment;
+    int shape = 0;
+};
+
+//==============================================================================
+/** What the chosen source moves: a row for each control, with how, and a cross to stop it; and a button to give it
+    another. */
+class ModulationPage::MovesList final : public juce::Component
+{
+public:
+    explicit MovesList (ModulationPage& p) : page (p)
+    {
+        add.setColour (juce::TextButton::buttonColourId, Look::panel.brighter (0.08f));
+        add.setColour (juce::TextButton::textColourOffId, Look::text);
+        add.setWantsKeyboardFocus (false);
+        add.onClick = [this] { showAddMenu(); };
+        addAndMakeVisible (add);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto source = page.selected;
+        const auto colour = Look::sourceColour (source);
+        auto& engine = page.processor.modulation;
+
+        auto area = getLocalBounds();
+        g.setColour (Look::dimText);
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawText ("MOVES", area.removeFromTop (22), juce::Justification::centredLeft);
+
+        const auto targets = engine.getTargetsOf (source);
+
+        if (targets.isEmpty())
+        {
+            g.setColour (Look::dimText.withAlpha (0.8f));
+            g.setFont (juce::FontOptions (12.5f));
+            g.drawFittedText ("Nothing yet. Right-click a dial, or a wavetable's tile for its position, or add a control below.",
+                              area.removeFromTop (60).reduced (0, 4), juce::Justification::topLeft, 3, 0.9f);
+            return;
+        }
+
+        for (int i = 0; i < targets.size(); ++i)
+        {
+            const auto row = rowArea (i).toFloat();
+            const auto target = targets[i];
+            const auto assignment = engine.getAssignment (target);
+            const auto isOver = hoveredRow == i;
+
+            g.setColour (Look::panel.brighter (isOver ? 0.10f : 0.04f));
+            g.fillRoundedRectangle (row.reduced (0.0f, 2.0f), 6.0f);
+            g.setColour (colour.withAlpha (0.7f));
+            g.fillRoundedRectangle (row.reduced (0.0f, 2.0f).withWidth (3.0f), 1.5f);
+
+            auto text = row.reduced (12.0f, 4.0f);
+            text.removeFromRight (22.0f);
+
+            g.setColour (Look::text.brighter (0.2f));
+            g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+            g.drawText (getTargetName (target), text.removeFromTop (text.getHeight() * 0.5f), juce::Justification::bottomLeft);
+
+            juce::String how;
+            how << "Range " << juce::roundToInt (assignment.range * 100.0f) << "%";
+            if (! isEnvelope (source) && assignment.phase > 0.0f)
+                how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) << juce::roundToInt (assignment.phase * 360.0f) << juce::String (juce::CharPointer_UTF8 ("\xc2\xb0"));
+            if (assignment.inverted)
+                how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Inverted"));
+
+            g.setColour (Look::dimText);
+            g.setFont (juce::FontOptions (11.5f));
+            g.drawText (how, text, juce::Justification::topLeft);
+
+            // The cross, to stop it moving this.
+            const auto cross = crossArea (i).toFloat().reduced (5.0f);
+            g.setColour (isOver && hoveredCross ? Look::text : Look::dimText.withAlpha (0.7f));
+            g.drawLine ({ cross.getTopLeft(), cross.getBottomRight() }, 1.5f);
+            g.drawLine ({ cross.getTopRight(), cross.getBottomLeft() }, 1.5f);
+        }
+    }
+
+    void resized() override
+    {
+        add.setBounds (getLocalBounds().removeFromBottom (30));
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const auto row = rowAt (e.getPosition());
+        const auto onCross = row >= 0 && crossArea (row).contains (e.getPosition());
+
+        if (row != hoveredRow || onCross != hoveredCross)
+        {
+            hoveredRow = row;
+            hoveredCross = onCross;
+            setMouseCursor (row >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+            repaint();
+        }
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        hoveredRow = -1;
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const auto row = rowAt (e.getPosition());
+
+        if (row < 0 || ! e.mouseWasClicked())
+            return;
+
+        const auto target = page.processor.modulation.getTargetsOf (page.selected)[row];
+
+        if (crossArea (row).contains (e.getPosition()))
+            page.processor.modulation.setAssignment (target, {});
+        else
+            ModulationEditor::show (page.processor, target, *this, rowArea (row));
+    }
+
+private:
+    juce::Rectangle<int> rowArea (int i) const          { return { 0, 26 + i * movesRowHeight, getWidth(), movesRowHeight }; }
+    juce::Rectangle<int> crossArea (int i) const        { return rowArea (i).removeFromRight (28).withSizeKeepingCentre (22, 22); }
+
+    int rowAt (juce::Point<int> point) const
+    {
+        const auto count = page.processor.modulation.getTargetsOf (page.selected).size();
+
+        for (int i = 0; i < count; ++i)
+            if (rowArea (i).contains (point) && rowArea (i).getBottom() <= add.getY())
+                return i;
+
+        return -1;
+    }
+
+    void showAddMenu()
+    {
+        const auto source = page.selected;
+        auto& engine = page.processor.modulation;
+        juce::PopupMenu menu;
+
+        const auto group = [&] (const juce::String& heading, std::initializer_list<int> targets)
+        {
+            menu.addSectionHeader (heading);
+
+            for (const auto target : targets)
+            {
+                const auto assignment = engine.getAssignment (target);
+                auto name = getTargetName (target);
+
+                if (assignment.isActive() && assignment.source != source)
+                    name << "  (" << getSourceName (assignment.source) << ")";
+
+                menu.addItem (target + 1, name, true, assignment.source == source);
+            }
+        };
+
+        group ("Oscillators", { Modulation::position1, Modulation::position2, Modulation::level1, Modulation::level2, Modulation::volume });
+        group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2 });
+        group ("Delay", { delayTime, delayDivision, delayFeedback, delayMix1, delayMix2 });
+        group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2 });
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
+                            [safeThis = juce::Component::SafePointer<MovesList> (this), source] (int result)
+                            {
+                                if (safeThis == nullptr || result <= 0)
+                                    return;
+
+                                // A control's moved by one LFO or envelope at a time, so this takes it over.
+                                auto& modulation = safeThis->page.processor.modulation;
+                                const auto target = result - 1;
+
+                                if (modulation.getAssignment (target).source != source)
+                                {
+                                    Assignment assignment;
+                                    assignment.source = source;
+                                    modulation.setAssignment (target, assignment);
+                                }
+                            });
+    }
+
+    ModulationPage& page;
+    juce::TextButton add { "Move a control..." };
+    int hoveredRow = -1;
+    bool hoveredCross = false;
+};
+
+//==============================================================================
+ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
+{
+    for (int s = 0; s < numSources; ++s)
+        addAndMakeVisible (cards.add (new SourceCard (*this, s)));
+
+    picture = std::make_unique<Picture> (*this);
+    addAndMakeVisible (*picture);
+
+    for (int l = 0; l < numLfos; ++l)
+    {
+        auto& controls = lfoControls[(size_t) l];
+        const auto colour = Look::sourceColour (l);
+        controls.shape = std::make_unique<ShapePicker> (processor, l);
+        controls.rate = std::make_unique<Dial> (processor.parameters, Engine::lfoRateID (l), "Rate", colour);
+        controls.retrigger = std::make_unique<Switch> (processor.parameters, Engine::lfoRetriggerID (l), "Retrigger", colour);
+        controls.unipolar = std::make_unique<Switch> (processor.parameters, Engine::lfoUnipolarID (l), "Unipolar", colour);
+
+        for (auto* child : std::initializer_list<juce::Component*> { controls.shape.get(), controls.rate.get(),
+                                                                     controls.retrigger.get(), controls.unipolar.get() })
+            addChildComponent (child);
+    }
+
+    for (int e = 0; e < numEnvelopes; ++e)
+    {
+        auto& controls = envelopeControls[(size_t) e];
+        const auto colour = Look::sourceColour (envelopeSource (e));
+        controls.dials[0] = std::make_unique<Dial> (processor.parameters, Engine::envelopeAttackID (e), "Attack", colour);
+        controls.dials[1] = std::make_unique<Dial> (processor.parameters, Engine::envelopeDecayID (e), "Decay", colour);
+        controls.dials[2] = std::make_unique<Dial> (processor.parameters, Engine::envelopeSustainID (e), "Sustain", colour);
+        controls.dials[3] = std::make_unique<Dial> (processor.parameters, Engine::envelopeReleaseID (e), "Release", colour);
+
+        for (auto& dial : controls.dials)
+            addChildComponent (*dial);
+    }
+
+    moves = std::make_unique<MovesList> (*this);
+    addAndMakeVisible (*moves);
+
+    select (0);
+    startTimerHz (30);
+}
+
+ModulationPage::~ModulationPage() = default;
+
+void ModulationPage::select (int source)
+{
+    selected = source;
+
+    for (int l = 0; l < numLfos; ++l)
+    {
+        auto& controls = lfoControls[(size_t) l];
+        for (auto* child : std::initializer_list<juce::Component*> { controls.shape.get(), controls.rate.get(),
+                                                                     controls.retrigger.get(), controls.unipolar.get() })
+            child->setVisible (l == source);
+    }
+
+    for (int e = 0; e < numEnvelopes; ++e)
+        for (auto& dial : envelopeControls[(size_t) e].dials)
+            dial->setVisible (envelopeSource (e) == source);
+
+    resized();
+    repaint();
+
+    for (auto* card : cards)
+        card->repaint();
+}
+
+void ModulationPage::timerCallback()
+{
+    if (! isShowing())
+        return;
+
+    // The pictures move as the LFOs and envelopes run.
+    picture->repaint();
+
+    for (auto* card : cards)
+        card->repaint();
+
+    if (const auto version = processor.modulation.getVersion(); version != shownVersion)
+    {
+        shownVersion = version;
+        moves->repaint();
+    }
+}
+
+void ModulationPage::paint (juce::Graphics& g)
+{
+    g.fillAll (Look::background);
+
+    // The chosen one's panel, edged in its colour.
+    const auto colour = Look::sourceColour (selected);
+    g.setColour (Look::panel);
+    g.fillRoundedRectangle (panelArea.toFloat(), 10.0f);
+    g.setColour (colour.withAlpha (0.6f));
+    g.drawRoundedRectangle (panelArea.toFloat(), 10.0f, 1.2f);
+
+    g.setColour (Look::outline);
+    g.drawVerticalLine (movesPanelArea.getX() - 14, (float) movesPanelArea.getY(), (float) movesPanelArea.getBottom());
+
+    g.setColour (colour);
+    g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    g.drawText (getSourceName (selected).toUpperCase(), titleArea, juce::Justification::centredLeft);
+
+    const auto description = isEnvelope (selected)
+        ? "Moves controls one way from where they're set with each note: up over the attack, down to the sustain while "
+          "keys are held, and back over the release once every key's let go."
+        : "Swings controls either side of where they're set (or one way, if Unipolar), all the time. With Retrigger, "
+          "its wave starts again with each note.";
+
+    g.setColour (Look::dimText);
+    g.setFont (juce::FontOptions (12.5f));
+    g.drawFittedText (description, descriptionArea, juce::Justification::centredLeft, 2, 0.9f);
+}
+
+void ModulationPage::resized()
+{
+    auto area = getLocalBounds().reduced (20, 14);
+
+    // The cards: the LFOs, a gap, then the envelopes.
+    auto cardRow = area.removeFromTop (cardHeight);
+    area.removeFromTop (12);
+    constexpr int groupGap = 16;
+    const auto cardWidth = (cardRow.getWidth() - groupGap) / numSources;
+
+    for (int s = 0; s < numSources; ++s)
+        cards[s]->setBounds (cardRow.getX() + s * cardWidth + (isEnvelope (s) ? groupGap : 0), cardRow.getY(), cardWidth - 6, cardHeight);
+
+    panelArea = area;
+    auto inside = area.reduced (18, 14);
+
+    movesPanelArea = inside.removeFromRight (juce::jlimit (220, 320, inside.getWidth() / 3));
+    inside.removeFromRight (28);
+    moves->setBounds (movesPanelArea);
+
+    auto heading = inside.removeFromTop (44);
+    titleArea = heading.removeFromLeft (110);
+    descriptionArea = heading;
+    inside.removeFromTop (8);
+
+    // The controls along the bottom, the picture above them.
+    auto controlsRow = inside.removeFromBottom (Dial::preferredHeight);
+    inside.removeFromBottom (12);
+    picture->setBounds (inside);
+
+    if (isEnvelope (selected))
+    {
+        auto& controls = envelopeControls[(size_t) (selected - numLfos)];
+        for (auto& dial : controls.dials)
+        {
+            dial->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
+            controlsRow.removeFromLeft (12);
+        }
+    }
+    else
+    {
+        auto& controls = lfoControls[(size_t) selected];
+        controls.rate->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
+        controlsRow.removeFromLeft (16);
+
+        auto column = controlsRow.withTrimmedTop (18).withTrimmedBottom (14);
+        controls.shape->setBounds (column.removeFromTop (30).withWidth (juce::jmin (column.getWidth(), 480)));
+        column.removeFromTop (12);
+        auto switches = column.removeFromTop (26);
+        controls.retrigger->setBounds (switches.removeFromLeft (130));
+        controls.unipolar->setBounds (switches.removeFromLeft (130));
+    }
+}

@@ -5,10 +5,20 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+namespace Look
+{
+    /** The LFOs' colour and the envelopes', for them and for what they move. */
+    juce::Colour sourceColour (int source);
+}
+
 /** A parameter's dial, in the app's style: a dark disc with a dim track around it, the value lit along the track in
     the dial's colour with a soft glow, the caption above and the value below. Drag up and down (or round) to turn it,
-    and double-click to put it back where it started. */
-class Dial final : public juce::Component
+    and double-click to put it back where it started.
+
+    A dial whose control an LFO or envelope can move opens the modulation editor when it's right-clicked (or
+    Control-clicked), to choose which. While one moves it, a ring outside its track, in the LFO's or envelope's
+    colour, runs from where it's set to where it's been moved to, with the LFO's or envelope's name under it. */
+class Dial final : public juce::Component, private juce::Timer
 {
 public:
     Dial (juce::AudioProcessorValueTreeState&, const juce::String& parameterID, const juce::String& caption, juce::Colour);
@@ -16,19 +26,45 @@ public:
 
     void setColour (juce::Colour);
 
+    /** Lets an LFO or envelope move the dial's control, which is one of Modulation's targets. */
+    void setModulation (WavefrontsProcessor&, int target);
+
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
     static constexpr int preferredWidth = 84, preferredHeight = 104;
 
 private:
     class Look;
 
+    /** The knob, which leaves a right-click or Control-click to the dial rather than turning. */
+    class Knob final : public juce::Slider
+    {
+    public:
+        std::function<void()> onAlternateClick;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+
+    private:
+        bool alternateClick = false;
+    };
+
+    void timerCallback() override;
+    void showModulationEditor();
+
     juce::SharedResourcePointer<Look> look;     // shared by every dial; declared first so it outlives the knob
-    juce::Slider knob;
+    Knob knob;
     juce::AudioProcessorValueTreeState::SliderAttachment attachment;
     juce::String caption;
     juce::Colour colour;
+
+    WavefrontsProcessor* processor = nullptr;
+    int target = -1;
+    Modulation::Assignment shownAssignment;
+    float shownPosition = -1.0f;        // where it's been moved to, from 0 to 1, as last drawn
 };
 
 /** A parameter's on/off switch, in the app's style: a pill whose knob slides across and lights in the switch's colour

@@ -1,4 +1,47 @@
 #include "Controls.h"
+#include "ModulationEditor.h"
+
+namespace
+{
+    constexpr float dialStart = juce::MathConstants<float>::pi * 1.25f;    // 225 degrees, at the bottom left
+    constexpr float dialEnd = juce::MathConstants<float>::pi * 2.75f;      // 495 degrees, at the bottom right
+}
+
+juce::Colour Look::sourceColour (int source)
+{
+    // Pale, so they stand apart from the oscillators' and the effects' stronger colours: the LFOs a sky blue, the
+    // envelopes a mint green.
+    return Modulation::isEnvelope (source) ? juce::Colour::fromHSV (0.40f, 0.42f, 0.95f, 1.0f)
+                                           : juce::Colour::fromHSV (0.58f, 0.40f, 1.0f, 1.0f);
+}
+
+void Dial::Knob::mouseDown (const juce::MouseEvent& e)
+{
+    alternateClick = e.mods.isPopupMenu();
+
+    if (alternateClick)
+    {
+        if (onAlternateClick != nullptr)
+            onAlternateClick();
+        return;
+    }
+
+    Slider::mouseDown (e);
+}
+
+void Dial::Knob::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! alternateClick)
+        Slider::mouseDrag (e);
+}
+
+void Dial::Knob::mouseUp (const juce::MouseEvent& e)
+{
+    if (! alternateClick)
+        Slider::mouseUp (e);
+
+    alternateClick = false;
+}
 
 /** Draws a dial's knob: everything but the caption and value, which the dial draws itself. */
 class Dial::Look final : public juce::LookAndFeel_V4
@@ -57,7 +100,7 @@ Dial::Dial (juce::AudioProcessorValueTreeState& state, const juce::String& param
 {
     knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     knob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    knob.setRotaryParameters (juce::degreesToRadians (225.0f), juce::degreesToRadians (495.0f), true);
+    knob.setRotaryParameters (dialStart, dialEnd, true);
     knob.setLookAndFeel (&look.get());
     knob.setColour (juce::Slider::rotarySliderFillColourId, colour);
     knob.setWantsKeyboardFocus (false);
@@ -74,6 +117,76 @@ Dial::Dial (juce::AudioProcessorValueTreeState& state, const juce::String& param
 Dial::~Dial()
 {
     knob.setLookAndFeel (nullptr);
+}
+
+void Dial::setModulation (WavefrontsProcessor& p, int newTarget)
+{
+    processor = &p;
+    target = newTarget;
+    knob.onAlternateClick = [this] { showModulationEditor(); };
+    timerCallback();
+    startTimerHz (30);
+}
+
+void Dial::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        showModulationEditor();
+}
+
+void Dial::showModulationEditor()
+{
+    if (processor != nullptr)
+        ModulationEditor::show (*processor, target, knob);
+}
+
+void Dial::timerCallback()
+{
+    if (processor == nullptr || ! isShowing())
+        return;
+
+    const auto assignment = processor->modulation.getAssignment (target);
+    const auto position = assignment.isActive() ? processor->getMovedPosition (target) : -1.0f;
+
+    if (assignment != shownAssignment || std::abs (position - shownPosition) > 0.001f)
+    {
+        shownAssignment = assignment;
+        shownPosition = position;
+        repaint();
+    }
+}
+
+void Dial::paintOverChildren (juce::Graphics& g)
+{
+    if (! shownAssignment.isActive() || shownPosition < 0.0f)
+        return;
+
+    // The same circle the knob's track is on, a little further out.
+    const auto bounds = knob.getBounds().toFloat().reduced (6.0f);
+    const auto radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+    const auto centre = bounds.getCentre();
+    const auto ringRadius = radius + 2.5f;
+    const auto ringColour = ::Look::sourceColour (shownAssignment.source);
+
+    const auto setAngle = dialStart + (float) knob.valueToProportionOfLength (knob.getValue()) * (dialEnd - dialStart);
+    const auto movedAngle = dialStart + shownPosition * (dialEnd - dialStart);
+
+    juce::Path ring;
+    ring.addCentredArc (centre.x, centre.y, ringRadius, ringRadius, 0.0f, juce::jmin (setAngle, movedAngle), juce::jmax (setAngle, movedAngle), true);
+    g.setColour (ringColour.withAlpha (0.8f));
+    g.strokePath (ring, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const auto dot = centre + juce::Point<float> (std::sin (movedAngle), -std::cos (movedAngle)) * ringRadius;
+    g.setColour (ringColour.withAlpha (0.3f));
+    g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (dot));
+    g.setColour (ringColour);
+    g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (dot));
+
+    // What moves it, in the gap at the foot of the track.
+    g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    g.drawText (Modulation::getSourceName (shownAssignment.source),
+                juce::Rectangle<float> (60.0f, 12.0f).withCentre ({ centre.x, centre.y + radius * 0.86f }),
+                juce::Justification::centred);
 }
 
 void Dial::setColour (juce::Colour c)
