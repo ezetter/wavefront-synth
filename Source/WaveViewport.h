@@ -43,7 +43,7 @@ namespace Look
 
     /** Draws a table in perspective, with the frame at position (the wavefront) picked out in a glow. With a trail,
         only the frames in the trail show behind it; without one, every frame does. */
-    void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Projection& projection,
+    void drawTable (juce::Graphics& g, const Wavetables::Frames& frames, const Projection& projection,
                     int osc, float position, float glow, float lineScale = 1.0f, int stride = 1,
                     const Trail* trail = nullptr);
 }
@@ -83,6 +83,8 @@ private:
     juce::RangedAudioParameter* shape2;
     juce::RangedAudioParameter* position1;
     juce::RangedAudioParameter* position2;
+    const Wavetables::Table* shown1;
+    const Wavetables::Table* shown2;
     std::optional<juce::Point<float>> pointer;
     float glow = 0.0f;
     Look::Trail trail1, trail2;

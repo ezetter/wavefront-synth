@@ -61,3 +61,9 @@ target_link_libraries(Wavefronts
 add_custom_command(TARGET Wavefronts_Standalone POST_BUILD
     COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:Wavefronts_Standalone>"
     VERBATIM)
+
+# Checks the wavetables and the synth's output. Like JUCE's own plugin wrappers, it borrows the shared code's include
+# paths rather than linking JUCE a second time.
+add_executable(WavefrontsTests Tests/Tests.cpp)
+target_include_directories(WavefrontsTests PRIVATE $<TARGET_PROPERTY:Wavefronts,INCLUDE_DIRECTORIES>)
+target_link_libraries(WavefrontsTests PRIVATE Wavefronts)

@@ -2,9 +2,11 @@
 
 #include <juce_dsp/juce_dsp.h>
 
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -12,194 +14,700 @@ namespace Wavetables
 {
 namespace
 {
-    using Spectrum = std::vector<std::complex<double>>;    // [harmonic], 0..maxHarmonics; index 0 is unused (no DC)
-
-    constexpr double twoPi = juce::MathConstants<double>::twoPi;
+    constexpr double tau = juce::MathConstants<double>::twoPi;
     constexpr double pi = juce::MathConstants<double>::pi;
-    constexpr int oversampledOrder = 13;                     // made at 8192 samples a cycle, then band limited
-    constexpr int oversampledSize = 1 << oversampledOrder;
 
-    // A table is described either by its waveform, wave (morph 0..1, phase 0..1) -> -1..1, or by its harmonics,
-    // harmonic (morph 0..1, harmonic number) -> amplitude of a sine at that harmonic.
-    struct Recipe
+    //==================================================================================================================
+    // One frame's spectrum: a complex coefficient for each harmonic, where the frame is 2 Re sum c[h] e^(i h theta).
+
+    struct Harmonics
     {
-        juce::String name;
-        std::function<double (double t, double p)> wave;
-        std::function<double (double t, int k)> harmonic;
+        std::vector<std::complex<double>> c = std::vector<std::complex<double>> ((size_t) maxHarmonics);
+
+        /** Adds the partial amplitude * sin (h theta + phase). */
+        void add (int h, double amplitude, double phase = 0.0)
+        {
+            if (h >= 1 && h < maxHarmonics)
+                c[(size_t) h] += std::complex<double> (0.5 * amplitude * std::sin (phase), -0.5 * amplitude * std::cos (phase));
+        }
+
+        /** Multiplies harmonic h by a complex gain. */
+        void scale (int h, double gr, double gi)
+        {
+            c[(size_t) h] *= std::complex<double> (gr, gi);
+        }
     };
 
-    double frac (double x)            { return x - std::floor (x); }
-    double sine (double p)            { return std::sin (twoPi * p); }
-    double saw (double p)             { return p < 0.5 ? 2.0 * p : 2.0 * p - 2.0; }
-    double square (double p)          { return p < 0.5 ? 1.0 : -1.0; }
-    double triangle (double p)        { return p < 0.25 ? 4.0 * p : (p < 0.75 ? 2.0 - 4.0 * p : 4.0 * p - 4.0); }
-    double smooth (double x)          { return x * x * (3.0 - 2.0 * x); }
+    // A table is made either from its waveform, wave (morph 0..1, phase 0..1) -> about -1..1, or by filling in its
+    // harmonics, spectrum (morph 0..1, harmonics).
+    using WaveFunction = std::function<double (double t, double p)>;
+    using SpectrumFunction = std::function<void (double t, Harmonics&)>;
 
-    double gauss (double x, double centre, double width)
+    struct Recipe
     {
-        const auto d = (x - centre) / width;
-        return std::exp (-0.5 * d * d);
+        juce::String name, category;
+        WaveFunction wave;
+        SpectrumFunction spectrum;
+    };
+
+    //==================================================================================================================
+    // Helpers for the recipes.
+
+    double fract (double x)                         { return x - std::floor (x); }
+    double clamp01 (double x)                       { return juce::jlimit (0.0, 1.0, x); }
+    double mixd (double a, double b, double t)      { return a + (b - a) * t; }
+    double smooth (double x)                        { const auto c = clamp01 (x); return c * c * (3.0 - 2.0 * c); }
+
+    double sine (double p)                          { return std::sin (tau * p); }
+    double ramp (double p)                          { return 2.0 * fract (p) - 1.0; }
+    double saw (double p)                           { return 2.0 * fract (p + 0.5) - 1.0; }
+    double tri (double p)                           { return 1.0 - 4.0 * std::abs (fract (p + 0.25) - 0.5); }
+    double square (double p)                        { return fract (p) < 0.5 ? 1.0 : -1.0; }
+
+    /** Reflects any value back into -1..1, like a triangle wavefolder. */
+    double fold (double x)
+    {
+        const auto y = fract ((x + 1.0) * 0.25) * 4.0;
+        return y < 2.0 ? y - 1.0 : 3.0 - y;
     }
 
-    // Steps through a list of shapes as t goes from 0 to 1, crossfading between neighbours.
-    double through (std::initializer_list<double (*)(double)> shapes, double t, double p)
+    /** Splits a morph position across n keyframes: the keyframe to its left, and how far towards the next. */
+    std::pair<int, double> seg (double t, int n)
     {
-        const auto count = (int) shapes.size();
-        const auto position = juce::jlimit (0.0, 1.0, t) * (count - 1);
-        const auto index = juce::jmin ((int) position, count - 2);
-        const auto mix = position - index;
-        auto* list = shapes.begin();
-        return list[index] (p) * (1.0 - mix) + list[index + 1] (p) * mix;
+        const auto x = clamp01 (t) * (n - 1);
+        const auto i = juce::jmin ((int) x, n - 2);
+        return { i, x - i };
     }
 
-    struct Vowel { double f1, f2, f3; };
-    constexpr Vowel vowels[] { { 730, 1090, 2440 },   // a
-                               { 530, 1840, 2480 },   // e
-                               { 270, 2290, 3010 },   // i
-                               { 570,  840, 2410 },   // o
-                               { 300,  870, 2240 } }; // u
-
-    double formants (double t, int k)
+    /** A repeatable pseudo-random value in 0..1. */
+    double hash01 (int a, int b = 0)
     {
-        const auto position = t * 4.0;
-        const auto index = juce::jmin ((int) position, 3);
-        const auto mix = smooth (position - index);
-        const auto& a = vowels[index];
-        const auto& b = vowels[index + 1];
-        const auto f1 = juce::jmap (mix, a.f1, b.f1), f2 = juce::jmap (mix, a.f2, b.f2), f3 = juce::jmap (mix, a.f3, b.f3);
-
-        const auto frequency = k * 110.0;   // the vowels are shaped for a note around A2
-        const auto envelope = gauss (frequency, f1, 90.0) + 0.6 * gauss (frequency, f2, 120.0) + 0.3 * gauss (frequency, f3, 160.0);
-        return (0.04 + envelope) / std::pow ((double) k, 0.6);
+        auto x = (uint32_t) a * 0x9E3779B1u;
+        x = x + (uint32_t) b * 0x85EBCA6Bu + 0x01234567u;
+        x ^= x >> 15; x *= 0x2C1B3C6Du;
+        x ^= x >> 12; x *= 0x297A2D39u;
+        x ^= x >> 15;
+        return (double) (x >> 8) / 16777216.0;
     }
 
-    double randomSpectrum (double t, int k)
-    {
-        constexpr int keyframes = 5;
-        constexpr int partials = 64;
+    /** A 2-pole filter applied to the spectrum. fc is the cutoff as a harmonic number. */
+    enum class Filter { lowPass, highPass, bandPass };
 
-        static const auto amplitudes = []
+    void applyFilter (Harmonics& h, int maxH, double fc, double q, Filter kind, double dry = 0.0)
+    {
+        for (int n = 1; n <= maxH; ++n)
         {
-            juce::Random random (20261205);
-            std::vector<std::array<double, partials + 1>> list (keyframes);
+            const auto x = n / fc;
+            const auto dr = 1.0 - x * x;
+            const auto di = x / q;
+            const auto den = dr * dr + di * di;
+            auto nr = 1.0, ni = 0.0;
 
-            for (auto& frame : list)
+            if (kind == Filter::highPass) nr = -x * x;
+            if (kind == Filter::bandPass) { nr = 0.0; ni = x / q; }
+
+            const auto gr = (nr * dr + ni * di) / den;
+            const auto gi = (ni * dr - nr * di) / den;
+            h.scale (n, gr + dry, gi);
+        }
+    }
+
+    using Formants = std::array<double, 3>;
+
+    constexpr Formants vowelFormants[] { { 800, 1150, 2900 },   // a
+                                         { 350, 2000, 2800 },   // e
+                                         { 270, 2140, 2950 },   // i
+                                         { 450,  800, 2830 },   // o
+                                         { 325,  700, 2700 } }; // u
+
+    Formants mixFormants (const Formants& a, const Formants& b, double f)
+    {
+        return { mixd (a[0], b[0], f), mixd (a[1], b[1], f), mixd (a[2], b[2], f) };
+    }
+
+    void addFormants (Harmonics& h, double f0, const Formants& formants, double tilt)
+    {
+        constexpr double gains[] { 1.0, 0.6, 0.35 };
+        const auto maxH = juce::jmin (maxHarmonics - 1, (int) (5000.0 / f0));
+
+        for (int n = 1; n <= maxH; ++n)
+        {
+            const auto f = n * f0;
+            auto a = 0.02;
+
+            for (int k = 0; k < 3; ++k)
             {
-                frame[0] = 0.0;
-                frame[1] = 1.0;
-
-                for (int h = 2; h <= partials; ++h)
-                {
-                    const auto r = random.nextDouble();
-                    frame[(size_t) h] = r * r * r / std::sqrt ((double) h);
-                }
+                const auto bandwidth = 60.0 + 0.04 * formants[(size_t) k];
+                const auto d = (f - formants[(size_t) k]) / bandwidth;
+                a += gains[k] / (1.0 + d * d);
             }
 
-            return list;
-        }();
+            h.add (n, a * std::pow ((double) n, -tilt));
+        }
+    }
 
-        if (k > partials)
-            return 0.0;
+    void sawSpectrum (Harmonics& h, int maxH, bool oddOnly = false)
+    {
+        for (int n = 1; n <= maxH; ++n)
+            if (! oddOnly || n % 2 == 1)
+                h.add (n, 1.0 / n);
+    }
 
-        const auto position = t * (keyframes - 1);
-        const auto index = juce::jmin ((int) position, keyframes - 2);
-        const auto mix = smooth (position - index);
-        return amplitudes[(size_t) index][(size_t) k] * (1.0 - mix) + amplitudes[(size_t) index + 1][(size_t) k] * mix;
+    double basicShape (int i, double p)
+    {
+        switch (i)
+        {
+            case 0:  return sine (p);
+            case 1:  return tri (p);
+            case 2:  return saw (p);
+            case 3:  return square (p);
+            default: return fract (p) < 0.2 ? 1.0 : -1.0;
+        }
+    }
+
+    Recipe T (const char* name, const char* category, WaveFunction f)
+    {
+        return { juce::String (juce::CharPointer_UTF8 (name)), category, std::move (f), {} };
+    }
+
+    Recipe S (const char* name, const char* category, SpectrumFunction f)
+    {
+        return { juce::String (juce::CharPointer_UTF8 (name)), category, {}, std::move (f) };
+    }
+
+    Recipe fmPair (const char* name, double carrier, double modulator, double index)
+    {
+        return T (name, "FM", [=] (double t, double p) { return std::sin (tau * carrier * p + index * t * std::sin (tau * modulator * p)); });
+    }
+
+    //==================================================================================================================
+    // The tables. Most are the ones EZ Wavetable has; those marked "Wavefronts' own" are the ones Wavefronts had
+    // that EZ Wavetable has nothing like.
+
+    std::vector<Recipe> classic()
+    {
+        const auto c = "Classic";
+        return {
+            T ("Basic Shapes", c, [] (double t, double p)
+            {
+                const auto [i, f] = seg (t, 5);
+                return mixd (basicShape (i, p), basicShape (i + 1, p), f);
+            }),
+            // Wavefronts' own: the four classic shapes, without Basic Shapes' final pulse.
+            T ("Shape Morph", c, [] (double t, double p)
+            {
+                const auto [i, f] = seg (t, 4);
+                return mixd (basicShape (i, p), basicShape (i + 1, p), f);
+            }),
+            S ("Sine → Saw", c, [] (double t, Harmonics& h)
+            {
+                const auto cut = 1.0 + t * t * 255.0;
+                for (int k = 1; k <= 256; ++k)
+                    if (const auto a = clamp01 (cut - k + 1.0); a > 0.0)
+                        h.add (k, a / k);
+            }),
+            S ("Sine → Square", c, [] (double t, Harmonics& h)
+            {
+                const auto cut = 1.0 + t * t * 255.0;
+                for (int k = 1; k <= 511; k += 2)
+                    if (const auto a = clamp01 (cut - k + 1.0); a > 0.0)
+                        h.add (k, a / k);
+            }),
+            T ("Ramp Slope", c, [] (double t, double p)
+            {
+                const auto w = 0.5 + 0.49 * t;
+                const auto x = fract (p);
+                return x < w ? 2.0 * x / w - 1.0 : 1.0 - 2.0 * (x - w) / (1.0 - w);
+            }),
+            T ("PWM", c, [] (double t, double p) { return fract (p) < 0.5 - 0.47 * t ? 1.0 : -1.0; }),
+            T ("Saw Phase", c, [] (double t, double p) { return 0.5 * (saw (p) + saw (p + 0.5 * t)); }),
+            T ("Saw Octaves", c, [] (double t, double p)
+            {
+                return saw (p) + smooth (t * 2.0) * 0.8 * saw (2.0 * p) + smooth (t * 2.0 - 1.0) * 0.6 * saw (4.0 * p);
+            }),
+            T ("Square Octaves", c, [] (double t, double p)
+            {
+                return square (p) + smooth (t * 2.0) * 0.8 * square (2.0 * p) + smooth (t * 2.0 - 1.0) * 0.6 * square (4.0 * p);
+            }),
+            T ("Trapezoid", c, [] (double t, double p) { return juce::jlimit (-1.0, 1.0, tri (p) * (1.0 + t * t * 30.0)); }),
+            T ("Sharkfin", c, [] (double t, double p)
+            {
+                const auto k = 0.5 + 12.0 * t;
+                const auto x = fract (p);
+                const auto d = 1.0 - std::exp (-k);
+                const auto y = x < 0.5 ? (1.0 - std::exp (-k * 2.0 * x)) / d
+                                       : 1.0 - (1.0 - std::exp (-k * (2.0 * x - 1.0))) / d;
+                return 2.0 * y - 1.0;
+            }),
+            T ("Sine Squeeze", c, [] (double t, double p)
+            {
+                const auto w = 1.0 - 0.9 * t;
+                const auto x = fract (p);
+                return x < w ? std::sin (tau * x / w) : 0.0;
+            }),
+            T ("Triangle Pulse", c, [] (double t, double p)
+            {
+                const auto w = 1.0 - 0.92 * t;
+                const auto x = fract (p);
+                return x < w ? 1.0 - std::abs (2.0 * x / w - 1.0) : 0.0;
+            }),
+            T ("Gauss Pulse", c, [] (double t, double p)
+            {
+                const auto w = 0.25 * std::pow (0.04, t);
+                const auto d = (fract (p) - 0.5) / w;
+                return std::exp (-d * d);
+            }),
+            T ("Rectifier", c, [] (double t, double p)
+            {
+                const auto s = sine (p);
+                const auto [i, f] = seg (t, 3);
+                const auto a = i == 0 ? s : juce::jmax (s, 0.0);
+                const auto b = i == 0 ? juce::jmax (s, 0.0) : std::abs (s);
+                return mixd (a, b, f);
+            }),
+        };
+    }
+
+    std::vector<Recipe> sync()
+    {
+        const auto c = "Sync";
+        return {
+            T ("Saw Sync", c, [] (double t, double p) { return ramp (fract (p) * (1.0 + 7.0 * t)); }),
+            T ("Square Sync", c, [] (double t, double p) { return square (fract (p) * (1.0 + 7.0 * t)); }),
+            T ("Sine Sync", c, [] (double t, double p) { return std::sin (tau * fract (p) * (1.0 + 7.0 * t)); }),
+            T ("Tri Sync", c, [] (double t, double p) { return tri (fract (p) * (1.0 + 7.0 * t)); }),
+            T ("Formant Sync", c, [] (double t, double p)
+            {
+                const auto x = fract (p);
+                return std::sin (tau * x * (1.0 + 15.0 * t)) * (0.5 - 0.5 * std::cos (tau * x));
+            }),
+            T ("Reso Sync", c, [] (double t, double p)
+            {
+                const auto x = fract (p);
+                const auto w = 1.0 - x;
+                return std::sin (tau * x * (1.0 + 15.0 * t)) * w * w;
+            }),
+        };
+    }
+
+    std::vector<Recipe> shaper()
+    {
+        const auto c = "Shaper";
+        return {
+            T ("Sine Fold", c, [] (double t, double p) { return fold (sine (p) * (1.0 + 7.0 * t)); }),
+            T ("Tri Fold", c, [] (double t, double p) { return fold (tri (p) * (1.0 + 7.0 * t)); }),
+            T ("Sine Shaper", c, [] (double t, double p) { return std::sin (sine (p) * pi * (0.5 + 4.5 * t)); }),
+            T ("Tanh Drive", c, [] (double t, double p) { return std::tanh (sine (p) * (1.0 + 40.0 * t * t)); }),
+            T ("Asym Drive", c, [] (double t, double p) { return std::tanh ((sine (p) + 0.7 * t) * (1.0 + 12.0 * t)); }),
+            // Wavefronts' own: a gentler, slightly lopsided drive into a tanh clipper.
+            T ("Drive", c, [] (double t, double p)
+            {
+                const auto gain = 1.0 + 24.0 * t * t;
+                return std::tanh (gain * (sine (p) + 0.25 * t)) / std::tanh (gain);
+            }),
+            T ("Chebyshev", c, [] (double t, double p)
+            {
+                const auto ac = std::acos (juce::jlimit (-1.0, 1.0, sine (p)));
+                const auto [i, f] = seg (t, 12);
+                return mixd (std::cos ((i + 1) * ac), std::cos ((i + 2) * ac), f);
+            }),
+            T ("Phase Dist Saw", c, [] (double t, double p)
+            {
+                const auto d = 0.5 - 0.48 * t;
+                const auto x = fract (p);
+                const auto ph = x < d ? 0.5 * x / d : 0.5 + 0.5 * (x - d) / (1.0 - d);
+                return -std::cos (tau * ph);
+            }),
+            T ("Phase Dist Pulse", c, [] (double t, double p)
+            {
+                const auto d = 0.5 - 0.47 * t;
+                const auto x = fract (p);
+                const auto half = std::floor (x * 2.0);
+                const auto x2 = fract (2.0 * x);
+                const auto ph = x2 < d ? 0.5 * x2 / d : 0.5 + 0.5 * (x2 - d) / (1.0 - d);
+                return -std::cos (pi * (half + ph));
+            }),
+            // Wavefronts' own: a decaying cosine whose resonance rises, like a phase-distortion synth's resonance.
+            T ("Resonance", c, [] (double t, double p) { return (1.0 - p) * std::cos (tau * p * (1.0 + 11.0 * t)); }),
+        };
+    }
+
+    std::vector<Recipe> fm()
+    {
+        const auto c = "FM";
+        return {
+            fmPair ("FM 1:1", 1, 1, 8),
+            fmPair ("FM 1:2", 1, 2, 8),
+            fmPair ("FM 1:3", 1, 3, 7),
+            fmPair ("FM 1:4", 1, 4, 6),
+            fmPair ("FM 1:5", 1, 5, 6),
+            fmPair ("FM 1:7", 1, 7, 5),
+            fmPair ("FM 2:1", 2, 1, 8),
+            fmPair ("FM 3:1", 3, 1, 8),
+            fmPair ("FM 3:2", 3, 2, 7),
+            T ("FM Feedback", c, [] (double t, double p)
+            {
+                // Solves y = sin (theta + b y) with Newton's method.
+                const auto theta = tau * p;
+                const auto b = 0.97 * t;
+                auto y = std::sin (theta);
+
+                for (int i = 0; i < 8; ++i)
+                {
+                    const auto a = theta + b * y;
+                    y -= (y - std::sin (a)) / (1.0 - b * std::cos (a));
+                    y = juce::jlimit (-1.0, 1.0, y);
+                }
+
+                return y;
+            }),
+            T ("FM Stack", c, [] (double t, double p)
+            {
+                const auto theta = tau * p;
+                const auto i = 3.0 * t;
+                return std::sin (theta + i * std::sin (2.0 * theta + i * std::sin (3.0 * theta)));
+            }),
+            T ("FM Metal", c, [] (double t, double p)
+            {
+                const auto theta = tau * p;
+                return 0.6 * std::sin (theta + 4.0 * t * std::sin (7.0 * theta)) + 0.4 * std::sin (3.0 * theta + 3.0 * t * std::sin (11.0 * theta));
+            }),
+            T ("Self PM", c, [] (double t, double p)
+            {
+                const auto theta = tau * p;
+                const auto i = 2.5 * t;
+                return std::sin (theta + i * std::sin (theta + i * std::sin (theta)));
+            }),
+            T ("Ring Mod", c, [] (double t, double p)
+            {
+                const auto theta = tau * p;
+                const auto [i, f] = seg (t, 9);
+                const auto a = i == 0 ? 1.0 : std::sin ((i + 1) * theta);
+                const auto b = std::sin ((i + 2) * theta);
+                return std::sin (theta) * mixd (a, b, f);
+            }),
+        };
+    }
+
+    std::vector<Recipe> additive()
+    {
+        const auto c = "Additive";
+        return {
+            S ("Harmonic Sweep", c, [] (double t, Harmonics& h)
+            {
+                h.add (1, 0.5);
+                const auto centre = 1.0 + 31.0 * t;
+                for (int k = 1; k <= 48; ++k)
+                {
+                    const auto d = (k - centre) / 1.2;
+                    h.add (k, std::exp (-d * d));
+                }
+            }),
+            S ("Additive Build", c, [] (double t, Harmonics& h)
+            {
+                const auto n = 1.0 + 63.0 * t;
+                for (int k = 1; k <= 64; ++k)
+                    if (const auto a = clamp01 (n - k + 1.0); a > 0.0)
+                        h.add (k, a / std::sqrt ((double) k));
+            }),
+            S ("Buzz", c, [] (double t, Harmonics& h)
+            {
+                const auto n = 1.0 + 127.0 * t * t;
+                for (int k = 1; k <= 128; ++k)
+                    if (const auto a = clamp01 (n - k + 1.0); a > 0.0)
+                        h.add (k, a, pi / 2.0);
+            }),
+            S ("Hollow → Full", c, [] (double t, Harmonics& h)
+            {
+                for (int k = 1; k <= 256; ++k)
+                    h.add (k, (k % 2 == 1 ? 1.0 : t) / k);
+            }),
+            S ("Odd → Even", c, [] (double t, Harmonics& h)
+            {
+                for (int k = 1; k <= 256; ++k)
+                    h.add (k, (k == 1 ? 1.0 : (k % 2 == 1 ? 1.0 - t : t)) / k);
+            }),
+            S ("Octave Partials", c, [] (double t, Harmonics& h)
+            {
+                for (int j = 0; j < 8; ++j)
+                    h.add (1 << j, clamp01 (t * 7.0 - j + 1.0) * std::pow (0.8, (double) j));
+            }),
+            S ("Fifth Partials", c, [] (double t, Harmonics& h)
+            {
+                constexpr int partials[] { 1, 3, 2, 9, 6, 4, 27, 18, 12, 81 };
+                for (int j = 0; j < 10; ++j)
+                    h.add (partials[j], clamp01 (t * 9.0 - j + 1.0) * std::pow (0.85, (double) j));
+            }),
+            S ("Organ Drawbars", c, [] (double t, Harmonics& h)
+            {
+                constexpr int bars[] { 1, 3, 2, 4, 6, 8, 10, 12, 16 };
+                constexpr double registrations[5][9] { { 8, 8, 8, 0, 0, 0, 0, 0, 0 },
+                                                       { 8, 6, 8, 8, 0, 0, 0, 0, 4 },
+                                                       { 0, 0, 8, 8, 8, 8, 0, 0, 0 },
+                                                       { 8, 8, 8, 8, 8, 8, 8, 8, 8 },
+                                                       { 0, 0, 8, 0, 0, 0, 8, 8, 8 } };
+                const auto [i, f] = seg (t, 5);
+                for (int b = 0; b < 9; ++b)
+                    h.add (bars[b], mixd (registrations[i][b], registrations[i + 1][b], f) / 8.0);
+                h.add (1, 0.05);
+            }),
+            // Wavefronts' own: drawbars pulled out one at a time.
+            S ("Organ Build", c, [] (double t, Harmonics& h)
+            {
+                constexpr int bars[] { 1, 2, 3, 4, 6, 8, 10, 12, 16 };
+                for (int i = 0; i < 9; ++i)
+                    h.add (bars[i], i == 0 ? 1.0 : clamp01 (t * 8.0 - (i - 1)) * (1.0 - 0.05 * i));
+            }),
+            S ("Primes", c, [] (double t, Harmonics& h)
+            {
+                constexpr int primes[] { 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61 };
+                h.add (1, 1.0);
+                const auto cut = 2.0 + 60.0 * t;
+                for (auto p : primes)
+                    if (const auto a = clamp01 ((cut - p) / 4.0 + 1.0); a > 0.0)
+                        h.add (p, a / std::sqrt ((double) p));
+            }),
+            S ("Spectral Tilt", c, [] (double t, Harmonics& h)
+            {
+                const auto k = 3.0 - 2.7 * t;
+                for (int n = 1; n <= 200; ++n)
+                    h.add (n, std::pow ((double) n, -k));
+            }),
+            S ("Comb Sweep", c, [] (double t, Harmonics& h)
+            {
+                const auto period = 2.0 + 22.0 * t;
+                for (int n = 1; n <= 256; ++n)
+                    h.add (n, (0.5 + 0.5 * std::cos (tau * (n - 1) / period)) / n);
+            }),
+            S ("Spectral Clouds", c, [] (double t, Harmonics& h)
+            {
+                const auto [i, f] = seg (t, 8);
+                h.add (1, 0.5);
+                for (int n = 1; n <= 48; ++n)
+                {
+                    const auto a = hash01 (n, i + 100), b = hash01 (n, i + 101);
+                    h.add (n, mixd (a * a * a, b * b * b, f) / std::sqrt ((double) n), tau * hash01 (n, 7));
+                }
+            }),
+            // Wavefronts' own: a slow drift between five random spectra.
+            S ("Spectral Drift", c, [] (double t, Harmonics& h)
+            {
+                const auto [i, f] = seg (t, 5);
+                const auto mix = smooth (f);
+                h.add (1, 1.0);
+                for (int n = 2; n <= 64; ++n)
+                {
+                    const auto a = hash01 (n, i + 800), b = hash01 (n, i + 801);
+                    h.add (n, mixd (a * a * a, b * b * b, mix) / std::sqrt ((double) n));
+                }
+            }),
+            S ("Glass", c, [] (double t, Harmonics& h)
+            {
+                const auto [i, f] = seg (t, 6);
+                h.add (1, 1.0);
+                for (int n = 2; n <= 96; ++n)
+                {
+                    const auto a = hash01 (n, i + 200) > 0.85 ? 1.0 : 0.0;
+                    const auto b = hash01 (n, i + 201) > 0.85 ? 1.0 : 0.0;
+                    if (const auto x = mixd (a, b, f); x > 0.0)
+                        h.add (n, x * std::pow ((double) n, -0.4));
+                }
+            }),
+            S ("Phase Scramble", c, [] (double t, Harmonics& h)
+            {
+                for (int n = 1; n <= 256; ++n)
+                    h.add (n, 1.0 / n, t * tau * hash01 (n, 300));
+            }),
+            S ("Bell Tones", c, [] (double t, Harmonics& h)
+            {
+                constexpr int partials[] { 1, 4, 7, 10, 13, 18, 23, 29 };
+                constexpr double amplitudes[] { 1, 0.6, 0.5, 0.45, 0.3, 0.25, 0.2, 0.15 };
+                for (int j = 0; j < 8; ++j)
+                    h.add (partials[j], amplitudes[j] * (j == 0 ? 1.0 : std::pow (t, j * 0.5)));
+            }),
+            S ("Plucked String", c, [] (double t, Harmonics& h)
+            {
+                const auto dull = (1.0 - t) * (1.0 - t);
+                for (int n = 1; n <= 128; ++n)
+                    h.add (n, std::sin (pi * n * 0.18) / n * std::exp (-0.5 * n * dull));
+            }),
+        };
+    }
+
+    std::vector<Recipe> filtered()
+    {
+        const auto c = "Filtered";
+        return {
+            S ("Resonant Saw", c, [] (double t, Harmonics& h)
+            {
+                sawSpectrum (h, 512);
+                applyFilter (h, 512, 1.5 + 70.0 * t * t, 8.0, Filter::lowPass);
+            }),
+            S ("Resonant Square", c, [] (double t, Harmonics& h)
+            {
+                sawSpectrum (h, 511, true);
+                applyFilter (h, 511, 1.5 + 70.0 * t * t, 8.0, Filter::lowPass);
+            }),
+            S ("Acid Saw", c, [] (double t, Harmonics& h)
+            {
+                sawSpectrum (h, 512);
+                applyFilter (h, 512, 1.2 + 40.0 * t * t, 18.0, Filter::lowPass);
+            }),
+            S ("Thin Saw", c, [] (double t, Harmonics& h)
+            {
+                sawSpectrum (h, 512);
+                applyFilter (h, 512, 1.0 + 47.0 * t, 1.5, Filter::highPass);
+            }),
+            S ("Wah", c, [] (double t, Harmonics& h)
+            {
+                sawSpectrum (h, 256);
+                applyFilter (h, 256, 1.5 + 40.0 * t * t, 4.0, Filter::bandPass, 0.12);
+            }),
+            S ("Phaser", c, [] (double t, Harmonics& h)
+            {
+                for (int n = 1; n <= 256; ++n)
+                {
+                    const auto cs = std::cos (pi * (std::log2 ((double) n) * 1.3 + t));
+                    h.add (n, (0.12 + 0.88 * cs * cs) / n);
+                }
+            }),
+            S ("Dual Peak", c, [] (double t, Harmonics& h)
+            {
+                const auto c1 = 1.0 + 4.0 * t, c2 = 5.0 - 4.0 * t;
+                h.add (1, 0.3);
+                for (int n = 1; n <= 128; ++n)
+                {
+                    const auto l = std::log2 ((double) n);
+                    const auto d1 = (l - c1) / 0.35, d2 = (l - c2) / 0.35;
+                    h.add (n, (0.08 + std::exp (-d1 * d1) + std::exp (-d2 * d2)) / std::sqrt ((double) n));
+                }
+            }),
+        };
+    }
+
+    std::vector<Recipe> vocal()
+    {
+        const auto c = "Vocal";
+        return {
+            S ("Vowels A-E-I-O-U", c, [] (double t, Harmonics& h)
+            {
+                const auto [i, f] = seg (t, 5);
+                addFormants (h, 110.0, mixFormants (vowelFormants[i], vowelFormants[i + 1], f), 0.5);
+            }),
+            S ("Choir U-O-A-E-I", c, [] (double t, Harmonics& h)
+            {
+                constexpr int order[] { 4, 3, 0, 1, 2 };
+                const auto [i, f] = seg (t, 5);
+                addFormants (h, 220.0, mixFormants (vowelFormants[order[i]], vowelFormants[order[i + 1]], f), 0.8);
+            }),
+            S ("Formant Sweep", c, [] (double t, Harmonics& h)
+            {
+                const auto centre = 250.0 * std::pow (14.0, t);
+                const auto bandwidth = 80.0 + 0.05 * centre;
+                for (int n = 1; n <= 45; ++n)
+                {
+                    const auto d = (n * 110.0 - centre) / bandwidth;
+                    h.add (n, (0.03 + 1.0 / (1.0 + d * d)) / std::sqrt ((double) n));
+                }
+            }),
+            S ("Throat", c, [] (double t, Harmonics& h)
+            {
+                const auto [i, f] = seg (t, 7);
+                const auto key = [] (int k) -> Formants
+                {
+                    return { 300.0 + 550.0 * hash01 (k, 500), 900.0 + 1500.0 * hash01 (k, 501), 2600.0 + 500.0 * hash01 (k, 502) };
+                };
+                addFormants (h, 82.0, mixFormants (key (i), key (i + 1), f), 0.6);
+            }),
+        };
+    }
+
+    std::vector<Recipe> digital()
+    {
+        const auto c = "Digital";
+        return {
+            T ("Bitcrush", c, [] (double t, double p)
+            {
+                const auto levels = 1.5 + std::pow (1.0 - t, 3.0) * 62.0;
+                return std::round (sine (p) * levels) / levels;
+            }),
+            T ("Downsample", c, [] (double t, double p)
+            {
+                const auto steps = std::floor (3.0 + (1.0 - t) * (1.0 - t) * 61.0);
+                return sine (std::floor (fract (p) * steps) / steps);
+            }),
+            // Wavefronts' own: fewer samples and fewer levels together.
+            T ("Digital Steps", c, [] (double t, double p)
+            {
+                const auto samples = mixd (64.0, 4.0, t);
+                const auto levels = mixd (16.0, 1.0, t);
+                return std::round (sine (std::floor (p * samples) / samples) * levels) / levels;
+            }),
+            T ("Stepped Saw", c, [] (double t, double p)
+            {
+                const auto n = std::floor (2.0 + (1.0 - t) * 14.0);
+                return std::floor (fract (p) * n) / (n - 1.0) * 2.0 - 1.0;
+            }),
+            T ("Chirp", c, [] (double t, double p)
+            {
+                const auto x = fract (p);
+                return std::sin (tau * (x + 6.0 * t * x * x));
+            }),
+            T ("Fractal", c, [] (double t, double p)
+            {
+                const auto a = 0.2 + 0.7 * t;
+                auto sum = 0.0, gain = 1.0, frequency = 1.0;
+                for (int i = 0; i < 6; ++i)
+                {
+                    sum += gain * std::sin (tau * frequency * p);
+                    gain *= a;
+                    frequency *= 3.0;
+                }
+                return sum;
+            }),
+            S ("Noise Cycles", c, [] (double t, Harmonics& h)
+            {
+                const auto [i, f] = seg (t, 6);
+                for (int n = 1; n <= 24; ++n)
+                {
+                    const auto w = std::pow ((double) n, -0.7);
+                    h.add (n, (1.0 - f) * hash01 (n, i + 600) * w, tau * hash01 (n, i + 700));
+                    h.add (n, f * hash01 (n, i + 601) * w, tau * hash01 (n, i + 701));
+                }
+            }),
+            T ("Pixel", c, [] (double t, double p)
+            {
+                const auto [i, f] = seg (t, 8);
+                const auto s = (int) (fract (p) * 16.0);
+                return mixd (hash01 (s, i + 400), hash01 (s, i + 401), f) * 2.0 - 1.0;
+            }),
+            T ("XOR", c, [] (double t, double p)
+            {
+                const auto n = (int) (fract (p) * 256.0) & 255;
+                const auto m = (int) (t * 255.0) & 255;
+                return (n ^ m) / 127.5 - 1.0;
+            }),
+        };
     }
 
     const std::vector<Recipe>& recipes()
     {
-        static const std::vector<Recipe> list
+        static const auto list = []
         {
-            { "Classic", [] (double t, double p) { return through ({ sine, triangle, saw, square }, t, p); }, {} },
-
-            { "Sine to Saw", {}, [] (double t, int k)
-                { return (k % 2 == 0 ? -1.0 : 1.0) / k * std::pow ((double) k, -6.0 * (1.0 - t)); } },
-
-            { "Pulse Width", [] (double t, double p) { return p < 0.5 - 0.47 * t ? 1.0 : -1.0; }, {} },
-
-            { "Hard Sync", [] (double t, double p) { return 2.0 * frac (p * (1.0 + 7.0 * t)) - 1.0; }, {} },
-
-            { "Harmonic Sweep", {}, [] (double t, int k)
-                { return gauss (k, 1.0 + 30.0 * t, 1.6) + (k == 1 ? 0.5 : 0.0); } },
-
-            { "Vowels", {}, formants },
-
-            { "FM Growl", [] (double t, double p) { return std::sin (twoPi * p + 8.0 * t * sine (p)); }, {} },
-
-            { "FM Metal", [] (double t, double p) { return std::sin (twoPi * p + 6.0 * t * sine (3.0 * p)); }, {} },
-
-            { "Wavefold", [] (double t, double p)
-                { return std::asin (std::sin ((1.0 + 7.0 * t) * sine (p) * pi / 2.0)) * 2.0 / pi; }, {} },
-
-            { "Resonance", [] (double t, double p) { return (1.0 - p) * std::cos (twoPi * p * (1.0 + 11.0 * t)); }, {} },
-
-            { "Digital Steps", [] (double t, double p)
-                {
-                    const auto samples = juce::jmap (t, 64.0, 4.0);
-                    const auto levels = juce::jmap (t, 16.0, 1.0);
-                    return std::round (sine (std::floor (p * samples) / samples) * levels) / levels;
-                }, {} },
-
-            { "Organ", {}, [] (double t, int k)
-                {
-                    static constexpr int bars[] { 1, 2, 3, 4, 6, 8, 10, 12, 16 };
-                    for (int i = 0; i < 9; ++i)
-                        if (bars[i] == k)
-                            return i == 0 ? 1.0 : juce::jlimit (0.0, 1.0, t * 8.0 - (i - 1)) * (1.0 - 0.05 * i);
-                    return 0.0;
-                } },
-
-            { "Comb Sweep", {}, [] (double t, int k)
-                { return (0.5 + 0.5 * std::cos (twoPi * k * (0.04 + 0.46 * t))) / k; } },
-
-            { "Odd to Even", {}, [] (double t, int k)
-                {
-                    if (k == 1)
-                        return 1.0;
-                    return (k % 2 == 1 ? 1.0 - t : t) / k;
-                } },
-
-            { "Drive", [] (double t, double p)
-                {
-                    const auto gain = 1.0 + 24.0 * t * t;
-                    return std::tanh (gain * (sine (p) + 0.25 * t)) / std::tanh (gain);
-                }, {} },
-
-            { "Spectral Drift", {}, randomSpectrum },
-        };
+            std::vector<Recipe> all;
+            for (auto&& group : { classic(), sync(), shaper(), fm(), additive(), filtered(), vocal(), digital() })
+                all.insert (all.end(), group.begin(), group.end());
+            return all;
+        }();
 
         return list;
     }
 
-    Spectrum spectrumOf (const Recipe& recipe, double t, juce::dsp::FFT& forward)
-    {
-        Spectrum spectrum ((size_t) maxHarmonics + 1);
+    //==================================================================================================================
+    // Making frames.
 
-        if (recipe.harmonic)
-        {
-            // A sine at harmonic k is -i in the spectrum.
-            for (int k = 1; k < maxHarmonics; ++k)
-                spectrum[(size_t) k] = { 0.0, -recipe.harmonic (t, k) };
-
-            return spectrum;
-        }
-
-        std::vector<juce::dsp::Complex<float>> in ((size_t) oversampledSize), out ((size_t) oversampledSize);
-
-        for (int n = 0; n < oversampledSize; ++n)
-            in[(size_t) n] = { (float) recipe.wave (t, (double) n / oversampledSize), 0.0f };
-
-        forward.perform (in.data(), out.data(), false);
-
-        for (int k = 1; k < maxHarmonics; ++k)
-            spectrum[(size_t) k] = { out[(size_t) k].real(), out[(size_t) k].imag() };
-
-        return spectrum;
-    }
-
-    /** An inverse transform for one band limit's cycle length, scaled so that a coefficient of 1 at a harmonic and
-        its mirror makes a sine of height 2, whatever the length, so every band limit comes out at the same level. */
+    /** An inverse transform for one cycle length, scaled so that a coefficient of 1 at a harmonic and its mirror makes
+        a sine of height 2, whatever the length, so every band limit comes out at the same level. */
     struct Inverse
     {
         explicit Inverse (int size)
@@ -220,51 +728,129 @@ namespace
         float scale = 1.0f;
     };
 
-    Table make (const Recipe& recipe)
+    /** One worker's transforms, made as it needs them. */
+    struct Scratch
     {
-        Table table;
-        table.samples.resize ((size_t) numFrames * frameStride);
-        table.display.resize ((size_t) numFrames * displayPoints);
-
-        juce::dsp::FFT forward (oversampledOrder);
-        std::vector<std::unique_ptr<Inverse>> inverses;
-
-        for (int level = 0; level < numLevels; ++level)
-            inverses.push_back (std::make_unique<Inverse> (levelSize (level)));
-
-        for (int f = 0; f < numFrames; ++f)
+        juce::dsp::FFT& forward (int order)
         {
-            const auto spectrum = spectrumOf (recipe, (double) f / (numFrames - 1), forward);
+            auto& fft = forwards[order];
+            if (fft == nullptr)
+                fft = std::make_unique<juce::dsp::FFT> (order);
+            return *fft;
+        }
+
+        Inverse& inverse (int size)
+        {
+            auto& transform = inverses[size];
+            if (transform == nullptr)
+                transform = std::make_unique<Inverse> (size);
+            return *transform;
+        }
+
+        std::map<int, std::unique_ptr<juce::dsp::FFT>> forwards;
+        std::map<int, std::unique_ptr<Inverse>> inverses;
+    };
+
+    /** Runs work (index, scratch) for every index from 0 to count - 1, spread across the processor's cores. */
+    void parallelFor (int count, const std::function<void (int, Scratch&)>& work)
+    {
+        std::atomic<int> next { 0 };
+        const auto numThreads = (int) juce::jlimit (1u, 16u, std::thread::hardware_concurrency());
+        std::vector<std::thread> threads;
+
+        for (int i = 0; i < numThreads; ++i)
+            threads.emplace_back ([&]
+            {
+                Scratch scratch;
+                for (int index = next++; index < count; index = next++)
+                    work (index, scratch);
+            });
+
+        for (auto& thread : threads)
+            thread.join();
+    }
+
+    /** A frame's harmonics at morph position t. A waveform is sampled at 2^order points a cycle to find them. */
+    Harmonics harmonicsOf (const Recipe& recipe, double t, int order, Scratch& scratch)
+    {
+        Harmonics h;
+
+        if (recipe.spectrum)
+        {
+            recipe.spectrum (t, h);
+        }
+        else
+        {
+            const auto size = 1 << order;
+            std::vector<juce::dsp::Complex<float>> in ((size_t) size), out ((size_t) size);
+
+            for (int n = 0; n < size; ++n)
+            {
+                const auto value = recipe.wave (t, (double) n / size);
+                in[(size_t) n] = { std::isfinite (value) ? (float) value : 0.0f, 0.0f };
+            }
+
+            scratch.forward (order).perform (in.data(), out.data(), false);
+
+            for (int k = 1; k < juce::jmin (maxHarmonics, size / 2); ++k)
+                h.c[(size_t) k] = { out[(size_t) k].real(), out[(size_t) k].imag() };
+        }
+
+        for (auto& value : h.c)
+            if (! std::isfinite (value.real()) || ! std::isfinite (value.imag()))
+                value = {};
+
+        return h;
+    }
+
+    /** Makes one cycle of size samples from the harmonics up to limit. */
+    void synthesise (const Harmonics& h, int size, int limit, Scratch& scratch, float* out)
+    {
+        auto& inverse = scratch.inverse (size);
+        limit = juce::jmin (limit, size / 2 - 1, maxHarmonics - 1);
+        std::fill (inverse.bins.begin(), inverse.bins.end(), juce::dsp::Complex<float>());
+
+        for (int k = 1; k <= limit; ++k)
+        {
+            const auto value = h.c[(size_t) k];
+            inverse.bins[(size_t) k] = { (float) value.real(), (float) value.imag() };
+            inverse.bins[(size_t) (size - k)] = { (float) value.real(), (float) -value.imag() };
+        }
+
+        inverse.fft.perform (inverse.bins.data(), inverse.cycle.data(), true);
+
+        for (int n = 0; n < size; ++n)
+            out[n] = inverse.cycle[(size_t) n].real() * inverse.scale;
+    }
+
+    float peakOf (const float* samples, int size)
+    {
+        const auto range = juce::FloatVectorOperations::findMinAndMax (samples, size);
+        return juce::jmax (range.getEnd(), -range.getStart());
+    }
+
+    std::unique_ptr<Table> make (const Recipe& recipe)
+    {
+        auto table = std::make_unique<Table>();
+        table->samples.resize ((size_t) numFrames * frameStride);
+        table->display.resize ((size_t) numFrames * displayPoints);
+
+        parallelFor (numFrames, [&] (int f, Scratch& scratch)
+        {
+            const auto h = harmonicsOf (recipe, (double) f / (numFrames - 1), 13, scratch);
             float gain = 1.0f;
 
             for (int level = 0; level < numLevels; ++level)
             {
-                auto& inverse = *inverses[(size_t) level];
                 const auto size = levelSize (level);
-                const auto limit = juce::jmin (maxHarmonics >> level, size / 2 - 1);
-                std::fill (inverse.bins.begin(), inverse.bins.end(), juce::dsp::Complex<float>());
-
-                for (int k = 1; k <= limit; ++k)
-                {
-                    const auto value = spectrum[(size_t) k];
-                    inverse.bins[(size_t) k] = { (float) value.real(), (float) value.imag() };
-                    inverse.bins[(size_t) (size - k)] = { (float) value.real(), (float) -value.imag() };
-                }
-
-                inverse.fft.perform (inverse.bins.data(), inverse.cycle.data(), true);
-
-                auto* samples = const_cast<float*> (table.frame (level, f));
-
-                for (int n = 0; n < size; ++n)
-                    samples[n] = inverse.cycle[(size_t) n].real() * inverse.scale;
+                auto* samples = const_cast<float*> (table->frame (level, f));
+                synthesise (h, size, maxHarmonics >> level, scratch, samples);
 
                 // Every frame peaks at 1 in its brightest version, so the table keeps a steady level as it morphs.
                 if (level == 0)
                 {
-                    const auto peak = juce::FloatVectorOperations::findMaximum (samples, size);
-                    const auto trough = juce::FloatVectorOperations::findMinimum (samples, size);
-                    const auto biggest = juce::jmax (peak, -trough);
-                    gain = biggest > 1.0e-9f ? 1.0f / biggest : 0.0f;
+                    const auto peak = peakOf (samples, size);
+                    gain = peak > 1.0e-9f ? 1.0f / peak : 0.0f;
                 }
 
                 juce::FloatVectorOperations::multiply (samples, gain, size);
@@ -272,34 +858,63 @@ namespace
 
                 if (level == 2)
                     for (int i = 0; i < displayPoints; ++i)
-                        table.display[(size_t) (f * displayPoints + i)] = samples[i * size / displayPoints];
+                        table->display[(size_t) (f * displayPoints + i)] = samples[i * size / displayPoints];
             }
-        }
+        });
 
         return table;
     }
 
-    std::vector<Table>& allTables()
+    //==================================================================================================================
+    // The tables made so far, and the previews.
+
+    struct Slot
     {
-        static std::vector<Table> tables;
+        std::once_flag once;
+        std::unique_ptr<Table> owned;
+        std::atomic<const Table*> table { nullptr };
+    };
+
+    std::vector<std::unique_ptr<Slot>>& slots()
+    {
+        static auto list = []
+        {
+            std::vector<std::unique_ptr<Slot>> result;
+            for (size_t i = 0; i < recipes().size(); ++i)
+                result.push_back (std::make_unique<Slot>());
+            return result;
+        }();
+
+        return list;
+    }
+
+    const std::vector<float>& previews()
+    {
+        static std::vector<float> data;
         static std::once_flag once;
 
-        // The tables are made side by side, one thread each, so the synth starts quickly.
         std::call_once (once, []
         {
             const auto& list = recipes();
-            tables.resize (list.size());
-            std::vector<std::thread> threads;
+            data.resize (list.size() * previewFrames * displayPoints);
 
-            for (size_t i = 0; i < list.size(); ++i)
-                threads.emplace_back ([i, &list] { tables[i] = make (list[i]); });
+            // Rough and quick: sampled coarsely, and kept to the first 127 harmonics.
+            parallelFor ((int) list.size() * previewFrames, [&] (int job, Scratch& scratch)
+            {
+                const auto table = job / previewFrames, f = job % previewFrames;
+                const auto h = harmonicsOf (list[(size_t) table], (double) f / (previewFrames - 1), 10, scratch);
+                auto* out = data.data() + (size_t) job * displayPoints;
+                synthesise (h, displayPoints, 127, scratch, out);
 
-            for (auto& thread : threads)
-                thread.join();
+                if (const auto peak = peakOf (out, displayPoints); peak > 1.0e-9f)
+                    juce::FloatVectorOperations::multiply (out, 1.0f / peak, displayPoints);
+            });
         });
 
-        return tables;
+        return data;
     }
+
+    int clampIndex (int index)    { return juce::jlimit (0, (int) recipes().size() - 1, index); }
 }
 
 const juce::StringArray& names()
@@ -315,13 +930,55 @@ const juce::StringArray& names()
     return list;
 }
 
-int numTables()                    { return (int) recipes().size(); }
-void prepareAll()                  { allTables(); }
+int numTables()                                 { return (int) recipes().size(); }
+int indexOf (const juce::String& name)          { return juce::jmax (0, names().indexOf (name)); }
+
+const juce::StringArray& categories()
+{
+    static const auto list = []
+    {
+        juce::StringArray result;
+        for (const auto& recipe : recipes())
+            result.addIfNotAlreadyThere (recipe.category);
+        return result;
+    }();
+
+    return list;
+}
+
+int categoryOf (int table)                      { return categories().indexOf (recipes()[(size_t) clampIndex (table)].category); }
+
+juce::Array<int> tablesIn (int category)
+{
+    juce::Array<int> result;
+    for (int i = 0; i < numTables(); ++i)
+        if (categoryOf (i) == category)
+            result.add (i);
+    return result;
+}
 
 const Table& get (int index)
 {
-    auto& tables = allTables();
-    return tables[(size_t) juce::jlimit (0, (int) tables.size() - 1, index)];
+    index = clampIndex (index);
+    auto& slot = *slots()[(size_t) index];
+
+    std::call_once (slot.once, [&]
+    {
+        slot.owned = make (recipes()[(size_t) index]);
+        slot.table.store (slot.owned.get(), std::memory_order_release);
+    });
+
+    return *slot.table.load (std::memory_order_acquire);
+}
+
+const Table* tryGet (int index) noexcept
+{
+    return slots()[(size_t) clampIndex (index)]->table.load (std::memory_order_acquire);
+}
+
+Frames preview (int index)
+{
+    return { previews().data() + (size_t) clampIndex (index) * previewFrames * displayPoints, previewFrames };
 }
 
 int levelFor (double frequency, double sampleRate) noexcept

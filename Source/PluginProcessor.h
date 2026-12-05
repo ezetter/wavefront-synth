@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "Wavetables.h"
+
 #include <atomic>
 
 namespace ParamIDs
@@ -19,14 +21,15 @@ namespace ParamIDs
 struct BlockControls
 {
     std::vector<float> position1, position2, gain1, gain2;
-    int shape1 = 0, shape2 = 0;
+    const Wavetables::Table* table1 = nullptr;
+    const Wavetables::Table* table2 = nullptr;
 };
 
 class WavefrontsProcessor final : public juce::AudioProcessor
 {
 public:
     WavefrontsProcessor();
-    ~WavefrontsProcessor() override = default;
+    ~WavefrontsProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -67,6 +70,23 @@ private:
     BlockControls controls;
     juce::SmoothedValue<float> position1, position2, mix, volume;
     std::atomic<float> outputLevel { 0.0f };
+
+    /** Makes each oscillator's table in the background when a new one is chosen, so the audio never waits for it. */
+    class TableMaker final : public juce::Thread
+    {
+    public:
+        explicit TableMaker (WavefrontsProcessor& p) : Thread ("Wavefronts tables"), processor (p) {}
+        void run() override;
+
+    private:
+        WavefrontsProcessor& processor;
+    };
+
+    TableMaker tableMaker { *this };
+
+    // The tables playing now. A newly chosen table takes over once it has been made.
+    const Wavetables::Table* playing1 = nullptr;
+    const Wavetables::Table* playing2 = nullptr;
 
     std::atomic<float>* shape1Param = nullptr;
     std::atomic<float>* shape2Param = nullptr;

@@ -67,11 +67,12 @@ void Trail::update (int osc, int newShape, float position, float secondsElapsed)
     lastPosition = position;
 }
 
-void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Projection& projection,
+void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projection& projection,
                 int osc, float position, float glow, float lineScale, int stride, const Trail* trail)
 {
-    const auto last = Wavetables::numFrames - 1;
-    const auto current = position * last;
+    const auto last = table.count - 1;
+    const auto span = (float) last;
+    const auto current = position * span;
     const juce::PathStrokeType thin (1.3f * lineScale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
     // From the back of the table to the front, so nearer frames are drawn over farther ones.
@@ -85,7 +86,7 @@ void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Project
             if (strength > 0.01f)
             {
                 g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength));
-                g.strokePath (framePath (table.displayFrame (f), projection, (float) f / last, stride), thin);
+                g.strokePath (framePath (table.frame (f), projection, (float) f / span, stride), thin);
             }
 
             continue;
@@ -93,24 +94,24 @@ void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Project
 
         // Without one, the whole table shows, as about 32 of its frames, so the picture stays open. Each frame's colour
         // leans a little along the table, and frames near the position are brighter.
-        constexpr int shownEvery = juce::jmax (1, Wavetables::numFrames / 32);
+        const auto shownEvery = juce::jmax (1, table.count / 32);
         if (f % shownEvery != 0)
             continue;
 
-        const auto distance = std::abs ((float) f - current) / shownEvery;
+        const auto distance = std::abs ((float) f - current) / (float) shownEvery;
         const auto nearness = std::exp (-distance / 5.0f);
-        const auto colour = oscColour (osc, juce::jlimit (0.0f, 1.0f, position + ((float) f / last - position) * 0.25f),
+        const auto colour = oscColour (osc, juce::jlimit (0.0f, 1.0f, position + ((float) f / span - position) * 0.25f),
                                        0.55f + 0.45f * nearness);
 
         g.setColour (colour.withAlpha (0.20f + 0.45f * nearness));
-        g.strokePath (framePath (table.displayFrame (f), projection, (float) f / last, stride), thin);
+        g.strokePath (framePath (table.frame (f), projection, (float) f / span, stride), thin);
     }
 
     // The frame being played, between the two either side of the position, in a glow.
     const auto below = juce::jmin ((int) current, last - 1);
     const auto mix = current - (float) below;
-    const auto* a = table.displayFrame (below);
-    const auto* b = table.displayFrame (below + 1);
+    const auto* a = table.frame (below);
+    const auto* b = table.frame (below + 1);
     std::array<float, Wavetables::displayPoints> values;
 
     for (int i = 0; i < Wavetables::displayPoints; ++i)
@@ -137,7 +138,9 @@ WaveViewport::WaveViewport (WavefrontsProcessor& p)
       shape1 (p.parameters.getParameter (ParamIDs::shape1)),
       shape2 (p.parameters.getParameter (ParamIDs::shape2)),
       position1 (p.parameters.getParameter (ParamIDs::position1)),
-      position2 (p.parameters.getParameter (ParamIDs::position2))
+      position2 (p.parameters.getParameter (ParamIDs::position2)),
+      shown1 (&Wavetables::get ((int) shape1->convertFrom0to1 (shape1->getValue()))),
+      shown2 (&Wavetables::get ((int) shape2->convertFrom0to1 (shape2->getValue())))
 {
     setOpaque (true);
     setMouseCursor (juce::MouseCursor::CrosshairCursor);
@@ -215,8 +218,14 @@ void WaveViewport::paint (juce::Graphics& g)
     const auto l = layout();
     drawPositionGuides (g, l, p1, p2);
 
-    const auto& table1 = Wavetables::get ((int) shape1->convertFrom0to1 (shape1->getValue()));
-    const auto& table2 = Wavetables::get ((int) shape2->convertFrom0to1 (shape2->getValue()));
+    // A newly chosen table shows once it has been made; until then, the one before it stays.
+    if (auto* table = Wavetables::tryGet ((int) shape1->convertFrom0to1 (shape1->getValue())))
+        shown1 = table;
+    if (auto* table = Wavetables::tryGet ((int) shape2->convertFrom0to1 (shape2->getValue())))
+        shown2 = table;
+
+    const auto table1 = shown1->frames();
+    const auto table2 = shown2->frames();
     const auto scale = juce::jlimit (0.8f, 1.6f, std::min (w, h) / 520.0f);
 
     Look::drawTable (g, table2, l.standing, 1, p2, glow, scale, 2, &trail2);

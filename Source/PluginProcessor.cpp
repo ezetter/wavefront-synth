@@ -55,8 +55,8 @@ namespace
             if (! isVoiceActive())
                 return;
 
-            const auto& table1 = Wavetables::get (controls.shape1);
-            const auto& table2 = Wavetables::get (controls.shape2);
+            const auto& table1 = *controls.table1;
+            const auto& table2 = *controls.table2;
             const auto numChannels = output.getNumChannels();
 
             for (int i = startSample; i < startSample + numSamples; ++i)
@@ -120,8 +120,6 @@ WavefrontsProcessor::WavefrontsProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       parameters (*this, nullptr, "Wavefronts", createLayout())
 {
-    Wavetables::prepareAll();
-
     shape1Param = parameters.getRawParameterValue (ParamIDs::shape1);
     shape2Param = parameters.getRawParameterValue (ParamIDs::shape2);
     position1Param = parameters.getRawParameterValue (ParamIDs::position1);
@@ -133,6 +131,26 @@ WavefrontsProcessor::WavefrontsProcessor()
         synth.addVoice (new Voice (controls));
 
     synth.addSound (new Sound());
+
+    // The starting tables are made now; any others are made in the background as they're chosen.
+    playing1 = &Wavetables::get ((int) shape1Param->load());
+    playing2 = &Wavetables::get ((int) shape2Param->load());
+    tableMaker.startThread (juce::Thread::Priority::low);
+}
+
+WavefrontsProcessor::~WavefrontsProcessor()
+{
+    tableMaker.stopThread (5000);
+}
+
+void WavefrontsProcessor::TableMaker::run()
+{
+    while (! threadShouldExit())
+    {
+        Wavetables::get ((int) processor.shape1Param->load());
+        Wavetables::get ((int) processor.shape2Param->load());
+        wait (30);
+    }
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createLayout()
@@ -140,8 +158,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape1, 1 }, "Osc 1 Shape", Wavetables::names(), 0));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape2, 1 }, "Osc 2 Shape", Wavetables::names(), 1));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape1, 1 }, "Osc 1 Shape", Wavetables::names(), Wavetables::indexOf ("Basic Shapes")));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape2, 1 }, "Osc 2 Shape", Wavetables::names(),
+                                                        Wavetables::indexOf (juce::CharPointer_UTF8 ("Sine \u2192 Saw"))));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position1, 1 }, "Osc 1 Position", 0.0f, 1.0f, 0.0f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position2, 1 }, "Osc 2 Position", 0.0f, 1.0f, 0.0f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::mix, 1 }, "Osc Mix", 0.0f, 1.0f, 0.5f));
@@ -185,8 +204,13 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         for (auto* list : { &controls.position1, &controls.position2, &controls.gain1, &controls.gain2 })
             list->resize ((size_t) numSamples);
 
-    controls.shape1 = (int) shape1Param->load();
-    controls.shape2 = (int) shape2Param->load();
+    if (auto* table = Wavetables::tryGet ((int) shape1Param->load()))
+        playing1 = table;
+    if (auto* table = Wavetables::tryGet ((int) shape2Param->load()))
+        playing2 = table;
+
+    controls.table1 = playing1;
+    controls.table2 = playing2;
     position1.setTargetValue (position1Param->load());
     position2.setTargetValue (position2Param->load());
     mix.setTargetValue (mixParam->load());
