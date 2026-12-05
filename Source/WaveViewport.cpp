@@ -31,7 +31,7 @@ namespace
 
 void Trail::update (int osc, int newShape, float position, float secondsElapsed)
 {
-    constexpr float fadeSeconds = 0.45f;  // the time it takes a ripple to fade to about a third
+    constexpr float fadeSeconds = 0.2f;   // the time it takes a ripple to fade to about a third
     const auto last = Wavetables::numFrames - 1;
 
     // A new table starts with no trail behind its wavefront.
