@@ -28,9 +28,24 @@ namespace Look
         }
     };
 
-    /** Draws a whole table in perspective, with the frame at position picked out in a glow. */
+    /** The frames a wavefront has passed through: how strongly each still shows (fading to 0), and the colour the
+        wavefront had as it passed. */
+    struct Trail
+    {
+        std::array<float, Wavetables::numFrames> strength {};
+        std::array<juce::Colour, Wavetables::numFrames> colour {};
+        float lastPosition = -1.0f;
+        int shape = -1;
+
+        /** Lights every frame the wavefront crossed since last time, and fades the rest. */
+        void update (int osc, int newShape, float position, float secondsElapsed);
+    };
+
+    /** Draws a table in perspective, with the frame at position (the wavefront) picked out in a glow. With a trail,
+        only the frames in the trail show behind it; without one, every frame does. */
     void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Projection& projection,
-                    int osc, float position, float glow, float lineScale = 1.0f, int stride = 1);
+                    int osc, float position, float glow, float lineScale = 1.0f, int stride = 1,
+                    const Trail* trail = nullptr);
 }
 
 /** The play screen's display: both tables drawn across each other, one lying along the screen and one standing up.
@@ -59,4 +74,6 @@ private:
     juce::RangedAudioParameter* position2;
     std::optional<juce::Point<float>> pointer;
     float glow = 0.0f;
+    Look::Trail trail1, trail2;
+    double lastTick = 0.0;
 };

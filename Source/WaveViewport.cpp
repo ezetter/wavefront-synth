@@ -29,17 +29,70 @@ namespace
     }
 }
 
+void Trail::update (int osc, int newShape, float position, float secondsElapsed)
+{
+    constexpr float fadeSeconds = 1.2f;   // the time it takes a ripple to fade to about a third
+    const auto last = Wavetables::numFrames - 1;
+
+    // A new table starts with no trail behind its wavefront.
+    if (newShape != shape)
+    {
+        strength.fill (0.0f);
+        shape = newShape;
+        lastPosition = position;
+    }
+
+    const auto fade = std::exp (-secondsElapsed / fadeSeconds);
+    for (auto& s : strength)
+        s *= fade;
+
+    if (lastPosition < 0.0f)
+        lastPosition = position;
+
+    // Every frame the wavefront crossed since last time lights up, in the colour the wavefront has now.
+    const auto from = juce::jmin (lastPosition, position) * last;
+    const auto to = juce::jmax (lastPosition, position) * last;
+
+    if (to > from)
+    {
+        const auto colourNow = oscColour (osc, position);
+
+        for (int f = (int) std::ceil (from); f <= (int) std::floor (to); ++f)
+        {
+            strength[(size_t) f] = 1.0f;
+            colour[(size_t) f] = colourNow;
+        }
+    }
+
+    lastPosition = position;
+}
+
 void drawTable (juce::Graphics& g, const Wavetables::Table& table, const Projection& projection,
-                int osc, float position, float glow, float lineScale, int stride)
+                int osc, float position, float glow, float lineScale, int stride, const Trail* trail)
 {
     const auto last = Wavetables::numFrames - 1;
     const auto current = position * last;
     const juce::PathStrokeType thin (1.3f * lineScale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
-    // From the back of the table to the front, so nearer frames are drawn over farther ones. Each frame's colour leans
-    // a little along the table, and frames near the position are brighter.
+    // From the back of the table to the front, so nearer frames are drawn over farther ones.
     for (int f = last; f >= 0; --f)
     {
+        // With a trail, only the frames the wavefront has passed show, in the colour it had then, fading away.
+        if (trail != nullptr)
+        {
+            const auto strength = trail->strength[(size_t) f];
+
+            if (strength > 0.01f)
+            {
+                g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength));
+                g.strokePath (framePath (table.displayFrame (f), projection, (float) f / last, stride), thin);
+            }
+
+            continue;
+        }
+
+        // Without one, the whole table shows. Each frame's colour leans a little along the table, and frames near the
+        // position are brighter.
         const auto distance = std::abs ((float) f - current);
         const auto nearness = std::exp (-distance / 5.0f);
         const auto colour = oscColour (osc, juce::jlimit (0.0f, 1.0f, position + ((float) f / last - position) * 0.25f),
@@ -94,6 +147,13 @@ void WaveViewport::timerCallback()
     // The glow swells with the sound and fades after it.
     glow = juce::jmax (juce::jmin (1.0f, processor.getOutputLevel() * 3.0f), glow * 0.9f);
 
+    const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const auto elapsed = lastTick > 0.0 ? (float) juce::jmin (0.25, now - lastTick) : 0.0f;
+    lastTick = now;
+
+    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), position1->convertFrom0to1 (position1->getValue()), elapsed);
+    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), position2->convertFrom0to1 (position2->getValue()), elapsed);
+
     if (isShowing())
         repaint();
 }
@@ -133,8 +193,8 @@ void WaveViewport::paint (juce::Graphics& g)
     // Oscillator 2 stands up, rising from the bottom, its frames stepping back to the right and up.
     const Look::Projection standing { { w * 0.30f, h * 0.88f }, { 0.0f, -h * 0.66f }, { w * 0.045f, 0.0f }, { w * 0.42f, -h * 0.12f } };
 
-    Look::drawTable (g, table2, standing, 1, p2, glow, scale, 2);
-    Look::drawTable (g, table1, lying, 0, p1, glow, scale, 2);
+    Look::drawTable (g, table2, standing, 1, p2, glow, scale, 2, &trail2);
+    Look::drawTable (g, table1, lying, 0, p1, glow, scale, 2, &trail1);
 
     drawLabels (g, p1, p2);
 }
