@@ -29,22 +29,18 @@ namespace
     }
 }
 
-void Trail::update (int osc, int newShape, float position, int jumps, float oscLevel, float secondsElapsed)
+void Trail::update (int osc, int newShape, float position, int jumps, float oscLevel)
 {
-    constexpr float fadeSeconds = 0.2f;   // the time it takes a ripple to fade to about a third
+    constexpr float reach = 0.25f;   // how far behind the wavefront its ripples last, as a share of the table
     const auto last = Wavetables::numFrames - 1;
 
     // A new table starts with no trail behind its wavefront.
     if (newShape != shape)
     {
-        strength.fill (0.0f);
+        lit.fill (false);
         shape = newShape;
         lastPosition = position;
     }
-
-    const auto fade = std::exp (-secondsElapsed / fadeSeconds);
-    for (auto& s : strength)
-        s *= fade;
 
     if (lastPosition < 0.0f)
         lastPosition = position;
@@ -58,6 +54,7 @@ void Trail::update (int osc, int newShape, float position, int jumps, float oscL
 
     const auto from = juce::jmin (lastPosition, position) * last;
     const auto to = juce::jmax (lastPosition, position) * last;
+    const auto at = position * last;
 
     if (to > from && ! jumped)
     {
@@ -65,10 +62,27 @@ void Trail::update (int osc, int newShape, float position, int jumps, float oscL
 
         for (int f = (int) std::ceil (from); f <= (int) std::floor (to); ++f)
         {
-            strength[(size_t) f] = 1.0f;
+            lit[(size_t) f] = true;
             colour[(size_t) f] = colourNow;
             level[(size_t) f] = juce::jlimit (0.0f, 1.0f, oscLevel);
         }
+
+        // Ripples are only ever behind the wavefront: turning back (or bouncing off an end), it puts out those it
+        // left on the side it's now heading into, and lights them afresh as it crosses them again.
+        const auto forward = position > lastPosition;
+        for (int f = 0; f <= last; ++f)
+            if (forward ? (float) f > at + 0.5f : (float) f < at - 0.5f)
+                lit[(size_t) f] = false;
+    }
+
+    // A ripple fades with its distance behind the wavefront, not with time, so a slow sweep trails as far as a fast
+    // one: full at the wavefront, gone a quarter of the table behind it.
+    for (int f = 0; f <= last; ++f)
+    {
+        const auto behind = std::abs ((float) f - at) / (float) last;
+        strength[(size_t) f] = lit[(size_t) f] ? juce::jmax (0.0f, 1.0f - behind / reach) : 0.0f;
+        if (strength[(size_t) f] <= 0.0f)
+            lit[(size_t) f] = false;
     }
 
     lastPosition = position;
@@ -170,15 +184,11 @@ void WaveViewport::timerCallback()
     // The glow swells with the sound and fades after it.
     glow = juce::jmax (juce::jmin (1.0f, processor.getOutputLevel() * 3.0f), glow * 0.9f);
 
-    const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    const auto elapsed = lastTick > 0.0 ? (float) juce::jmin (0.25, now - lastTick) : 0.0f;
-    lastTick = now;
-
     // Where each wavefront is playing: where the pointer put it, moved by any LFO or envelope on it.
     trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), processor.getPlayedPosition (0),
-                   processor.modulation.getJumps (Modulation::position1), processor.getMovedPosition (Modulation::level1), elapsed);
+                   processor.modulation.getJumps (Modulation::position1), processor.getMovedPosition (Modulation::level1));
     trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), processor.getPlayedPosition (1),
-                   processor.modulation.getJumps (Modulation::position2), processor.getMovedPosition (Modulation::level2), elapsed);
+                   processor.modulation.getJumps (Modulation::position2), processor.getMovedPosition (Modulation::level2));
 
     if (isShowing())
         repaint();
