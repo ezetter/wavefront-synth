@@ -22,7 +22,7 @@ namespace PointLines
 /** Draws a new wavetable by hand, over the Oscillators screen. It has a few curves (2 to 10), each one cycle of a wave,
     spread evenly through the table from its first frame to its last. Each starts as a flat line across the middle of
     the frame; drag across the frame to draw it. The two ends of a curve are one point, so the wave joins up as it
-    cycles: drawing at either end moves the other with it.
+    cycles: drawing at either end moves the other with it. Cmd-Z undoes, a step at a time, and Shift-Cmd-Z redoes.
 
     Points mode draws lines of points instead: each click carries the line on from the last point to it, straight or
     curved smoothly through the points. A line begun on the curve starts there, leaving the curve before it as it was;
@@ -62,6 +62,31 @@ private:
     void show (int curve);
     void setCount (int count);
     void setPointsMode (bool);
+
+    /** Undo and redo (Cmd-Z and Shift-Cmd-Z): each stroke, point placed, flattening and change in how many curves
+        there are is a step. */
+    struct LineState
+    {
+        std::vector<juce::Point<float>> placed;
+        Wavetables::Curve before {};
+        bool begunOnCurve = false;
+    };
+
+    struct Snapshot
+    {
+        std::array<Wavetables::Curve, Wavetables::mostCurves> curves {};
+        int count = 0, shown = 0;
+        LineState line;
+    };
+
+    /** Keeps the drawing as it is now, to come back to, before it's changed. */
+    void remember();
+    void undo();
+    void redo();
+    Snapshot snapshot() const;
+    void restore (const Snapshot&);
+
+    std::vector<Snapshot> undoSteps, redoSteps;
     juce::Rectangle<float> thumbnailArea (int curve) const;
     juce::Colour colourOf (int curve) const;
 

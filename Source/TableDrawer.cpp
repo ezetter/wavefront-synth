@@ -202,6 +202,16 @@ public:
 
     bool isPlacingLine() const noexcept     { return ! placed.empty(); }
 
+    LineState getLine() const               { return { placed, before, begunOnCurve }; }
+
+    void setLine (const LineState& line)
+    {
+        placed = line.placed;
+        before = line.before;
+        begunOnCurve = line.begunOnCurve;
+        repaint();
+    }
+
     /** Draws the line of points again, as Straight or Curved is chosen. */
     void redrawLine()
     {
@@ -231,6 +241,7 @@ public:
             return;
         }
 
+        drawer.remember();
         last = pointAt (e.position);
         set (last.first, last.second);
         drawer.repaint();
@@ -269,6 +280,7 @@ private:
             return;
         }
 
+        drawer.remember();
         const auto point = pointAlong (e.position);
         auto& curve = drawer.curves[(size_t) drawer.shown];
 
@@ -423,13 +435,16 @@ TableDrawer::TableDrawer() : canvas (std::make_unique<Canvas> (*this))
     freeform.onClick = pointsButton.onClick = [this] { setPointsMode (pointsButton.getToggleState()); };
     straight.onClick = curvedButton.onClick = [this]
     {
+        if (canvas->isPlacingLine())
+            remember();
+
         curvedLines = curvedButton.getToggleState();
         canvas->redrawLine();
     };
 
     previous.onClick = [this] { show (shown - 1); };
     next.onClick = [this] { show (shown + 1); };
-    clear.onClick = [this] { canvas->endLine(); curves[(size_t) shown].fill (0.0f); repaint(); };
+    clear.onClick = [this] { remember(); canvas->endLine(); curves[(size_t) shown].fill (0.0f); repaint(); };
     cancel.onClick = [this] { if (onFinish) onFinish ({}); };
     done.onClick = [this]
     {
@@ -444,7 +459,7 @@ TableDrawer::TableDrawer() : canvas (std::make_unique<Canvas> (*this))
     countSlider.setColour (juce::Slider::textBoxTextColourId, Look::text);
     countSlider.setColour (juce::Slider::textBoxOutlineColourId, Look::outline);
     countSlider.setColour (juce::TextButton::buttonColourId, Look::panel);
-    countSlider.onValueChange = [this] { setCount ((int) countSlider.getValue()); };
+    countSlider.onValueChange = [this] { remember(); setCount ((int) countSlider.getValue()); };
     addAndMakeVisible (countSlider);
 }
 
@@ -454,6 +469,8 @@ void TableDrawer::start (int oscIndex)
 {
     osc = oscIndex;
     editing = -1;
+    undoSteps.clear();
+    redoSteps.clear();
 
     for (auto& curve : curves)
         curve.fill (0.0f);
@@ -568,8 +585,67 @@ void TableDrawer::mouseDown (const juce::MouseEvent& e)
             show (c);
 }
 
+TableDrawer::Snapshot TableDrawer::snapshot() const
+{
+    return { curves, count, shown, canvas->getLine() };
+}
+
+void TableDrawer::remember()
+{
+    undoSteps.push_back (snapshot());
+    redoSteps.clear();
+
+    // Plenty to go back through, without keeping every step of a long session.
+    constexpr size_t mostSteps = 500;
+    if (undoSteps.size() > mostSteps)
+        undoSteps.erase (undoSteps.begin());
+}
+
+void TableDrawer::restore (const Snapshot& state)
+{
+    curves = state.curves;
+    count = state.count;
+    countSlider.setValue (count, juce::dontSendNotification);
+    show (state.shown);
+    canvas->setLine (state.line);
+    repaint();
+}
+
+void TableDrawer::undo()
+{
+    if (undoSteps.empty())
+        return;
+
+    redoSteps.push_back (snapshot());
+    const auto state = undoSteps.back();
+    undoSteps.pop_back();
+    restore (state);
+}
+
+void TableDrawer::redo()
+{
+    if (redoSteps.empty())
+        return;
+
+    undoSteps.push_back (snapshot());
+    const auto state = redoSteps.back();
+    redoSteps.pop_back();
+    restore (state);
+}
+
 bool TableDrawer::keyPressed (const juce::KeyPress& key)
 {
+    // Cmd-Z undoes and Shift-Cmd-Z redoes (the Z may come as a capital with Shift held).
+    if (key.getModifiers().isCommandDown() && juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) key.getKeyCode()) == 'Z')
+    {
+        if (key.getModifiers().isShiftDown())
+            redo();
+        else
+            undo();
+
+        return true;
+    }
+
     if (key == juce::KeyPress::leftKey)     { show (shown - 1); return true; }
     if (key == juce::KeyPress::rightKey)    { show (shown + 1); return true; }
     if ((key == juce::KeyPress::escapeKey || key == juce::KeyPress::returnKey) && canvas->isPlacingLine())
