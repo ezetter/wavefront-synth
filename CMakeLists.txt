@@ -47,6 +47,10 @@ target_sources(Wavefronts
         Source/Delay.cpp
         Source/FilterStage.cpp
         Source/FiltersPage.cpp
+        Source/FactoryPresets.cpp
+        Source/Favorites.cpp
+        Source/PresetBar.cpp
+        Source/PresetSearch.cpp
         Source/Reverb.cpp
         Source/Modulation.cpp
         Source/ModulationEditor.cpp

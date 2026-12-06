@@ -237,7 +237,7 @@ private:
             {
                 // Between the two steps, where it crosses.
                 const auto share = (threshold - previous) / (now - previous);
-                const auto crossing = (float) (i - 1 + share) / (float) steps;
+                const auto crossing = ((float) (i - 1) + share) / (float) steps;
                 const auto x = plot.getX() + crossing * plot.getWidth();
                 const auto y = yOf (plot, threshold);
 
@@ -462,7 +462,7 @@ private:
 };
 
 //======================================================================================================================
-FiltersPage::FiltersPage (WavefrontsProcessor& p) : processor (p), graph (std::make_unique<Graph> (p))
+FiltersPage::FiltersPage (WavefrontsProcessor& p) : graph (std::make_unique<Graph> (p))
 {
     addAndMakeVisible (*graph);
 

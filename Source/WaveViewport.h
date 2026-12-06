@@ -12,6 +12,7 @@ namespace Look
     const juce::Colour outline { 0xff30363d };
     const juce::Colour text { 0xffc9d1d9 };
     const juce::Colour dimText { 0xff8b949e };
+    const juce::Colour accent { 0xff58a6ff };
 
     /** Each oscillator's colour, which drifts smoothly as its position moves through its table. */
     juce::Colour oscColour (int osc, float position, float brightness = 1.0f);

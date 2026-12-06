@@ -111,7 +111,8 @@ struct BlockControls
     std::array<Filter, Modulation::numFilters> filters {};
 };
 
-class WavefrontsProcessor final : public juce::AudioProcessor
+class WavefrontsProcessor final : public juce::AudioProcessor,
+                                  private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     WavefrontsProcessor();
@@ -187,7 +188,92 @@ public:
     /** Which of getReverbRooms() the reverb is set to, or -1 if none of them. */
     int getReverbRoom() const;
 
+    //==================================================================================================================
+    // Presets: the whole sound, saved in a file, as EZ Synth has them. These are for the message thread.
+
+    static constexpr auto presetExtension = ".wavefronts";
+    static constexpr auto initPresetName = "Init";
+
+    /** Where presets are kept: ~/Documents/Wavefronts/Presets. */
+    static juce::File getPresetFolder();
+
+    /** The presets in a folder, in order of name, numbers counted as numbers. */
+    static juce::Array<juce::File> findPresets (const juce::File& folder = getPresetFolder());
+
+    /** Saves the whole sound as a preset named after the file, which is given the preset extension if it hasn't got
+        it, in a category, one of getPresetCategories(), or the preset's own if none is given, and with a label the
+        menu shows after its name, or Custom if none is given. Returns false if the file couldn't be written. */
+    bool savePreset (const juce::File&, const juce::String& category = {}, const juce::String& label = {});
+
+    /** Loads a preset. Returns false, and leaves the sound alone, if the file isn't one. */
+    bool loadPreset (const juce::File&);
+
+    /** Goes back to the sound the synth starts with. */
+    void loadInitPreset();
+
+    /** The presets that come with Wavefronts, which are built into it, in order of name. */
+    static juce::StringArray getFactoryPresetNames();
+
+    /** Loads one of the factory presets. Returns false, and leaves the sound alone, if there's none by that name. */
+    bool loadFactoryPreset (const juce::String& name);
+
+    /** Whether the preset last loaded is a factory preset. A factory preset has no file, so it can't be saved over. */
+    bool isFactoryPreset() const noexcept               { return factoryPreset; }
+
+    /** The name of the preset last loaded or saved, or Init. */
+    juce::String getPresetName() const                  { return presetName; }
+
+    /** The file of the preset last loaded or saved, or none for Init or a factory preset. */
+    juce::File getPresetFile() const                    { return presetFile; }
+
+    /** Whether the sound has been changed since its preset was loaded or saved: any control, or what moves one. */
+    bool isPresetEdited();
+
+    /** Goes up whenever a preset is loaded or saved. */
+    int getPresetVersion() const noexcept               { return presetVersion; }
+
+    /** The categories presets are put in, in the order they're listed, Other last. A preset with none, such as Init,
+        is in Other. */
+    static juce::StringArray getPresetCategories();
+    static constexpr auto otherCategory = "Other";
+
+    /** The category of the preset last loaded or saved, which is saved with it. */
+    juce::String getPresetCategory() const              { return presetCategory; }
+
+    /** The category a preset's file, or a factory preset, is in, read from its file without loading it. */
+    static juce::String getPresetCategory (const juce::File&);
+    static juce::String getFactoryPresetCategory (const juce::String& name);
+
+    /** The labels the menu shows after a preset's name: Factory for a factory preset, and for one of the user's own,
+        the label it was saved with, Custom if none. */
+    static constexpr auto factoryLabel = "Factory";
+    static constexpr auto customLabel = "Custom";
+
+    /** The label a preset's file was saved with, read from its file without loading it, or Custom. */
+    static juce::String getPresetLabel (const juce::File&);
+
 private:
+    /** The whole sound: the parameters, what moves them, and the curves of any drawn table it plays. */
+    juce::ValueTree createSoundState();
+
+    /** Sets the whole sound from one createSoundState() made, without counting it as editing the preset. */
+    void loadSoundState (juce::ValueTree);
+
+    /** Loads a preset's XML as a preset of that name. */
+    bool loadPresetXml (const juce::XmlElement*, const juce::String& name);
+
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+
+    juce::ValueTree initState;
+    juce::String presetName { initPresetName }, presetCategory { otherCategory };
+    juce::File presetFile;
+    bool factoryPreset = false, loadingSound = false;
+    std::atomic<bool> presetEdited { false };
+    int presetVersion = 0;
+
+    // What moved the controls as the preset was loaded or saved, to tell when that's changed.
+    juce::ValueTree modulationAsLoaded;
+    int seenModulationVersion = -1;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     juce::Synthesiser synth;

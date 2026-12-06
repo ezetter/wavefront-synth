@@ -3,6 +3,7 @@
 namespace
 {
     constexpr int headerHeight = 44;
+    constexpr int tabWidth = 92;
     constexpr int keyboardHeight = 96;
     constexpr int lowestKey = 36, highestKey = 96;   // C2 to C7
 }
@@ -52,7 +53,9 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
       oscillatorsPage (p),
       filtersPage (p),
       effectsPage (p),
-      modulationPage (p)
+      modulationPage (p),
+      presetBar (p),
+      presetSearch (p, presetBar)
 {
     lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
     setLookAndFeel (&lookAndFeel);
@@ -85,7 +88,13 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
     addChildComponent (filtersPage);
     addChildComponent (effectsPage);
     addChildComponent (modulationPage);
+    addAndMakeVisible (presetBar);
+    presetBar.onSearch = [this] { showPresetSearch (! presetSearch.isVisible()); };
+    presetSearch.onClose = [this] { presetBar.setSearchShown (false); };
+    addChildComponent (presetSearch);
+
     showPage (play);
+    startTimerHz (10);
 
     setResizable (true, true);
     setResizeLimits (1060, 600, 2600, 1600);
@@ -115,6 +124,34 @@ void WavefrontsEditor::showPage (Page page)
         playPage.getKeyboard().grabKeyboardFocus();
 }
 
+void WavefrontsEditor::showPresetSearch (bool visible)
+{
+    if (visible)
+        presetSearch.reload();
+
+    presetSearch.setVisible (visible);
+    presetBar.setSearchShown (visible);
+
+    if (visible)
+    {
+        presetSearch.toFront (false);
+        presetSearch.getSearchBox().grabKeyboardFocus();
+    }
+    else if (playPage.isVisible())
+    {
+        playPage.getKeyboard().grabKeyboardFocus();
+    }
+}
+
+void WavefrontsEditor::timerCallback()
+{
+    // The preset's name, and whether it's been edited, as the sound changes from anywhere: a dial, the pad, a host.
+    presetBar.refresh();
+
+    if (presetSearch.isVisible())
+        presetSearch.refresh();
+}
+
 void WavefrontsEditor::paint (juce::Graphics& g)
 {
     auto header = getLocalBounds().removeFromTop (headerHeight);
@@ -135,12 +172,20 @@ void WavefrontsEditor::resized()
     auto area = getLocalBounds();
     auto header = area.removeFromTop (headerHeight);
 
-    auto tabs = header.withSizeKeepingCentre (550, 28);
-    playTab.setBounds (tabs.removeFromLeft (110));
-    oscillatorsTab.setBounds (tabs.removeFromLeft (110));
-    filtersTab.setBounds (tabs.removeFromLeft (110));
-    effectsTab.setBounds (tabs.removeFromLeft (110));
+    // The tabs just after the title, and the presets filling the rest of the header to its right.
+    auto tabs = header.withTrimmedLeft (164).withWidth (5 * tabWidth).withSizeKeepingCentre (5 * tabWidth, 28);
+    playTab.setBounds (tabs.removeFromLeft (tabWidth));
+    oscillatorsTab.setBounds (tabs.removeFromLeft (tabWidth));
+    filtersTab.setBounds (tabs.removeFromLeft (tabWidth));
+    effectsTab.setBounds (tabs.removeFromLeft (tabWidth));
     modulationTab.setBounds (tabs);
+
+    auto presets = header.withTrimmedLeft (modulationTab.getRight() + 18).withTrimmedRight (12).withSizeKeepingCentre (
+        header.getWidth() - modulationTab.getRight() - 30, 30);
+    presetBar.setBounds (presets.removeFromRight (juce::jmin (presets.getWidth(), 560)));
+
+    const auto searchWidth = juce::jmin (720, getWidth() - 24);
+    presetSearch.setBounds (getWidth() - 12 - searchWidth, headerHeight + 4, searchWidth, juce::jmin (560, getHeight() - headerHeight - 16));
 
     playPage.setBounds (area);
     oscillatorsPage.setBounds (area);

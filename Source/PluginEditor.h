@@ -5,6 +5,7 @@
 #include "FiltersPage.h"
 #include "ModulationPage.h"
 #include "OscillatorsPage.h"
+#include "PresetSearch.h"
 #include "WaveViewport.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -25,7 +26,8 @@ private:
     juce::TextButton reset { "Reset" };
 };
 
-class WavefrontsEditor final : public juce::AudioProcessorEditor
+class WavefrontsEditor final : public juce::AudioProcessorEditor,
+                               private juce::Timer
 {
 public:
     explicit WavefrontsEditor (WavefrontsProcessor&);
@@ -37,6 +39,8 @@ public:
 private:
     enum Page { play, oscillators, filters, effects, modulation };
     void showPage (Page);
+    void showPresetSearch (bool);
+    void timerCallback() override;
 
     juce::LookAndFeel_V4 lookAndFeel;
     PlayPage playPage;
@@ -45,4 +49,8 @@ private:
     EffectsPage effectsPage;
     ModulationPage modulationPage;
     juce::TextButton playTab { "Play" }, oscillatorsTab { "Oscillators" }, filtersTab { "Filters" }, effectsTab { "Effects" }, modulationTab { "Modulation" };
+
+    // The presets, at the header's right, and the panel for finding one, which drops down over the screens.
+    PresetBar presetBar;
+    PresetSearch presetSearch;
 };

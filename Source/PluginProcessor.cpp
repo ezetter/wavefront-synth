@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "FactoryPresets.h"
 #include "Wavetables.h"
 
 namespace
@@ -301,10 +302,23 @@ WavefrontsProcessor::WavefrontsProcessor()
     playing1 = &Wavetables::get ((int) shape1Param->load());
     playing2 = &Wavetables::get ((int) shape2Param->load());
     tableMaker.startThread (juce::Thread::Priority::low);
+
+    // Init is the sound as it starts. Any control changed from then on edits the preset.
+    initState = createSoundState();
+    modulationAsLoaded = modulation.toValueTree();
+    seenModulationVersion = modulation.getVersion();
+
+    for (auto* parameter : getParameters())
+        if (auto* withID = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
+            parameters.addParameterListener (withID->paramID, this);
 }
 
 WavefrontsProcessor::~WavefrontsProcessor()
 {
+    for (auto* parameter : getParameters())
+        if (auto* withID = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
+            parameters.removeParameterListener (withID->paramID, this);
+
     tableMaker.stopThread (5000);
 }
 
@@ -767,12 +781,15 @@ void WavefrontsProcessor::setParameterValue (const juce::String& id, float value
         parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
 }
 
-void WavefrontsProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::ValueTree WavefrontsProcessor::createSoundState()
 {
     // The parameters, with what the LFOs and envelopes move alongside them.
     auto state = parameters.copyState();
     state.removeChild (state.getChildWithName (Modulation::Engine::treeType), nullptr);
     state.appendChild (modulation.toValueTree(), nullptr);
+
+    for (const auto* property : { "presetName", "presetEdited", "presetFactory", "presetCategory", "presetFile", "presetLabel" })
+        state.removeProperty (property, nullptr);
 
     // The curves of any drawn table the oscillators play, so the sound brings them with it.
     state.removeChild (state.getChildWithName (drawnTablesType), nullptr);
@@ -790,38 +807,305 @@ void WavefrontsProcessor::getStateInformation (juce::MemoryBlock& destData)
     if (drawn.getNumChildren() > 0)
         state.appendChild (drawn, nullptr);
 
+    return state;
+}
+
+void WavefrontsProcessor::loadSoundState (juce::ValueTree state)
+{
+    const juce::ScopedValueSetter<bool> loading (loadingSound, true);
+
+    for (const auto* property : { "presetName", "presetEdited", "presetFactory", "presetCategory", "presetFile", "presetLabel" })
+        state.removeProperty (property, nullptr);
+
+    const auto moves = state.getChildWithName (Modulation::Engine::treeType);
+    modulation.fromValueTree (moves);
+    state.removeChild (moves, nullptr);
+    const auto drawn = state.getChildWithName (drawnTablesType);
+    state.removeChild (drawn, nullptr);
+
+    // A sound saved before a parameter was added leaves it as it starts, rather than as it was.
+    for (const auto& child : initState)
+        if (child.hasProperty ("id") && ! state.getChildWithProperty ("id", child["id"]).isValid())
+            state.appendChild (child.createCopy(), nullptr);
+
+    parameters.replaceState (state);
+
+    // The drawn tables it was saved with come back: where they were if they can, or wherever they now are, with the
+    // oscillators that played them following.
+    for (const auto& table : drawn)
+    {
+        const auto saved = (int) table.getProperty ("index", -1);
+        const auto now = Wavetables::restoreCustom (saved, Wavetables::curvesFromText (table.getProperty ("curves").toString()));
+
+        if (now >= 0 && now != saved)
+            for (const auto* id : { ParamIDs::shape1, ParamIDs::shape2 })
+                if ((int) parameters.getRawParameterValue (id)->load() == saved)
+                    setParameterValue (id, (float) now);
+    }
+
+    modulationAsLoaded = modulation.toValueTree();
+    seenModulationVersion = modulation.getVersion();
+}
+
+void WavefrontsProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    // The sound, and which preset it is, so a host's project (and the app) opens with the preset's name shown.
+    auto state = createSoundState();
+    state.setProperty ("presetName", presetName, nullptr);
+    state.setProperty ("presetEdited", isPresetEdited(), nullptr);
+    state.setProperty ("presetFactory", factoryPreset, nullptr);
+    state.setProperty ("presetCategory", presetCategory, nullptr);
+    state.setProperty ("presetFile", presetFile.getFullPathName(), nullptr);
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
 void WavefrontsProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+
+    if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
+        return;
+
+    const auto state = juce::ValueTree::fromXml (*xml);
+    const auto path = state.getProperty ("presetFile").toString();
+    const auto name = state.getProperty ("presetName", initPresetName).toString();
+    // A sound saved before there were presets isn't Init, so it shows as Init edited.
+    const auto edited = (bool) state.getProperty ("presetEdited", ! state.hasProperty ("presetName"));
+    const auto factory = (bool) state.getProperty ("presetFactory", false);
+    const auto category = state.getProperty ("presetCategory", otherCategory).toString();
+    loadSoundState (state);
+
+    presetName = name;
+    presetEdited = edited;
+    factoryPreset = factory;
+    presetCategory = category;
+    presetFile = juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+    ++presetVersion;
+}
+
+//======================================================================================================================
+namespace
+{
+    /** Whether a name comes before another, as Finder orders them: numbers counted as numbers, case ignored. */
+    bool comesBefore (const juce::String& a, const juce::String& b)
     {
-        if (xml->hasTagName (parameters.state.getType()))
-        {
-            auto state = juce::ValueTree::fromXml (*xml);
-            const auto moves = state.getChildWithName (Modulation::Engine::treeType);
-            modulation.fromValueTree (moves);
-            state.removeChild (moves, nullptr);
-            const auto drawn = state.getChildWithName (drawnTablesType);
-            state.removeChild (drawn, nullptr);
-            parameters.replaceState (state);
-
-            // The drawn tables it was saved with come back: where they were if they can, or wherever they now are,
-            // with the oscillators that played them following.
-            for (const auto& table : drawn)
-            {
-                const auto saved = (int) table.getProperty ("index", -1);
-                const auto now = Wavetables::restoreCustom (saved, Wavetables::curvesFromText (table.getProperty ("curves").toString()));
-
-                if (now >= 0 && now != saved)
-                    for (const auto* id : { ParamIDs::shape1, ParamIDs::shape2 })
-                        if ((int) parameters.getRawParameterValue (id)->load() == saved)
-                            setParameterValue (id, (float) now);
-            }
-        }
+        return a.compareNatural (b) < 0;
     }
+
+    /** The start of a file, enough to hold its first tag's attributes, read without parsing the whole of it. */
+    juce::String readStart (const juce::File& file)
+    {
+        juce::FileInputStream stream (file);
+
+        if (! stream.openedOk())
+            return {};
+
+        juce::MemoryBlock start;
+        stream.readIntoMemoryBlock (start, 4096);
+        return start.toString();
+    }
+
+    /** An attribute of the first element in some XML (after any declaration), read without parsing it. */
+    juce::String findAttribute (const juce::String& xmlStart, const juce::String& attribute)
+    {
+        auto tagStart = xmlStart.indexOfChar ('<');
+
+        while (tagStart >= 0 && (xmlStart[tagStart + 1] == '?' || xmlStart[tagStart + 1] == '!'))
+            tagStart = xmlStart.indexOfChar (tagStart + 1, '<');
+
+        if (tagStart < 0)
+            return {};
+
+        const auto tagEnd = xmlStart.indexOfChar (tagStart, '>');
+        const auto tag = xmlStart.substring (tagStart, tagEnd < 0 ? xmlStart.length() : tagEnd);
+        const auto start = tag.indexOf (" " + attribute + "=\"");
+
+        if (start < 0)
+            return {};
+
+        const auto valueStart = start + attribute.length() + 3;
+        const auto valueEnd = tag.indexOfChar (valueStart, '"');
+        return tag.substring (valueStart, valueEnd < 0 ? tag.length() : valueEnd)
+                  .replace ("&quot;", "\"").replace ("&apos;", "'").replace ("&lt;", "<").replace ("&gt;", ">").replace ("&amp;", "&");
+    }
+
+    juce::String findCategory (const juce::String& xmlStart)
+    {
+        const auto category = findAttribute (xmlStart, "presetCategory");
+        return WavefrontsProcessor::getPresetCategories().contains (category) ? category : juce::String (WavefrontsProcessor::otherCategory);
+    }
+}
+
+juce::File WavefrontsProcessor::getPresetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Wavefronts").getChildFile ("Presets");
+}
+
+juce::Array<juce::File> WavefrontsProcessor::findPresets (const juce::File& folder)
+{
+    auto presets = folder.findChildFiles (juce::File::findFiles, false, juce::String ("*") + presetExtension);
+
+    std::sort (presets.begin(), presets.end(), [] (const juce::File& a, const juce::File& b)
+    {
+        return comesBefore (a.getFileNameWithoutExtension(), b.getFileNameWithoutExtension());
+    });
+
+    return presets;
+}
+
+bool WavefrontsProcessor::savePreset (const juce::File& file, const juce::String& category, const juce::String& label)
+{
+    const auto named = file.withFileExtension (presetExtension);
+    const auto chosenCategory = getPresetCategories().contains (category) ? category : presetCategory;
+
+    // The preset's name is its file's, so a preset renamed in Finder takes on the new name.
+    auto xml = createSoundState().createXml();
+
+    if (xml != nullptr)
+    {
+        xml->setAttribute ("presetCategory", chosenCategory);
+
+        if (label.trim().isNotEmpty())
+            xml->setAttribute ("presetLabel", label.trim());
+    }
+
+    if (xml == nullptr || ! named.getParentDirectory().createDirectory() || ! xml->writeTo (named))
+        return false;
+
+    // Saved, a factory preset becomes one of the user's own.
+    presetName = named.getFileNameWithoutExtension();
+    presetFile = named;
+    presetCategory = chosenCategory;
+    presetEdited = false;
+    factoryPreset = false;
+    modulationAsLoaded = modulation.toValueTree();
+    seenModulationVersion = modulation.getVersion();
+    ++presetVersion;
+    return true;
+}
+
+bool WavefrontsProcessor::loadPresetXml (const juce::XmlElement* xml, const juce::String& name)
+{
+    if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
+        return false;
+
+    const auto category = xml->getStringAttribute ("presetCategory", otherCategory);
+    loadSoundState (juce::ValueTree::fromXml (*xml));
+
+    presetName = name;
+    presetCategory = getPresetCategories().contains (category) ? category : juce::String (otherCategory);
+    presetEdited = false;
+    factoryPreset = false;
+    ++presetVersion;
+    return true;
+}
+
+bool WavefrontsProcessor::loadPreset (const juce::File& file)
+{
+    if (! loadPresetXml (juce::XmlDocument::parse (file).get(), file.getFileNameWithoutExtension()))
+        return false;
+
+    presetFile = file;
+    return true;
+}
+
+void WavefrontsProcessor::loadInitPreset()
+{
+    loadSoundState (initState.createCopy());
+    presetName = initPresetName;
+    presetCategory = otherCategory;
+    presetFile = juce::File();
+    presetEdited = false;
+    factoryPreset = false;
+    ++presetVersion;
+}
+
+juce::StringArray WavefrontsProcessor::getFactoryPresetNames()
+{
+    juce::StringArray names;
+
+    for (const auto& recipe : FactoryPresets::all())
+        names.add (recipe.name);
+
+    names.sortNatural();
+    return names;
+}
+
+juce::String WavefrontsProcessor::getFactoryPresetCategory (const juce::String& name)
+{
+    for (const auto& recipe : FactoryPresets::all())
+        if (name == recipe.name)
+            return recipe.category;
+
+    return otherCategory;
+}
+
+bool WavefrontsProcessor::loadFactoryPreset (const juce::String& name)
+{
+    for (const auto& recipe : FactoryPresets::all())
+    {
+        if (name != recipe.name)
+            continue;
+
+        // From Init, with the recipe's changes made on top.
+        {
+            const juce::ScopedValueSetter<bool> loading (loadingSound, true);
+            loadSoundState (initState.createCopy());
+            FactoryPresets::Sound sound { *this };
+            recipe.make (sound);
+            modulationAsLoaded = modulation.toValueTree();
+            seenModulationVersion = modulation.getVersion();
+        }
+
+        presetName = name;
+        presetCategory = recipe.category;
+        presetFile = juce::File();
+        presetEdited = false;
+        factoryPreset = true;
+        ++presetVersion;
+        return true;
+    }
+
+    return false;
+}
+
+bool WavefrontsProcessor::isPresetEdited()
+{
+    // What moves the controls is edited too, but its version also goes up for things that aren't the sound, such as
+    // waiting to learn a controller, so it's compared with what it was.
+    if (const auto version = modulation.getVersion(); version != seenModulationVersion)
+    {
+        seenModulationVersion = version;
+
+        if (! loadingSound && ! modulation.toValueTree().isEquivalentTo (modulationAsLoaded))
+            presetEdited = true;
+    }
+
+    return presetEdited;
+}
+
+juce::StringArray WavefrontsProcessor::getPresetCategories()
+{
+    return { "Bass", "Keys", "Leads", "Pads", "Plucks", "Sweeps", "Textures", otherCategory };
+}
+
+juce::String WavefrontsProcessor::getPresetCategory (const juce::File& file)
+{
+    return findCategory (readStart (file));
+}
+
+juce::String WavefrontsProcessor::getPresetLabel (const juce::File& file)
+{
+    const auto label = findAttribute (readStart (file), "presetLabel").trim();
+    return label.isNotEmpty() ? label : juce::String (customLabel);
+}
+
+void WavefrontsProcessor::parameterChanged (const juce::String&, float)
+{
+    if (! loadingSound)
+        presetEdited = true;
 }
 
 juce::AudioProcessorEditor* WavefrontsProcessor::createEditor()

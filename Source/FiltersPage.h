@@ -32,7 +32,6 @@ private:
     class Panel;
     class TypePicker;
 
-    WavefrontsProcessor& processor;
     std::unique_ptr<Graph> graph;
     std::vector<std::unique_ptr<Panel>> panels;
 };

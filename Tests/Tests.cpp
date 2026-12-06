@@ -1,7 +1,10 @@
 // Checks the wavetables and the synth's output without opening a window. Run it after building:
 //     build/WavefrontsTests
 
+#include "../Source/FactoryPresets.h"
+#include "../Source/Favorites.h"
 #include "../Source/FiltersPage.h"
+#include "../Source/PresetBar.h"
 #include "../Source/PluginProcessor.h"
 #include "../Source/TableDrawer.h"
 #include "../Source/Wavetables.h"
@@ -791,6 +794,122 @@ namespace
 
         std::cout << "Filters: a 150 Hz low pass leaves " << filtered / plain << " of a C5\n";
     }
+
+    /** Presets, as EZ Synth has them: the factory ones load and play, a preset saves and loads the whole sound, and
+        the sound shows as edited once it's changed. */
+    void checkPresets()
+    {
+        // Every factory preset is in a category, uses tables that exist, and plays a note that's neither silent nor
+        // too loud.
+        const auto names = WavefrontsProcessor::getFactoryPresetNames();
+        check (names.size() == (int) FactoryPresets::all().size(), "factory presets share a name");
+
+        for (const auto& name : names)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            check (processor.loadFactoryPreset (name), "factory preset " + name + " didn't load");
+            check (processor.isFactoryPreset() && processor.getPresetName() == name, name + " isn't shown as loaded");
+            check (! processor.isPresetEdited(), name + " shows as edited as it loads");
+
+            const auto category = WavefrontsProcessor::getFactoryPresetCategory (name);
+            check (category != WavefrontsProcessor::otherCategory && WavefrontsProcessor::getPresetCategories().contains (category),
+                   name + " has no category of its own");
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 0);
+            float loudest = 0.0f;
+            bool finite = true;
+
+            for (int block = 0; block < 200; ++block)
+            {
+                processor.processBlock (buffer, midi);
+                midi.clear();
+                loudest = juce::jmax (loudest, buffer.getMagnitude (0, 512));
+
+                for (int i = 0; i < 512; ++i)
+                    finite = finite && std::isfinite (buffer.getSample (0, i));
+
+                juce::Thread::sleep (1);
+            }
+
+            check (finite, name + " plays a sample that isn't a number");
+            check (loudest > 0.02f && loudest < 1.5f, name + " peaks at " + juce::String (loudest));
+        }
+
+        {
+            WavefrontsProcessor processor;
+            check (! processor.loadFactoryPreset ("No Such Preset"), "a factory preset that isn't there loaded");
+            check (processor.getPresetName() == WavefrontsProcessor::initPresetName && ! processor.isPresetEdited(),
+                   "the synth doesn't start as Init, unedited");
+        }
+
+        // Saving and loading a preset: the whole sound, its category and label, and its name from its file.
+        const juce::TemporaryFile presetFile (WavefrontsProcessor::presetExtension);
+        const auto file = presetFile.getFile();
+        {
+            WavefrontsProcessor saved;
+            saved.loadFactoryPreset ("Phaser Wash");
+            saved.setParameterValue (ParamIDs::level2, 0.25f);
+            check (saved.isPresetEdited(), "changing a control doesn't show the preset as edited");
+            check (saved.savePreset (file, "Pads", "Mine"), "a preset couldn't be saved");
+            check (! saved.isPresetEdited() && ! saved.isFactoryPreset() && saved.getPresetFile() == file,
+                   "a saved preset isn't shown as the user's own, unedited");
+            check (WavefrontsProcessor::getPresetCategory (file) == "Pads", "a preset's category wasn't saved");
+            check (WavefrontsProcessor::getPresetLabel (file) == "Mine", "a preset's label wasn't saved");
+
+            saved.modulation.setAssignment (Modulation::level1, { 0, 0.5f, 0.0f, false });
+            check (saved.isPresetEdited(), "changing what moves a control doesn't show the preset as edited");
+
+            WavefrontsProcessor loaded;
+            check (loaded.loadPreset (file), "a saved preset didn't load");
+            check (juce::approximatelyEqual (loaded.parameters.getRawParameterValue (ParamIDs::level2)->load(), 0.25f),
+                   "a preset didn't bring its controls");
+            check (loaded.modulation.getAssignment (Modulation::position1).source == 0, "a preset didn't bring what moves its controls");
+            check (! loaded.modulation.getAssignment (Modulation::level1).isActive(), "a preset brought a change made after saving it");
+            check (loaded.getPresetName() == file.getFileNameWithoutExtension() && loaded.getPresetCategory() == "Pads",
+                   "a loaded preset isn't named after its file, in its category");
+            check (! loaded.isPresetEdited(), "a preset shows as edited as it loads");
+
+            // Init puts everything back.
+            loaded.loadInitPreset();
+            check (! loaded.modulation.getAssignment (Modulation::position1).isActive()
+                       && juce::approximatelyEqual (loaded.parameters.getRawParameterValue (ParamIDs::level2)->load(), 0.7f),
+                   "Init doesn't put the sound back as it starts");
+
+            // A host's project keeps which preset it is.
+            juce::MemoryBlock state;
+            saved.getStateInformation (state);
+            WavefrontsProcessor reopened;
+            reopened.setStateInformation (state.getData(), (int) state.getSize());
+            check (reopened.getPresetName() == saved.getPresetName() && reopened.isPresetEdited() && reopened.getPresetFile() == file,
+                   "a project doesn't keep its preset's name, file and edited dot");
+        }
+
+        // A file that isn't a preset leaves the sound alone.
+        {
+            const juce::TemporaryFile junk (".wavefronts");
+            junk.getFile().replaceWithText ("not a preset");
+            WavefrontsProcessor processor;
+            processor.loadFactoryPreset ("Glass Keys");
+            check (! processor.loadPreset (junk.getFile()) && processor.getPresetName() == "Glass Keys", "a file that isn't a preset changed the sound");
+        }
+
+        // Favorites, in a file of the tests' own.
+        {
+            const juce::TemporaryFile favoritesFile (".txt");
+            favorites::setFile (favoritesFile.getFile());
+            check (! favorites::isFavorite ("Factory/Glass Keys"), "a preset's a favorite to begin with");
+            favorites::setFavorite ("Factory/Glass Keys", true);
+            check (favorites::isFavorite ("Factory/Glass Keys"), "starring a preset doesn't make it a favorite");
+            favorites::setFavorite ("Factory/Glass Keys", false);
+            check (! favorites::isFavorite ("Factory/Glass Keys"), "unstarring a preset leaves it a favorite");
+            favorites::setFile ({});
+        }
+
+        std::cout << "Presets: " << names.size() << " factory presets checked\n";
+    }
 }
 
 int main()
@@ -810,6 +929,7 @@ int main()
     checkCustom (customFile.getFile());
     checkPointLines();
     checkFilters();
+    checkPresets();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");
     return failures == 0 ? 0 : 1;

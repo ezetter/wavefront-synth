@@ -4,7 +4,7 @@ A two-oscillator wavetable synthesizer, built with [JUCE](https://juce.com), tha
 
 ## Playing it
 
-Wavefronts has five screens, switched with the **Play**, **Oscillators**, **Filters**, **Effects** and **Modulation** tabs at the top.
+Wavefronts has five screens, switched with the **Play**, **Oscillators**, **Filters**, **Effects** and **Modulation** tabs at the top. The presets are at the top right (see Presets below).
 
 ### Play
 
@@ -119,6 +119,35 @@ A dial that's being moved shows a ring, in the colour of what moves it (blue for
 
 **Moving a wavefront by hand and by LFO at once.** With an LFO or envelope on an oscillator's position, the pad still works: the pad sets where the position is set, and the LFO or envelope moves it from there. The two add up, so moving the pointer the same way the LFO is moving speeds the wavefront up. Moving against it slows it down, or turns it back if you move fast enough. Taken past either end of its table, the wavefront bounces back off the edge rather than sticking there. The Play screen draws the wavefront where it's playing, so it no longer sits right under the pointer.
 
+### Presets
+
+Presets work as they do in EZ Synth. Their controls are at the top right of the window, in the header beside the tabs.
+
+- **Save as Preset** saves the whole sound as a preset: both oscillators' tables, positions, levels and granularity, the filters, the effects, the volume, the LFOs' and envelopes' settings, and what the LFOs, envelopes, velocity and MIDI controllers move. A sound playing a drawn table saves that table's curves too, so it brings them with it, as a sound saved in a host's project does. It asks for the preset's name, its category and a label of your own, suggesting the current preset's, so saving again over it is quick. The label is shown after the name in the menu, **Custom** if you leave it out. It asks first before replacing a different preset of yours with the same name.
+- **The preset's name** opens a menu of the presets, to load one: **Init**, the sound Wavefronts starts with, then a submenu for each category, **Bass**, **Keys**, **Leads**, **Pads**, **Plucks**, **Sweeps**, **Textures** and **Other**, holding its factory presets and your own, together by name. Each has its label after its name, as in *Glass Keys (Factory)*. The category of the preset loaded is ticked. The menu can also open a preset file from anywhere, and show the presets folder in Finder.
+- **Categories.** Every factory preset is in one. Your own go in **Other** unless you choose another when saving, except that a copy of a factory preset is saved in its category. To move a preset of yours to another category, save it again and choose one. The category is kept in the preset's file, as its `presetCategory`.
+- **Find a preset** with the magnifying glass, just after the left arrow. A panel drops down over the window, listing every preset, factory and your own, with its name, category and label. Type in the search box and the list narrows as you type, to the presets with every word you've typed somewhere in their name, category or label, whatever its case. Under it, click a category's chip, or a label's, to list only presets with it; choose several and a preset with any of the categories chosen, and any of the labels chosen, is listed. **Favorites**, beside the search box, lists only your favorites, which have a yellow star before their names. **Clear** lets go of them all, and of what's typed. Click a column's heading, **Name**, **Category** or **Label**, to sort the list by it, and again to turn it round. Click a preset, or step to it with the arrow keys, to load it; the panel stays open so you can play it and try another. Return in the search box loads the first preset listed. Escape, the cross, or the magnifying glass again closes it.
+- **Favorite a preset** with the star between the preset's name and the right arrow. Click it to star the preset loaded, and it turns solid yellow; click it again to unstar it. On Init, or a sound that isn't a preset, the star is dimmed. Favorites are kept in `~/Documents/Wavefronts/Favorites.txt`, a line for each, so the app and the plugin share them.
+- **The arrows** either side of the name step back and forth through the presets as the menu lists them, category by category, and by name in each, round again from the end.
+- **A dot after the name** means the sound has changed since the preset was loaded or saved: any control, including moving a wavefront on the pad, or what moves one. An LFO or envelope moving a control doesn't count, as that's the sound playing. A sound saved before there were presets shows as *Init* with a dot.
+- Presets are kept in `~/Documents/Wavefronts/Presets`, as `.wavefronts` files. They're readable XML, so they can be copied, shared or renamed in Finder; a preset is named after its file.
+
+A host's project, and the standalone app between runs, keep which preset the sound is and whether it's been changed.
+
+#### Factory presets
+
+Wavefronts comes with 21 presets, built into the app and the plugin, three in each category. Each is a recipe of changes to Init, in `Source/FactoryPresets.cpp`:
+
+- **Bass:** Acid Wave, FM Growl, Sub Drive
+- **Keys:** Bell Tines, Drawbar Organ, Glass Keys
+- **Leads:** Square Pulse, Sync Scream, Vowel Lead
+- **Pads:** Choir Pad, Spectral Drift Pad, Warm Strings
+- **Plucks:** Digital Pluck, Plucked Harp, Resonant Pluck
+- **Sweeps:** Formant Sweep, Harmonic Rise, Phaser Wash
+- **Textures:** Dark Drone, Granular Steps, Metal Rain
+
+Most shape each note's loudness with an envelope on the volume, so turning the Volume dial on them sets where the envelope starts from rather than how loud the note is.
+
 ## The wavetables
 
 Each table holds 128 single-cycle frames that morph from one end to the other. Moving through a table's position crossfades smoothly between neighbouring frames, unless the oscillator's granularity is set to a number of steps (see Oscillators above).
@@ -161,9 +190,11 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | File | What it does |
 | --- | --- |
 | `Source/Wavetables.*` | Defines the 83 built-in tables and their categories, makes their band-limited frames, and makes, keeps and loads the drawn ones |
-| `Source/PluginProcessor.*` | The parameters, the voices (16 at once, each with its own five filters), the levels and an effects chain for each oscillator |
+| `Source/PluginProcessor.*` | The parameters, saving and loading presets, the voices (16 at once, each with its own five filters), the levels and an effects chain for each oscillator |
 | `Source/Chorus.*`, `Source/Delay.*`, `Source/Reverb.*` | The effects, from EZ Synth |
-| `Source/PluginEditor.*` | The window, the tabs and the Play screen's layout |
+| `Source/PluginEditor.*` | The window, the tabs, the presets' place in the header and the Play screen's layout |
+| `Source/PresetBar.*`, `Source/PresetSearch.*`, `Source/Favorites.*` | The presets' controls, the panel for finding one, and the favorites, from EZ Synth |
+| `Source/FactoryPresets.*` | The factory presets' recipes |
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
 | `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles, level dials and granularity sliders |
 | `Source/TableDrawer.*` | The drawer for drawing a new table |
@@ -174,7 +205,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
