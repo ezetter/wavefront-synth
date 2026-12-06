@@ -49,11 +49,16 @@ void Trail::update (int osc, int newShape, float position, float secondsElapsed)
     if (lastPosition < 0.0f)
         lastPosition = position;
 
-    // Every frame the wavefront crossed since last time lights up, in the colour the wavefront has now.
+    // Every frame the wavefront crossed since last time lights up, in the colour the wavefront has now. But a jump
+    // (a note restarting an LFO or envelope, a saw wrapping round, a square or S&H stepping) isn't a sweep: lighting
+    // everything it skipped would put ripples ahead of the wavefront at once, so it leaves none. Anything crossing
+    // the table faster than about 20 times a second, over at least one screen frame, counts as a jump.
+    constexpr float fastestSweep = 20.0f;   // tables a second
     const auto from = juce::jmin (lastPosition, position) * last;
     const auto to = juce::jmax (lastPosition, position) * last;
+    const auto jumped = std::abs (position - lastPosition) > fastestSweep * juce::jmax (secondsElapsed, 1.0f / 60.0f);
 
-    if (to > from)
+    if (to > from && ! jumped)
     {
         const auto colourNow = oscColour (osc, position);
 
