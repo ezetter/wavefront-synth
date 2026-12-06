@@ -68,8 +68,12 @@ void Trail::update (int osc, int newShape, float position, float secondsElapsed)
 }
 
 void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projection& projection,
-                int osc, float position, float glow, float lineScale, int stride, const Trail* trail)
+                int osc, float position, float glow, float lineScale, int stride, const Trail* trail, float opacity)
 {
+    opacity = juce::jlimit (0.0f, 1.0f, opacity);
+    if (opacity <= 0.0f)
+        return;
+
     const auto last = table.count - 1;
     const auto span = (float) last;
     const auto current = position * span;
@@ -85,7 +89,7 @@ void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projec
 
             if (strength > 0.01f)
             {
-                g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength));
+                g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength * opacity));
                 g.strokePath (framePath (table.frame (f), projection, (float) f / span, stride), thin);
             }
 
@@ -103,7 +107,7 @@ void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projec
         const auto colour = oscColour (osc, juce::jlimit (0.0f, 1.0f, position + ((float) f / span - position) * 0.25f),
                                        0.55f + 0.45f * nearness);
 
-        g.setColour (colour.withAlpha (0.20f + 0.45f * nearness));
+        g.setColour (colour.withAlpha ((0.20f + 0.45f * nearness) * opacity));
         g.strokePath (framePath (table.frame (f), projection, (float) f / span, stride), thin);
     }
 
@@ -124,11 +128,11 @@ void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projec
 
     for (auto [width, alpha] : layers)
     {
-        g.setColour (colour.withAlpha (juce::jmin (1.0f, alpha * (1.0f + 1.5f * glow))));
+        g.setColour (colour.withAlpha (juce::jmin (1.0f, alpha * (1.0f + 1.5f * glow)) * opacity));
         g.strokePath (path, juce::PathStrokeType (width * lineScale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    g.setColour (colour.brighter (0.6f));
+    g.setColour (colour.brighter (0.6f).withAlpha (opacity));
     g.strokePath (path, juce::PathStrokeType (2.2f * lineScale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 }
@@ -231,8 +235,10 @@ void WaveViewport::paint (juce::Graphics& g)
     const auto table2 = shown2->frames();
     const auto scale = juce::jlimit (0.8f, 1.6f, std::min (w, h) / 520.0f);
 
-    Look::drawTable (g, table2, l.standing, 1, p2, glow, scale, 2, &trail2);
-    Look::drawTable (g, table1, l.lying, 0, p1, glow, scale, 2, &trail1);
+    // Each wavefront is as bright as its oscillator is loud: unseen at level 0, full at full level. A level an LFO or
+    // envelope moves brightens and dims with it.
+    Look::drawTable (g, table2, l.standing, 1, p2, glow, scale, 2, &trail2, processor.getMovedPosition (Modulation::level2));
+    Look::drawTable (g, table1, l.lying, 0, p1, glow, scale, 2, &trail1, processor.getMovedPosition (Modulation::level1));
 
     drawLabels (g, p1, p2);
 }

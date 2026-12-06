@@ -17,7 +17,7 @@ You don't need to click: each wavefront follows the pointer while it's over the 
 
 **Reset**, at the pad's top right, puts both wavefronts back where they start (the beginning of each table), as if nothing had moved them, and starts every LFO over from the beginning of its wave, whatever it moves, so a sweep (and any LFO on the effects or levels) starts over from the same place each time. The pad takes the wavefronts again as soon as the pointer moves over it, so hold the mouse button down while moving back onto the pad to leave them where Reset put them.
 
-Each oscillator's current wave, its *wavefront*, glows, and the glow brightens while notes sound. As a wavefront moves through its table, it leaves the waves it passes behind it as ripples, which keep the colour the wavefront had when it passed and fade away within about a second. Each oscillator's colour drifts smoothly as its position changes: oscillator 1 from cyan through violet to pink, oscillator 2 from ember through gold to green.
+Each oscillator's current wave, its *wavefront*, glows, and the glow brightens while notes sound. As a wavefront moves through its table, it leaves the waves it passes behind it as ripples, which keep the colour the wavefront had when it passed and fade away within about a second. Each oscillator's colour drifts smoothly as its position changes: oscillator 1 from cyan through violet to pink, oscillator 2 from ember through gold to green. Each wavefront, with its ripples, is as bright as its oscillator's level: full at full level, dimmer as the level comes down, and gone at 0, so an oscillator you can't hear doesn't show. An LFO or envelope on a level brightens and dims its wavefront with it.
 
 Play notes with:
 
