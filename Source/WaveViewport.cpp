@@ -96,8 +96,12 @@ void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projec
 
             if (strength > 0.01f)
             {
-                // A ripple's never brighter than the oscillator was as it was crossed, or than it is now.
-                g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength * juce::jmin (opacity, trail->level[(size_t) f])));
+                // A ripple shows as the oscillator was as it was crossed, or as it is now, whichever's quieter: one
+                // crossed in silence stays unseen. It's dimmed less steeply than the wavefront, as the square root of
+                // that level, since a thin line fades from sight long before the glowing wavefront does: whenever the
+                // wavefront shows, so do the ripples behind it.
+                const auto heard = std::sqrt (juce::jmin (opacity, trail->level[(size_t) f]));
+                g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength * heard));
                 g.strokePath (framePath (table.frame (f), projection, (float) f / span, stride), thin);
             }
 
