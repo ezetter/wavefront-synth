@@ -39,9 +39,14 @@ namespace Modulation
         from where it's set as it's turned up (or down, inverted). */
     inline constexpr int midiSource = numSources + 1;
 
-    inline constexpr int numAllSources = numSources + 2;
+    /** The pointer on the Play screen's pad: up and down for oscillator 1's position, left and right for oscillator 2's.
+        It isn't one of the sources a control chooses from: each position has it as well as whatever else moves it, set
+        with its own range and polarity, or turned off (see PointerAssignment). */
+    inline constexpr int pointerSource = numSources + 2;
 
-    /** "LFO 1" to "LFO 5", "Env 1" to "Env 5", "Velocity" or "MIDI". */
+    inline constexpr int numAllSources = numSources + 3;
+
+    /** "LFO 1" to "LFO 5", "Env 1" to "Env 5", "Velocity", "MIDI" or "Pointer". */
     juce::String getSourceName (int source);
 
     /** A MIDI controller's number with its usual use, if it has one, such as "CC 1 (Mod wheel)". */
@@ -87,6 +92,30 @@ namespace Modulation
         const auto folded = std::fmod (std::abs (moved), 2.0f);
         return folded > 1.0f ? 2.0f - folded : folded;
     }
+
+    /** How the pointer moves an oscillator's position, alongside anything else that moves it. It sets where the
+        position is set, as the position's own control does, and an LFO or envelope on it moves it from there. Across
+        the pad, it sweeps the position through twice its range about the middle: at 50%, the whole table, bottom to
+        top (or left to right); at 100%, twice as fast, bouncing off each end; at 0, it holds the position in the middle.
+        Inverted, it runs the other way. Off, the pointer leaves the position alone. */
+    struct PointerAssignment
+    {
+        bool on = true;
+        float range = 0.5f;
+        bool inverted = false;
+
+        bool operator== (const PointerAssignment& other) const noexcept
+        {
+            return on == other.on && juce::exactlyEqual (range, other.range) && inverted == other.inverted;
+        }
+
+        /** Where the pointer, along the pad from 0 to 1 (up for oscillator 1, across for 2), sets the position. */
+        float positionAt (float along) const noexcept
+        {
+            const auto way = inverted ? 1.0f - along : along;
+            return applyOffset (position1, 0.5f, (way - 0.5f) * 2.0f * range);
+        }
+    };
 
     /** The filters' controls, as targets: each filter's five, in order. */
     inline constexpr int numFilters = 5;
@@ -244,6 +273,19 @@ namespace Modulation
         Assignment getAssignment (int target) const noexcept;
         void setAssignment (int target, const Assignment&);
 
+        /** How the pointer moves an oscillator's position (0 or 1). */
+        PointerAssignment getPointerAssignment (int osc) const noexcept;
+        void setPointerAssignment (int osc, const PointerAssignment&);
+
+        /** Where the pointer was last on the pad, from 0 to 1, up it and across it, or -1 if it's never been on it. */
+        void setPointer (float up, float across) noexcept
+        {
+            pointerUp.store (up, std::memory_order_relaxed);
+            pointerAcross.store (across, std::memory_order_relaxed);
+        }
+        float getPointerUp() const noexcept                     { return pointerUp.load (std::memory_order_relaxed); }
+        float getPointerAcross() const noexcept                 { return pointerAcross.load (std::memory_order_relaxed); }
+
         /** Starts every LFO over from the beginning of its wave, at the start of the next block. Safe to call from
             any thread. */
         void restartLfos() noexcept                     { restartRequested.store (true); }
@@ -251,7 +293,7 @@ namespace Modulation
         /** Counts changes to the assignments, so a screen showing them can tell when to look again. */
         int getVersion() const noexcept                         { return version.load(); }
 
-        /** The targets a source moves. */
+        /** The targets a source moves: for the pointer, the positions it's on for. */
         juce::Array<int> getTargetsOf (int source) const;
 
         /** Links the next MIDI controller moved to a target, keeping its range and polarity; or with -1, stops
@@ -321,6 +363,14 @@ namespace Modulation
         std::array<Lfo, numLfos> lfos;
         std::array<Envelope, numEnvelopes> envelopes;
         std::array<SharedAssignment, numTargets> assignments;
+
+        struct SharedPointerAssignment
+        {
+            std::atomic<bool> on { true }, inverted { false };
+            std::atomic<float> range { 0.5f };
+        };
+        std::array<SharedPointerAssignment, 2> pointerAssignments;
+        std::atomic<float> pointerUp { -1.0f }, pointerAcross { -1.0f };
         std::atomic<int> version { 0 };
         std::atomic<bool> restartRequested { false };
 

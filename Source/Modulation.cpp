@@ -87,6 +87,7 @@ juce::String getSourceName (int source)
 {
     if (source == velocitySource)   return "Velocity";
     if (source == midiSource)       return "MIDI";
+    if (source == pointerSource)    return "Pointer";
 
     return isEnvelope (source) ? "Env " + juce::String (source - numLfos + 1) : "LFO " + juce::String (source + 1);
 }
@@ -500,13 +501,41 @@ void Engine::setAssignment (int target, const Assignment& assignment)
     shared.phase.store (juce::jlimit (0.0f, 0.9999f, assignment.phase));
     shared.inverted.store (assignment.inverted);
     shared.controller.store (juce::jlimit (0, 127, assignment.controller));
-    shared.source.store (juce::isPositiveAndBelow (assignment.source, numAllSources) ? assignment.source : -1);
+    shared.source.store (juce::isPositiveAndBelow (assignment.source, pointerSource) ? assignment.source : -1);
+    ++version;
+}
+
+PointerAssignment Engine::getPointerAssignment (int osc) const noexcept
+{
+    const auto& shared = pointerAssignments[(size_t) osc];
+    PointerAssignment result;
+    result.on = shared.on.load();
+    result.range = shared.range.load();
+    result.inverted = shared.inverted.load();
+    return result;
+}
+
+void Engine::setPointerAssignment (int osc, const PointerAssignment& assignment)
+{
+    auto& shared = pointerAssignments[(size_t) osc];
+    shared.on.store (assignment.on);
+    shared.range.store (juce::jlimit (0.0f, 1.0f, assignment.range));
+    shared.inverted.store (assignment.inverted);
     ++version;
 }
 
 juce::Array<int> Engine::getTargetsOf (int source) const
 {
     juce::Array<int> result;
+
+    if (source == pointerSource)
+    {
+        for (int osc = 0; osc < 2; ++osc)
+            if (pointerAssignments[(size_t) osc].on.load())
+                result.add (osc == 0 ? position1 : position2);
+
+        return result;
+    }
 
     for (int t = 0; t < numTargets; ++t)
         if (assignments[(size_t) t].source.load() == source)
@@ -537,6 +566,23 @@ juce::ValueTree Engine::toValueTree() const
         tree.appendChild (child, nullptr);
     }
 
+    // The pointer, only where it's been changed from how it starts, so a sound saved before it could be changed
+    // reads back the same.
+    for (int osc = 0; osc < 2; ++osc)
+    {
+        const auto pointer = getPointerAssignment (osc);
+
+        if (pointer == PointerAssignment {})
+            continue;
+
+        juce::ValueTree child ("Pointer");
+        child.setProperty ("target", getParameterID (osc == 0 ? position1 : position2), nullptr);
+        child.setProperty ("on", pointer.on, nullptr);
+        child.setProperty ("range", pointer.range, nullptr);
+        child.setProperty ("inverted", pointer.inverted, nullptr);
+        tree.appendChild (child, nullptr);
+    }
+
     return tree;
 }
 
@@ -545,8 +591,27 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
     for (int t = 0; t < numTargets; ++t)
         setAssignment (t, {});
 
+    for (int osc = 0; osc < 2; ++osc)
+        setPointerAssignment (osc, {});
+
     for (const auto& child : tree)
     {
+        if (child.hasType ("Pointer"))
+        {
+            const auto target = findTarget (child.getProperty ("target").toString());
+
+            if (target.has_value() && isPosition (*target))
+            {
+                PointerAssignment pointer;
+                pointer.on = child.getProperty ("on", true);
+                pointer.range = child.getProperty ("range", 0.5f);
+                pointer.inverted = child.getProperty ("inverted", false);
+                setPointerAssignment (*target == position1 ? 0 : 1, pointer);
+            }
+
+            continue;
+        }
+
         if (const auto target = findTarget (child.getProperty ("target").toString()))
         {
             Assignment assignment;

@@ -10,18 +10,27 @@ namespace
     constexpr int idOf (int source)     { return source + 2; }
 }
 
-ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (p), target (t)
+ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t, bool pointer)
+    : processor (p), target (t), forPointer (pointer && Modulation::isPosition (t))
 {
-    source.addItem ("None", noneID);
-    source.addSectionHeading ("LFOs");
-    for (int s = 0; s < Modulation::numLfos; ++s)
-        source.addItem (Modulation::getSourceName (s), idOf (s));
-    source.addSectionHeading ("Envelopes");
-    for (int e = 0; e < Modulation::numEnvelopes; ++e)
-        source.addItem (Modulation::getSourceName (Modulation::envelopeSource (e)), idOf (Modulation::envelopeSource (e)));
-    source.addSectionHeading ("Playing");
-    source.addItem ("Velocity", idOf (Modulation::velocitySource));
-    source.addItem ("MIDI controller", idOf (Modulation::midiSource));
+    if (forPointer)
+    {
+        source.addItem ("Off", noneID);
+        source.addItem (target == Modulation::position1 ? "Pointer (up and down)" : "Pointer (left and right)", idOf (Modulation::pointerSource));
+    }
+    else
+    {
+        source.addItem ("None", noneID);
+        source.addSectionHeading ("LFOs");
+        for (int s = 0; s < Modulation::numLfos; ++s)
+            source.addItem (Modulation::getSourceName (s), idOf (s));
+        source.addSectionHeading ("Envelopes");
+        for (int e = 0; e < Modulation::numEnvelopes; ++e)
+            source.addItem (Modulation::getSourceName (Modulation::envelopeSource (e)), idOf (Modulation::envelopeSource (e)));
+        source.addSectionHeading ("Playing");
+        source.addItem ("Velocity", idOf (Modulation::velocitySource));
+        source.addItem ("MIDI controller", idOf (Modulation::midiSource));
+    }
 
     // Which controller, by number (IDs are the number plus 1), or learned from the next one moved.
     for (int cc = 0; cc < 128; ++cc)
@@ -35,14 +44,19 @@ ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (
         engine.learn (engine.getLearningTarget() == target ? -1 : target);
         showAssignment();
     };
-    addAndMakeVisible (controller);
-    addAndMakeVisible (learn);
+    // The pointer has no controller or phase.
+    if (! forPointer)
+    {
+        addAndMakeVisible (controller);
+        addAndMakeVisible (learn);
+    }
 
     for (auto* slider : { &range, &phase })
     {
         slider->setSliderStyle (juce::Slider::LinearHorizontal);
         slider->setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
-        addAndMakeVisible (*slider);
+        if (slider == &range || ! forPointer)
+            addAndMakeVisible (*slider);
     }
 
     range.setRange (0.0, 100.0, 1.0);
@@ -73,7 +87,7 @@ ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (
     inverted.onClick = [this] { apply(); };
     addAndMakeVisible (source);
 
-    setSize (width, 306);
+    setSize (width, forPointer ? 230 : 306);
     startTimerHz (10);
 }
 
@@ -98,9 +112,41 @@ void ModulationEditor::show (WavefrontsProcessor& p, int target, juce::Component
     juce::CallOutBox::launchAsynchronously (std::make_unique<ModulationEditor> (p, target), area, parent);
 }
 
+void ModulationEditor::showPointer (WavefrontsProcessor& p, int osc, juce::Component& pointAt, std::optional<juce::Rectangle<int>> areaOfIt)
+{
+    auto* parent = pointAt.getTopLevelComponent();
+    const auto area = parent->getLocalArea (&pointAt, areaOfIt.value_or (pointAt.getLocalBounds()));
+    juce::CallOutBox::launchAsynchronously (std::make_unique<ModulationEditor> (p, osc == 0 ? Modulation::position1 : Modulation::position2, true),
+                                            area, parent);
+}
+
 void ModulationEditor::showAssignment()
 {
     shownVersion = processor.modulation.getVersion();
+
+    if (forPointer)
+    {
+        const auto pointer = processor.modulation.getPointerAssignment (osc());
+        source.setSelectedId (pointer.on ? idOf (Modulation::pointerSource) : noneID, juce::dontSendNotification);
+        range.setValue (pointer.range * 100.0, juce::dontSendNotification);
+        normal.setToggleState (! pointer.inverted, juce::dontSendNotification);
+        inverted.setToggleState (pointer.inverted, juce::dontSendNotification);
+
+        for (auto* component : std::initializer_list<juce::Component*> { &range, &normal, &inverted })
+            component->setEnabled (pointer.on);
+
+        const auto colour = pointer.on ? Look::sourceColour (Modulation::pointerSource) : Look::dimText;
+        for (auto* button : { &normal, &inverted })
+        {
+            button->setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.35f));
+            button->setColour (juce::TextButton::textColourOnId, Look::text.brighter (0.5f));
+            button->setColour (juce::TextButton::textColourOffId, Look::dimText);
+        }
+
+        repaint();
+        return;
+    }
+
     const auto assignment = processor.modulation.getAssignment (target);
     source.setSelectedId (assignment.isActive() ? idOf (assignment.source) : noneID, juce::dontSendNotification);
     controller.setSelectedId (assignment.controller + 1, juce::dontSendNotification);
@@ -135,6 +181,17 @@ void ModulationEditor::showAssignment()
 
 void ModulationEditor::apply()
 {
+    if (forPointer)
+    {
+        Modulation::PointerAssignment pointer;
+        pointer.on = source.getSelectedId() != noneID;
+        pointer.range = (float) range.getValue() / 100.0f;
+        pointer.inverted = inverted.getToggleState();
+        processor.modulation.setPointerAssignment (osc(), pointer);
+        showAssignment();
+        return;
+    }
+
     Modulation::Assignment assignment;
     assignment.source = source.getSelectedId() - 2;
     assignment.range = (float) range.getValue() / 100.0f;
@@ -147,6 +204,22 @@ void ModulationEditor::apply()
 
 juce::String ModulationEditor::describe() const
 {
+    if (forPointer)
+    {
+        const auto pointer = processor.modulation.getPointerAssignment (osc());
+        const auto way = target == Modulation::position1 ? (pointer.inverted ? "down" : "up") : (pointer.inverted ? "left" : "right");
+
+        if (! pointer.on)
+            return "The pointer leaves it alone. Its own control, and whatever else moves it, still do.";
+
+        if (pointer.range <= 0.0f)
+            return "Moving over the Play screen's pad holds it in the middle of its table.";
+
+        return "Moving " + juce::String (way) + " the Play screen's pad sweeps it through "
+             + juce::String (juce::roundToInt (pointer.range * 200.0f)) + "% of its table"
+             + (pointer.range > 0.5f ? ", bouncing off the ends." : (pointer.range < 0.5f ? ", about the middle." : ", end to end."));
+    }
+
     const auto assignment = processor.modulation.getAssignment (target);
 
     if (processor.modulation.getLearningTarget() == target)
@@ -189,7 +262,8 @@ juce::String ModulationEditor::describe() const
 void ModulationEditor::paint (juce::Graphics& g)
 {
     const auto assignment = processor.modulation.getAssignment (target);
-    const auto colour = assignment.isActive() ? Look::sourceColour (assignment.source) : Look::text;
+    const auto colour = forPointer ? (processor.modulation.getPointerAssignment (osc()).on ? Look::sourceColour (Modulation::pointerSource) : Look::text)
+                                   : assignment.isActive() ? Look::sourceColour (assignment.source) : Look::text;
 
     g.setColour (colour);
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
@@ -197,10 +271,12 @@ void ModulationEditor::paint (juce::Graphics& g)
 
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (13.0f));
-    g.drawText ("Moved by", sourceCaption, juce::Justification::centredLeft);
-    g.drawText ("Controller", controllerCaption, juce::Justification::centredLeft);
+    g.drawText (forPointer ? "Pointer" : "Moved by", sourceCaption, juce::Justification::centredLeft);
+    if (! forPointer)
+        g.drawText ("Controller", controllerCaption, juce::Justification::centredLeft);
     g.drawText ("Range", rangeCaption, juce::Justification::centredLeft);
-    g.drawText ("Phase", phaseCaption, juce::Justification::centredLeft);
+    if (! forPointer)
+        g.drawText ("Phase", phaseCaption, juce::Justification::centredLeft);
     g.drawText ("Polarity", polarityCaption, juce::Justification::centredLeft);
 
     g.setColour (Look::text.withAlpha (0.85f));
@@ -223,12 +299,16 @@ void ModulationEditor::resized()
     };
 
     source.setBounds (row (sourceCaption));
-    auto controllerRow = row (controllerCaption);
-    learn.setBounds (controllerRow.removeFromRight (84));
-    controllerRow.removeFromRight (6);
-    controller.setBounds (controllerRow);
+    if (! forPointer)
+    {
+        auto controllerRow = row (controllerCaption);
+        learn.setBounds (controllerRow.removeFromRight (84));
+        controllerRow.removeFromRight (6);
+        controller.setBounds (controllerRow);
+    }
     range.setBounds (row (rangeCaption));
-    phase.setBounds (row (phaseCaption));
+    if (! forPointer)
+        phase.setBounds (row (phaseCaption));
 
     auto polarity = row (polarityCaption).withHeight (26);
     normal.setBounds (polarity.removeFromLeft (polarity.getWidth() / 2));

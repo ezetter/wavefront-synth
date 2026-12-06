@@ -10,9 +10,10 @@ namespace
 juce::Colour Look::sourceColour (int source)
 {
     // Pale, so they stand apart from the oscillators' and the effects' stronger colours: the LFOs a sky blue, the
-    // envelopes a mint green, velocity a peach and MIDI controllers a lilac.
+    // envelopes a mint green, velocity a peach, MIDI controllers a lilac and the pointer a pale gold.
     if (source == Modulation::velocitySource)   return juce::Colour::fromHSV (0.07f, 0.45f, 1.0f, 1.0f);
     if (source == Modulation::midiSource)       return juce::Colour::fromHSV (0.78f, 0.32f, 1.0f, 1.0f);
+    if (source == Modulation::pointerSource)    return juce::Colour::fromHSV (0.13f, 0.38f, 1.0f, 1.0f);
 
     return Modulation::isEnvelope (source) ? juce::Colour::fromHSV (0.40f, 0.42f, 0.95f, 1.0f)
                                            : juce::Colour::fromHSV (0.58f, 0.40f, 1.0f, 1.0f);

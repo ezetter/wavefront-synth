@@ -755,6 +755,50 @@ namespace
             check (loaded.modulation.getAssignment (delayFeedback) == learned, "a learned controller wasn't loaded");
         }
 
+        // The pointer: on for both positions at 50% as it starts, following the pointer across the pad as it always
+        // has; at 100% twice as fast, bouncing off the ends; inverted the other way; and kept alongside an LFO.
+        {
+            WavefrontsProcessor processor;
+            auto& engine = processor.modulation;
+            check (engine.getPointerAssignment (0) == PointerAssignment {} && engine.getPointerAssignment (1) == PointerAssignment {}
+                       && engine.getPointerAssignment (0).on, "the pointer didn't start on both positions at 50%");
+            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position2 }, "the pointer's moves weren't both positions");
+
+            for (const auto along : { 0.0f, 0.2f, 0.5f, 0.83f, 1.0f })
+                check (std::abs (PointerAssignment {}.positionAt (along) - along) < 1.0e-6f, "at 50% the pointer didn't follow the pad at " + juce::String (along));
+
+            PointerAssignment fast { true, 1.0f, false };
+            check (std::abs (fast.positionAt (0.5f) - 0.5f) < 1.0e-6f && std::abs (fast.positionAt (0.75f) - 1.0f) < 1.0e-6f
+                       && std::abs (fast.positionAt (0.875f) - 0.75f) < 1.0e-6f && std::abs (fast.positionAt (0.25f)) < 1.0e-6f,
+                   "at 100% the pointer didn't move twice as fast, bouncing off the ends");
+            check (std::abs (PointerAssignment { true, 0.5f, true }.positionAt (0.2f) - 0.8f) < 1.0e-6f, "an inverted pointer didn't run the other way");
+            check (std::abs (PointerAssignment { true, 0.0f, false }.positionAt (0.9f) - 0.5f) < 1.0e-6f, "at 0 the pointer didn't hold the middle");
+
+            // It isn't one of the sources a control chooses from, so it can't take the place of an LFO.
+            engine.setAssignment (position1, { 0, 0.5f, 0.0f, false });
+            engine.setAssignment (position2, { pointerSource, 0.5f, 0.0f, false });
+            check (engine.getAssignment (position1).source == 0 && ! engine.getAssignment (position2).isActive(),
+                   "the pointer was taken as a control's source");
+
+            // A sound that's never changed it saves nothing for it, and one that has keeps it.
+            check (! engine.toValueTree().getChildWithName ("Pointer").isValid(), "the pointer as it starts was saved");
+            engine.setPointerAssignment (1, { false, 0.5f, false });
+            engine.setPointerAssignment (0, { true, 0.8f, true });
+            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1 }, "turning the pointer off left it moving Osc 2");
+
+            juce::MemoryBlock state;
+            processor.getStateInformation (state);
+            WavefrontsProcessor loaded;
+            loaded.setStateInformation (state.getData(), (int) state.getSize());
+            check (loaded.modulation.getPointerAssignment (0) == PointerAssignment { true, 0.8f, true }
+                       && ! loaded.modulation.getPointerAssignment (1).on, "the pointer's settings weren't loaded with the sound");
+            check (loaded.modulation.getAssignment (position1).source == 0, "the LFO beside the pointer wasn't loaded");
+
+            // Loading a sound saved before the pointer could be changed puts it back as it starts.
+            loaded.modulation.fromValueTree (juce::ValueTree (Engine::treeType));
+            check (loaded.modulation.getPointerAssignment (0) == PointerAssignment {}, "an older sound didn't put the pointer back as it starts");
+        }
+
         std::cout << "Modulation: checked\n";
     }
 

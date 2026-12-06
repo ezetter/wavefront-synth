@@ -15,7 +15,10 @@
 
     What an LFO or envelope moves is set as in EZ Synth, by right-clicking a control: here, it can be given more from
     the list's "Move a control" menu, and each one in the list opens its editor when clicked, or stops being moved with
-    its cross. */
+    its cross.
+
+    After them, cards for velocity, MIDI controllers and the pointer: the pointer moving across the Play screen's pad,
+    which moves the oscillators' positions, each on or off, with its own range and polarity. */
 class ModulationPage final : public juce::Component, private juce::Timer
 {
 public:

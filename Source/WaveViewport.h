@@ -54,8 +54,9 @@ namespace Look
 }
 
 /** The play screen's display: both tables drawn across each other, one lying along the screen and one standing up.
-    Moving across it (no click needed) sets the positions: up and down for oscillator 1, left and right for 2.
-    Moving with the mouse button held down leaves them where they are.
+    Moving across it (no click needed) sets the positions: up and down for oscillator 1, left and right for 2, as the
+    Pointer on the Modulation screen has it (each can be turned off, or given another range or polarity). Moving with
+    the mouse button held down leaves them where they are.
 */
 class WaveViewport final : public juce::Component, private juce::Timer
 {
