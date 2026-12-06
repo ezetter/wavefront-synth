@@ -836,6 +836,7 @@ namespace
             auto& engine = processor.modulation;
             check (engine.getPointerAssignment (0) == PointerAssignment {} && engine.getPointerAssignment (1) == PointerAssignment {}
                        && engine.getPointerAssignment (0).on, "the pointer didn't start on both positions at 50%");
+            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position2 }, "the Pointer card's list wasn't both positions");
 
             for (const auto along : { 0.0f, 0.2f, 0.5f, 0.83f, 1.0f })
                 check (std::abs (PointerAssignment {}.positionAt (along) - along) < 1.0e-6f, "at 50% the pointer didn't follow the pad at " + juce::String (along));
@@ -854,6 +855,7 @@ namespace
             check (! engine.toValueTree().getChildWithName ("Pointer").isValid(), "the pointer as it starts was saved");
             engine.setPointerAssignment (1, { false, 0.5f, false });
             engine.setPointerAssignment (0, { true, 0.8f, true });
+            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1 }, "turning the pointer off left Osc 2 in the Pointer card's list");
 
             juce::MemoryBlock state;
             processor.getStateInformation (state);

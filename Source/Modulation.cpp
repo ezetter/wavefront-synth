@@ -580,6 +580,15 @@ juce::Array<int> Engine::getTargetsOf (int source) const
 {
     juce::Array<int> result;
 
+    if (source == pointerSource)
+    {
+        for (int osc = 0; osc < 2; ++osc)
+            if (pointerAssignments[(size_t) osc].on.load())
+                result.add (osc == 0 ? position1 : position2);
+
+        return result;
+    }
+
     for (int t = 0; t < numTargets; ++t)
         if (assignments[(size_t) t][(size_t) slotOf (source)].source.load() == source)
             result.add (t);

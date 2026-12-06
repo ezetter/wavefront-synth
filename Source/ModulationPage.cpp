@@ -187,6 +187,42 @@ namespace
             return;
         }
 
+        if (source == pointerSource)
+        {
+            // The pad, with a line for each position the pointer moves and a dot where it was last.
+            const auto pad = large ? area.withSizeKeepingCentre (juce::jmin (area.getWidth(), area.getHeight() * 1.6f), area.getHeight())
+                                   : area;
+            g.setColour (Look::outline.withAlpha (0.6f));
+            g.drawRoundedRectangle (pad, large ? 6.0f : 3.0f, 1.0f);
+
+            const auto up = engine.getPointerUp(), across = engine.getPointerAcross();
+            if (up < 0.0f || across < 0.0f)
+            {
+                if (large)
+                {
+                    g.setColour (Look::dimText);
+                    g.setFont (juce::FontOptions (13.0f));
+                    g.drawFittedText ("Move across the Play screen's pad.", pad.toNearestInt(), juce::Justification::centred, 2, 0.9f);
+                }
+                return;
+            }
+
+            const juce::Point<float> at { pad.getX() + across * pad.getWidth(), pad.getBottom() - up * pad.getHeight() };
+            if (engine.getPointerAssignment (0).on)
+            {
+                g.setColour (colour.withAlpha (0.35f));
+                g.drawHorizontalLine (juce::roundToInt (at.y), pad.getX(), pad.getRight());
+            }
+            if (engine.getPointerAssignment (1).on)
+            {
+                g.setColour (colour.withAlpha (0.35f));
+                g.drawVerticalLine (juce::roundToInt (at.x), pad.getY(), pad.getBottom());
+            }
+            drawDot (g, at, colour, dotSize);
+            return;
+        }
+
+
         if (source == midiSource)
         {
             // A bar for each controller in use, at where it was last moved.
@@ -434,7 +470,8 @@ public:
         {
             g.setColour (Look::dimText.withAlpha (0.8f));
             g.setFont (juce::FontOptions (12.5f));
-            g.drawFittedText (source == midiSource ? "Nothing yet. Right-click a dial, press Learn, and move a control on your MIDI controller; or add a control below."
+            g.drawFittedText (source == pointerSource ? "Nothing: moving across the Play screen's pad leaves both wavefronts alone. Add a position below."
+                            : source == midiSource ? "Nothing yet. Right-click a dial, press Learn, and move a control on your MIDI controller; or add a control below."
                                                    : "Nothing yet. Right-click a dial, or a wavetable's tile for its position, or add a control below.",
                               area.removeFromTop (60).reduced (0, 4), juce::Justification::topLeft, 3, 0.9f);
             return;
@@ -444,7 +481,7 @@ public:
         {
             const auto row = rowArea (i).toFloat();
             const auto target = targets[i];
-            const auto assignment = engine.getAssignment (target, slotOf (source));
+            const auto assignment = source == pointerSource ? Assignment {} : engine.getAssignment (target, slotOf (source));
             const auto isOver = hoveredRow == i;
 
             g.setColour (Look::panel.brighter (isOver ? 0.10f : 0.04f));
@@ -468,6 +505,15 @@ public:
                 how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) << juce::roundToInt (assignment.phase * 360.0f) << juce::String (juce::CharPointer_UTF8 ("\xc2\xb0"));
             if (assignment.inverted)
                 how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Inverted"));
+
+            if (source == pointerSource)
+            {
+                const auto pointer = engine.getPointerAssignment (target == Modulation::position1 ? 0 : 1);
+                how = target == Modulation::position1 ? "Up and down" : "Left and right";
+                how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Range ")) << juce::roundToInt (pointer.range * 100.0f) << "%";
+                if (pointer.inverted)
+                    how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Inverted"));
+            }
 
             g.setColour (Look::dimText);
             g.setFont (juce::FontOptions (11.5f));
@@ -516,7 +562,15 @@ public:
         auto& modulation = page.processor.modulation;
         const auto target = modulation.getTargetsOf (page.selected)[row];
 
-        if (crossArea (row).contains (e.getPosition()))
+        // The pointer's cross turns it off for that position; its row opens the position's editor, as the others' do.
+        if (page.selected == pointerSource && crossArea (row).contains (e.getPosition()))
+        {
+            const auto osc = target == Modulation::position1 ? 0 : 1;
+            auto pointer = modulation.getPointerAssignment (osc);
+            pointer.on = false;
+            modulation.setPointerAssignment (osc, pointer);
+        }
+        else if (crossArea (row).contains (e.getPosition()))
             modulation.clearAssignment (target, slotOf (page.selected));
         else
             ModulationEditor::show (page.processor, target, *this, rowArea (row));
@@ -542,6 +596,26 @@ private:
         const auto source = page.selected;
         auto& engine = page.processor.modulation;
         juce::PopupMenu menu;
+
+        // The pointer moves only the positions, alongside whatever else moves them.
+        if (source == pointerSource)
+        {
+            menu.addSectionHeader ("Oscillators");
+            menu.addItem (1, "Osc 1 Position (up and down)", true, engine.getPointerAssignment (0).on);
+            menu.addItem (2, "Osc 2 Position (left and right)", true, engine.getPointerAssignment (1).on);
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
+                                [safeThis = juce::Component::SafePointer<MovesList> (this)] (int result)
+                                {
+                                    if (safeThis == nullptr || result <= 0)
+                                        return;
+
+                                    auto& modulation = safeThis->page.processor.modulation;
+                                    auto pointer = modulation.getPointerAssignment (result - 1);
+                                    pointer.on = true;
+                                    modulation.setPointerAssignment (result - 1, pointer);
+                                });
+            return;
+        }
 
         const auto addTarget = [&] (juce::PopupMenu& to, int target, juce::String name)
         {
@@ -614,7 +688,7 @@ private:
 //==============================================================================
 ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
 {
-    for (int s = 0; s < numAllSources; ++s)
+    for (int s = 0; s < numCards; ++s)
         addAndMakeVisible (cards.add (new SourceCard (*this, s)));
 
     picture = std::make_unique<Picture> (*this);
@@ -715,7 +789,10 @@ void ModulationPage::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
     g.drawText (getSourceName (selected).toUpperCase(), titleArea, juce::Justification::centredLeft);
 
-    const auto description = selected == velocitySource
+    const auto description = selected == pointerSource
+        ? "Moving across the Play screen's pad: up and down for Osc 1's position, left and right for Osc 2's, alongside "
+          "anything else moving them. At 50% it covers the table; at 100%, twice as fast."
+        : selected == velocitySource
         ? "How hard each note's played. The hardest notes leave controls where they're set; softer ones move them down "
           "(or up, inverted). Each note moves its own; the effects follow the newest note."
         : selected == midiSource
@@ -736,13 +813,13 @@ void ModulationPage::resized()
 {
     auto area = getLocalBounds().reduced (20, 14);
 
-    // The cards: the LFOs, a gap, the envelopes, a gap, then velocity and MIDI.
+    // The cards: the LFOs, a gap, the envelopes, a gap, then velocity, MIDI and the pointer.
     auto cardRow = area.removeFromTop (cardHeight);
     area.removeFromTop (12);
     constexpr int groupGap = 16;
-    const auto cardWidth = (cardRow.getWidth() - 2 * groupGap) / numAllSources;
+    const auto cardWidth = (cardRow.getWidth() - 2 * groupGap) / numCards;
 
-    for (int s = 0; s < numAllSources; ++s)
+    for (int s = 0; s < numCards; ++s)
     {
         const auto gapsBefore = s >= numSources ? 2 : (isEnvelope (s) ? 1 : 0);
         cards[s]->setBounds (cardRow.getX() + s * cardWidth + gapsBefore * groupGap, cardRow.getY(), cardWidth - 6, cardHeight);
@@ -760,7 +837,7 @@ void ModulationPage::resized()
     descriptionArea = heading;
     inside.removeFromTop (8);
 
-    // The controls along the bottom, the picture above them. Velocity and MIDI have no settings of their own.
+    // The controls along the bottom, the picture above them. Velocity, MIDI and the pointer have no settings of their own.
     if (selected >= numSources)
     {
         picture->setBounds (inside);

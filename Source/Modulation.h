@@ -41,12 +41,13 @@ namespace Modulation
         from where it's set as it's turned up (or down, inverted). */
     inline constexpr int midiSource = numSources + 1;
 
-    /** The sources with a card on the Modulation screen, which can move any control. */
+    /** The sources that can move any control, each with a card on the Modulation screen. */
     inline constexpr int numAllSources = numSources + 2;
 
     /** The pointer on the Play screen's pad: up and down for oscillator 1's position, left and right for oscillator 2's.
-        It moves only the positions, each set in its own editor (see PointerAssignment). */
+        It moves only the positions, each set in its own editor (see PointerAssignment), and has the last card. */
     inline constexpr int pointerSource = numAllSources;
+    inline constexpr int numCards = numAllSources + 1;
 
     /** What can move a control at once, each in its own slot: an LFO or an envelope (one of the ten), velocity, and a
         MIDI controller. */
@@ -345,7 +346,7 @@ namespace Modulation
         /** Counts changes to the assignments, so a screen showing them can tell when to look again. */
         int getVersion() const noexcept                         { return version.load(); }
 
-        /** The targets a source moves. */
+        /** The targets a source moves: for the pointer, the positions it's on for. */
         juce::Array<int> getTargetsOf (int source) const;
 
         /** Links the next MIDI controller moved to a target, keeping its controller's range and polarity, and
