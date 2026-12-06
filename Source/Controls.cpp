@@ -25,6 +25,15 @@ juce::Colour Look::filterColour (int filter)
     return juce::Colour::fromHSV (hues[juce::jlimit (0, 4, filter)], 0.55f, 1.0f, 1.0f);
 }
 
+juce::Colour Look::shadeAround (juce::Colour colour, float along)
+{
+    // Over a fifth of the colour wheel, the warm end a touch brighter, as light catching it.
+    const auto offset = along - 0.5f;
+    return colour.withRotatedHue (offset * 0.2f)
+                 .withMultipliedBrightness (1.0f + offset * 0.25f)
+                 .withMultipliedSaturation (1.0f + std::abs (offset) * 0.3f);
+}
+
 void Dial::Knob::mouseDown (const juce::MouseEvent& e)
 {
     alternateClick = e.mods.isPopupMenu();
@@ -67,14 +76,45 @@ public:
         const auto angle = startAngle + position * (endAngle - startAngle);
         const auto arcRadius = radius - 3.0f;
 
-        // The disc.
-        g.setGradientFill (juce::ColourGradient (::Look::panel.brighter (0.18f), centre.x, centre.y - radius,
-                                                 ::Look::background, centre.x, centre.y + radius, false));
-        g.fillEllipse (juce::Rectangle<float> (radius * 1.5f, radius * 1.5f).withCentre (centre));
-        g.setColour (::Look::outline);
-        g.drawEllipse (juce::Rectangle<float> (radius * 1.5f, radius * 1.5f).withCentre (centre), 1.0f);
+        // The disc: metal, brushed in rings, lit from the top left in the dial's own colours.
+        const auto disc = juce::Rectangle<float> (radius * 1.5f, radius * 1.5f).withCentre (centre);
+        const auto discRadius = disc.getWidth() * 0.5f;
+        const auto light = ::Look::shadeAround (fill, 1.0f), shadow = ::Look::shadeAround (fill, 0.0f);
+        const auto steel = juce::Colour (0xff3a3f4a);
+        const auto lit = steel.interpolatedWith (light, 0.4f).brighter (0.45f);
+        const auto mid = steel.interpolatedWith (fill, 0.12f);
+        const auto dark = juce::Colour (0xff08090d).interpolatedWith (shadow, 0.3f);
 
-        // The track, and the value lit along it, glowing.
+        // The bevel round its edge, lit the other way, so the face sits in it.
+        g.setGradientFill (juce::ColourGradient (dark, disc.getX(), disc.getY(), lit, disc.getRight(), disc.getBottom(), false));
+        g.fillEllipse (disc);
+
+        const auto face = disc.reduced (juce::jmax (1.5f, discRadius * 0.09f));
+        juce::ColourGradient metal (lit, face.getX(), face.getY(), dark, face.getRight(), face.getBottom(), false);
+        metal.addColour (0.3, mid.brighter (0.15f));
+        metal.addColour (0.5, mid.darker (0.25f));
+        metal.addColour (0.68, steel.interpolatedWith (shadow, 0.3f).brighter (0.2f));
+        g.setGradientFill (metal);
+        g.fillEllipse (face);
+
+        // Brushing: fine rings, alternately a little lighter and darker.
+        for (auto r = face.getWidth() * 0.5f - 1.0f; r > 2.0f; r -= 1.4f)
+        {
+            const auto lighter = (juce::roundToInt (r / 1.4f) % 2) == 0;
+            g.setColour ((lighter ? light : juce::Colours::black).withAlpha (lighter ? 0.035f : 0.05f));
+            g.drawEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (centre), 0.7f);
+        }
+
+        // A soft sheen at the top left, in the warm end of its colours.
+        juce::ColourGradient sheen (light.withAlpha (0.38f), face.getX() + face.getWidth() * 0.3f, face.getY() + face.getHeight() * 0.25f,
+                                    light.withAlpha (0.0f), face.getCentreX(), face.getCentreY() + face.getHeight() * 0.1f, true);
+        g.setGradientFill (sheen);
+        g.fillEllipse (face);
+
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.drawEllipse (disc, 1.0f);
+
+        // The track, and the value lit along it, glowing, its colour sweeping round with it.
         juce::Path track;
         track.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
         g.setColour (::Look::outline.brighter (0.1f));
@@ -82,23 +122,41 @@ public:
 
         if (position > 0.001f)
         {
-            juce::Path value;
-            value.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, angle, true);
-            g.setColour (fill.withAlpha (0.25f));
-            g.strokePath (value, juce::PathStrokeType (8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour (fill);
-            g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            // In short pieces, each its own colour along the whole track's sweep, so the colours stay where they are
+            // on the track as the value moves.
+            const auto pieces = juce::jmax (2, juce::roundToInt (position * 64.0f));
+            const auto colourAt = [&] (float share) { return ::Look::shadeAround (fill, share); };
+
+            for (const auto [thickness, alpha] : { std::pair { 8.0f, 0.22f }, std::pair { 3.0f, 1.0f } })
+            {
+                for (int i = 0; i < pieces; ++i)
+                {
+                    const auto from = position * (float) i / (float) pieces, to = position * (float) (i + 1) / (float) pieces;
+                    juce::Path piece;
+                    piece.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f,
+                                         startAngle + from * (endAngle - startAngle),
+                                         startAngle + juce::jmin (position, to + 0.004f) * (endAngle - startAngle), true);
+                    const auto end = i == 0 || i == pieces - 1;
+                    g.setColour (colourAt ((from + to) * 0.5f).withAlpha (alpha));
+                    g.strokePath (piece, juce::PathStrokeType (thickness, juce::PathStrokeType::curved,
+                                                               end ? juce::PathStrokeType::rounded : juce::PathStrokeType::butt));
+                }
+            }
         }
 
-        // The pointer, from near the middle out to the disc's edge, with a bright tip.
+        // The pointer, engraved in the metal from near the middle out to the face's edge, with a glowing tip in the
+        // colour the arc has reached.
         const auto direction = juce::Point<float> (std::sin (angle), -std::cos (angle));
-        const auto inner = centre + direction * radius * 0.22f;
-        const auto tip = centre + direction * radius * 0.62f;
-        g.setColour (::Look::text.brighter (0.3f));
-        g.drawLine ({ inner, tip }, 2.2f);
-        g.setColour (fill.withAlpha (0.35f));
+        const auto inner = centre + direction * radius * 0.2f;
+        const auto tip = centre + direction * radius * 0.6f;
+        const auto tipColour = ::Look::shadeAround (fill, position);
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.drawLine ({ inner, tip }, 3.4f);
+        g.setColour (tipColour.brighter (0.6f));
+        g.drawLine ({ inner, tip }, 1.6f);
+        g.setColour (tipColour.withAlpha (0.4f));
         g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (tip));
-        g.setColour (fill.brighter (0.5f));
+        g.setColour (tipColour.brighter (0.7f));
         g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (tip));
     }
 };

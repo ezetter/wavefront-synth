@@ -12,10 +12,16 @@ namespace Look
 
     /** Each filter's colour, numbered from 0. */
     juce::Colour filterColour (int filter);
+
+    /** A colour from a range of hues around a dial's colour, as its arc and face are shaded: along goes from 0 (a
+        little cooler) through 0.5 (the colour itself) to 1 (a little warmer and brighter). */
+    juce::Colour shadeAround (juce::Colour, float along);
 }
 
-/** A parameter's dial, in the app's style: a dark disc with a dim track around it, the value lit along the track in
-    the dial's colour with a soft glow, the caption above and the value below. Drag up and down (or round) to turn it,
+/** A parameter's dial, in the app's style: a metal disc with a dim track around it, the value lit along the track
+    with a soft glow, the caption above and the value below. The lit arc sweeps through a range of hues around the
+    dial's colour, and the disc's metal is shaded in that range too, its highlights and shadows tinted rather than
+    white and black. Drag up and down (or round) to turn it,
     and double-click to put it back where it started.
 
     A dial whose control an LFO or envelope can move opens the modulation editor when it's right-clicked (or

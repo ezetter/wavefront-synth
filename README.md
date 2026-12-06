@@ -170,7 +170,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/FilterStage.*` | A filter (low pass, mid pass, high pass or notch), from EZ Synth, and how much it lets through at each frequency, for drawing it |
 | `Source/FiltersPage.*` | The Filters screen: the five filters' panels and the graph of what they do together |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
-| `Source/Controls.*` | The glowing dials and switches the screens share; a dial shows what moves it |
+| `Source/Controls.*` | The dials (tinted metal faces, their lit arcs sweeping through hues around each dial's colour) and switches the screens share; a dial shows what moves it |
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
