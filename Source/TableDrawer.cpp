@@ -459,7 +459,21 @@ TableDrawer::TableDrawer() : canvas (std::make_unique<Canvas> (*this))
     countSlider.setColour (juce::Slider::textBoxTextColourId, Look::text);
     countSlider.setColour (juce::Slider::textBoxOutlineColourId, Look::outline);
     countSlider.setColour (juce::TextButton::buttonColourId, Look::panel);
-    countSlider.onValueChange = [this] { remember(); setCount ((int) countSlider.getValue()); };
+    countSlider.onValueChange = [this]
+    {
+        // A copy nothing's been drawn on yet takes the new number of curves afresh from the table it copies.
+        const auto fresh = untouchedCopy;
+        remember();
+        untouchedCopy = fresh;
+
+        if (fresh && copiedFrom >= 0)
+        {
+            const auto copied = Wavetables::curvesFrom (copiedFrom, (int) countSlider.getValue());
+            std::copy (copied.begin(), copied.end(), curves.begin());
+        }
+
+        setCount ((int) countSlider.getValue());
+    };
     addAndMakeVisible (countSlider);
 }
 
@@ -469,6 +483,8 @@ void TableDrawer::start (int oscIndex)
 {
     osc = oscIndex;
     editing = -1;
+    copiedFrom = -1;
+    untouchedCopy = false;
     undoSteps.clear();
     redoSteps.clear();
 
@@ -491,6 +507,22 @@ void TableDrawer::edit (int oscIndex, int table)
     editing = table;
     std::copy (drawn.begin(), drawn.begin() + (std::ptrdiff_t) juce::jmin (drawn.size(), curves.size()), curves.begin());
     count = (int) juce::jmin (drawn.size(), curves.size());
+    countSlider.setValue (count, juce::dontSendNotification);
+    show (0);
+}
+
+void TableDrawer::copy (int oscIndex, int table)
+{
+    start (oscIndex);
+    const auto copied = Wavetables::curvesFrom (table);
+
+    if (copied.size() < (size_t) Wavetables::fewestCurves)
+        return;
+
+    copiedFrom = table;
+    untouchedCopy = true;
+    std::copy (copied.begin(), copied.begin() + (std::ptrdiff_t) juce::jmin (copied.size(), curves.size()), curves.begin());
+    count = (int) juce::jmin (copied.size(), curves.size());
     countSlider.setValue (count, juce::dontSendNotification);
     show (0);
 }
@@ -533,7 +565,9 @@ void TableDrawer::paint (juce::Graphics& g)
 
     g.setColour (Look::oscColour (osc, 0.5f));
     g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
-    const auto title = editing >= 0 ? "Edit " + Wavetables::names()[editing] : juce::String ("Draw a wavetable");
+    const auto title = editing >= 0    ? "Edit " + Wavetables::names()[editing]
+                     : copiedFrom >= 0 ? "Copy of " + Wavetables::names()[copiedFrom]
+                                       : juce::String ("Draw a wavetable");
     g.drawText (title, titleArea, juce::Justification::centredLeft);
 
     g.setColour (Look::dimText);
@@ -572,10 +606,12 @@ void TableDrawer::paint (juce::Graphics& g)
 
 juce::Rectangle<float> TableDrawer::thumbnailArea (int curve) const
 {
-    const auto width = juce::jmin (100.0f, ((float) stripArea.getWidth() - 8.0f * (float) (count - 1)) / (float) count);
-    const auto total = width * (float) count + 8.0f * (float) (count - 1);
+    // Closer together the more curves there are, so 32 still fit across.
+    const auto gap = count > 12 ? 3.0f : 8.0f;
+    const auto width = juce::jmin (100.0f, ((float) stripArea.getWidth() - gap * (float) (count - 1)) / (float) count);
+    const auto total = width * (float) count + gap * (float) (count - 1);
     const auto left = (float) stripArea.getCentreX() - total * 0.5f;
-    return { left + (float) curve * (width + 8.0f), (float) stripArea.getY(), width, (float) stripArea.getHeight() };
+    return { left + (float) curve * (width + gap), (float) stripArea.getY(), width, (float) stripArea.getHeight() };
 }
 
 void TableDrawer::mouseDown (const juce::MouseEvent& e)
@@ -592,6 +628,7 @@ TableDrawer::Snapshot TableDrawer::snapshot() const
 
 void TableDrawer::remember()
 {
+    untouchedCopy = false;
     undoSteps.push_back (snapshot());
     redoSteps.clear();
 

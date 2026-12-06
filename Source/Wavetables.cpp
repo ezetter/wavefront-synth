@@ -1282,4 +1282,105 @@ int levelFor (double frequency, double sampleRate) noexcept
 
     return numLevels - 1;
 }
+
+namespace
+{
+    /** A table's frame as a curve would hold it: the band limit with 128 harmonics, whose cycle is curvePoints long. */
+    constexpr int curveLevel = 3;
+    static_assert (levelSize (curveLevel) == curvePoints);
+
+    Curve frameAsCurve (const Table& table, int frame)
+    {
+        Curve curve {};
+        std::copy (table.frame (curveLevel, frame), table.frame (curveLevel, frame) + curvePoints, curve.begin());
+        return curve;
+    }
+
+    /** A frame as curves crossfaded through the table make it, as a drawn table plays them. */
+    float curvesAt (const std::vector<Curve>& curves, int frame, int point)
+    {
+        const auto place = (double) frame / (double) (numFrames - 1) * (double) (curves.size() - 1);
+        const auto k = juce::jmin ((int) place, (int) curves.size() - 2);
+        const auto between = (float) (place - k);
+        return curves[(size_t) k][(size_t) point] * (1.0f - between) + curves[(size_t) k + 1][(size_t) point] * between;
+    }
+
+    std::vector<Curve> sampledCurves (const Table& table, int count)
+    {
+        std::vector<Curve> curves;
+
+        for (int k = 0; k < count; ++k)
+            curves.push_back (frameAsCurve (table, juce::roundToInt ((float) k * (float) (numFrames - 1) / (float) (count - 1))));
+
+        // Curves only reach -1 to 1, so a table that goes further is scaled down to fit, all of it alike.
+        auto peak = 0.0f;
+        for (const auto& curve : curves)
+            for (const auto value : curve)
+                peak = juce::jmax (peak, std::abs (value));
+
+        if (peak > 1.0f)
+            for (auto& curve : curves)
+                for (auto& value : curve)
+                    value /= peak;
+
+        return curves;
+    }
+}
+
+float curveError (int index, const std::vector<Curve>& curves)
+{
+    if (curves.size() < (size_t) fewestCurves)
+        return 1.0f;
+
+    const auto& table = get (index);
+    double difference = 0.0, loudness = 0.0, scale = 1.0;
+
+    // Compared at the same scale the curves were taken at.
+    auto peak = 0.0f;
+    for (int f = 0; f < numFrames; ++f)
+        for (int i = 0; i < curvePoints; ++i)
+            peak = juce::jmax (peak, std::abs (table.frame (curveLevel, f)[i]));
+
+    if (peak > 1.0f)
+        scale = 1.0 / peak;
+
+    for (int f = 0; f < numFrames; ++f)
+    {
+        const auto* frame = table.frame (curveLevel, f);
+
+        for (int i = 0; i < curvePoints; ++i)
+        {
+            const auto wanted = frame[i] * scale;
+            const auto made = (double) curvesAt (curves, f, i);
+            difference += (wanted - made) * (wanted - made);
+            loudness += wanted * wanted;
+        }
+    }
+
+    return loudness > 0.0 ? (float) std::sqrt (difference / loudness) : 0.0f;
+}
+
+std::vector<Curve> curvesFrom (int index, int count)
+{
+    if (count == 0 && isDrawn (index))
+        return curvesOf (index);
+
+    const auto& table = get (index);
+
+    if (count >= fewestCurves)
+        return sampledCurves (table, juce::jmin (count, (int) mostCurves));
+
+    // The fewest curves that come within 10% of every frame, or as close as the most can.
+    constexpr auto closeEnough = 0.1f;
+
+    for (int tried = fewestCurves; tried < mostCurves; ++tried)
+    {
+        auto curves = sampledCurves (table, tried);
+
+        if (curveError (index, curves) <= closeEnough)
+            return curves;
+    }
+
+    return sampledCurves (table, mostCurves);
+}
 }

@@ -19,7 +19,7 @@ namespace PointLines
     float valueAt (const Wavetables::Curve& curve, float x);
 }
 
-/** Draws a new wavetable by hand, over the Oscillators screen. It has a few curves (2 to 10), each one cycle of a wave,
+/** Draws a new wavetable by hand, over the Oscillators screen. It has a few curves (2 to 32), each one cycle of a wave,
     spread evenly through the table from its first frame to its last. Each starts as a flat line across the middle of
     the frame; drag across the frame to draw it. The two ends of a curve are one point, so the wave joins up as it
     cycles: drawing at either end moves the other with it. Cmd-Z undoes, a step at a time, and Shift-Cmd-Z redoes.
@@ -42,6 +42,11 @@ public:
 
     /** Opens a drawn table's curves to draw them again, for an oscillator (0 or 1). */
     void edit (int osc, int table);
+
+    /** Starts a new drawing from a copy of any table, built-in or drawn (Wavetables::curvesFrom), for an oscillator
+        (0 or 1). Done keeps it as a new table in Custom, leaving the table copied as it was. Until something's drawn
+        on it, changing how many curves there are takes that many afresh from the table copied. */
+    void copy (int osc, int table);
 
     int getOscillator() const noexcept      { return osc; }
 
@@ -90,7 +95,8 @@ private:
     juce::Rectangle<float> thumbnailArea (int curve) const;
     juce::Colour colourOf (int curve) const;
 
-    int osc = 0, editing = -1;
+    int osc = 0, editing = -1, copiedFrom = -1;
+    bool untouchedCopy = false;
     int count = 4, shown = 0;
     bool pointsMode = false, curvedLines = false, lineCaptionShown = false;
     std::array<Wavetables::Curve, Wavetables::mostCurves> curves {};

@@ -29,7 +29,7 @@ Play notes with:
 
 - **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital, Custom) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
 - **Drawing a wavetable:** the Custom tab holds the tables you've drawn, and ends with a **Draw a table** tile. Click it to open the drawer over the screen:
-  - The table is drawn as a few **curves**, each one cycle of a wave, spread evenly through the table: the first at its start, the last at its end. **Curves** sets how many, from 2 to 10 (4 to begin with).
+  - The table is drawn as a few **curves**, each one cycle of a wave, spread evenly through the table: the first at its start, the last at its end. **Curves** sets how many, from 2 to 32 (4 to begin with).
   - Each curve starts as a flat line across the middle of the frame. The two ends of a curve are one point, so the wave joins up as it cycles: drawing at either end moves the other with it.
   - **Draw** chooses how:
     - **Freeform:** drag across the frame to draw. A fast stroke is joined up in straight lines.
@@ -38,7 +38,8 @@ Play notes with:
   - The arrows (or the left and right arrow keys) step from curve to curve, and the strip at the bottom shows every curve; click one to draw it. The curves either side of the one you're drawing show faintly behind it. **Flatten curve** puts the one shown back to a flat line.
   - **Done** makes the table, crossfading from each curve to the next through the frames between them, adds it to Custom as Custom 1, Custom 2 and so on, and chooses it for the oscillator whose Draw tile you clicked. **Cancel** (or Escape, when no line of points is being placed) throws the drawing away.
 
-  - **Editing and deleting:** a drawn table's tile shows **Edit** and **Delete** while the pointer's over it. Edit opens the drawer with its curves (and how many there are) to draw them again; Done changes the table in its place, for every sound that uses it, and notes playing it change as soon as it's done. Delete asks first, then frees the slot for the next table drawn. An oscillator playing a deleted table changes to Basic Shapes.
+  - **Copying any table:** every table's tile, built-in or drawn, shows **Copy** while the pointer's over it. Copy opens the drawer as *Copy of* that table, with curves taken evenly through it from its first frame to its last, ready to draw on. Each curve is the table's frame with up to 128 harmonics, as many as a curve holds, and the whole copy is scaled down only if it would go past the frame's top or bottom. It starts with the fewest curves whose crossfades come within 10% of every frame of the table: 2 for a table that barely changes, such as Odd → Even, around 20 for one that sweeps, such as Chirp, and 32 for those that change too much for fewer, such as the sync and resonant sweeps. Their waves slide sideways as they go, which crossfading can only roughly follow, so their copies are the roughest (Saw Sync is about 45% off). Until you draw on it, changing **Curves** takes that many afresh from the table. Done keeps it as a new table in Custom and chooses it for the oscillator, leaving the table copied as it was; a drawn table's copy is a new table too, with its curves.
+  - **Editing and deleting:** a drawn table's tile also shows **Edit** and **Delete** while the pointer's over it. Edit opens the drawer with its curves (and how many there are) to draw them again; Done changes the table in its place, for every sound that uses it, and notes playing it change as soon as it's done. Delete asks first, then frees the slot for the next table drawn. An oscillator playing a deleted table changes to Basic Shapes.
 
   There's room for 16 drawn tables. They're kept in `~/Library/Application Support/Wavefronts/CustomTables.xml`, so every sound and every instance of the synth can use them.
 
@@ -189,7 +190,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 
 | File | What it does |
 | --- | --- |
-| `Source/Wavetables.*` | Defines the 83 built-in tables and their categories, makes their band-limited frames, and makes, keeps and loads the drawn ones |
+| `Source/Wavetables.*` | Defines the 83 built-in tables and their categories, makes their band-limited frames, and makes, keeps and loads the drawn ones, and takes curves through any table to copy it |
 | `Source/PluginProcessor.*` | The parameters, saving and loading presets, the voices (16 at once, each with its own five filters), the levels and an effects chain for each oscillator |
 | `Source/Chorus.*`, `Source/Delay.*`, `Source/Reverb.*` | The effects, from EZ Synth |
 | `Source/PluginEditor.*` | The window, the tabs, the presets' place in the header and the Play screen's layout |
@@ -197,7 +198,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/FactoryPresets.*` | The factory presets' recipes |
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
 | `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles, level dials and granularity sliders |
-| `Source/TableDrawer.*` | The drawer for drawing a new table |
+| `Source/TableDrawer.*` | The drawer for drawing a new table, drawing one again, or drawing on a copy of any table |
 | `Source/FilterStage.*` | A filter (low pass, mid pass, high pass or notch), from EZ Synth, and how much it lets through at each frequency, for drawing it |
 | `Source/FiltersPage.*` | The Filters screen: the five filters' panels and the graph of what they do together |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
@@ -205,7 +206,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters

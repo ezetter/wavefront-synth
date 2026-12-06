@@ -37,11 +37,13 @@ public:
         g.setFont (juce::FontOptions (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
         g.drawFittedText (Wavetables::names()[index], nameArea.toNearestInt(), juce::Justification::centred, 1, 0.8f);
 
-        // A drawn table can be drawn again or deleted, from buttons that show while the pointer's over it.
-        if (Wavetables::isCustom (index) && isMouseOver())
+        // Any table can be copied to draw on, and a drawn one drawn again or deleted, from buttons that show while the
+        // pointer's over it.
+        if (isMouseOver())
         {
-            for (const auto& [area, label] : { std::pair { editArea(), "Edit" }, std::pair { deleteArea(), "Delete" } })
+            for (const auto& [action, label] : buttons())
             {
+                const auto area = buttonArea (action);
                 const auto over = area.contains (getMouseXYRelative().toFloat());
                 g.setColour (Look::background.withAlpha (0.85f));
                 g.fillRoundedRectangle (area, 8.0f);
@@ -74,26 +76,24 @@ public:
 
     void mouseEnter (const juce::MouseEvent&) override    { repaint(); }
     void mouseExit (const juce::MouseEvent&) override     { repaint(); }
-    void mouseMove (const juce::MouseEvent&) override     { if (Wavetables::isCustom (index)) repaint(); }
+    void mouseMove (const juce::MouseEvent&) override     { repaint(); }
     void mouseUp (const juce::MouseEvent& e) override
     {
         if (! e.mouseWasClicked() || e.mods.isPopupMenu())
             return;
 
-        if (Wavetables::isCustom (index) && editArea().contains (e.position))
+        for (const auto& [action, label] : buttons())
         {
-            if (grid.onEdit)
-                grid.onEdit (grid.osc, index);
+            if (! buttonArea (action).contains (e.position))
+                continue;
+
+            if (action == editAction && grid.onEdit)        grid.onEdit (grid.osc, index);
+            if (action == copyAction && grid.onCopy)        grid.onCopy (grid.osc, index);
+            if (action == deleteAction && grid.onDelete)    grid.onDelete (index);
+            return;
         }
-        else if (Wavetables::isCustom (index) && deleteArea().contains (e.position))
-        {
-            if (grid.onDelete)
-                grid.onDelete (index);
-        }
-        else
-        {
-            grid.select (index);
-        }
+
+        grid.select (index);
     }
 
 private:
@@ -104,8 +104,33 @@ private:
         return { bounds.getX() + 8.0f, bounds.getBottom() - 7.0f - 16.0f - 3.0f - 18.0f, bounds.getWidth() - 16.0f, 18.0f };
     }
 
-    juce::Rectangle<float> editArea() const     { auto row = buttonRow(); return row.removeFromLeft (row.getWidth() * 0.5f - 2.0f); }
-    juce::Rectangle<float> deleteArea() const   { auto row = buttonRow(); return row.removeFromRight (row.getWidth() * 0.5f - 2.0f); }
+    enum Action { editAction, copyAction, deleteAction };
+
+    /** The buttons the tile shows: Copy alone on a built-in table, and Edit, Copy and Delete on a drawn one. */
+    std::vector<std::pair<Action, const char*>> buttons() const
+    {
+        if (Wavetables::isCustom (index))
+            return { { editAction, "Edit" }, { copyAction, "Copy" }, { deleteAction, "Delete" } };
+
+        return { { copyAction, "Copy" } };
+    }
+
+    /** A button's place along the row, which they share evenly; Copy alone sits in the middle. */
+    juce::Rectangle<float> buttonArea (Action action) const
+    {
+        const auto row = buttonRow();
+        const auto shown = buttons();
+
+        if (shown.size() == 1)
+            return row.withSizeKeepingCentre (juce::jmin (row.getWidth(), 56.0f), row.getHeight());
+
+        const auto width = (row.getWidth() - 4.0f * (float) (shown.size() - 1)) / (float) shown.size();
+        for (size_t i = 0; i < shown.size(); ++i)
+            if (shown[i].first == action)
+                return row.withX (row.getX() + (float) i * (width + 4.0f)).withWidth (width);
+
+        return {};
+    }
 
     ShapeGrid& grid;
     const int index;
@@ -404,6 +429,16 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
 
         drawer.setVisible (false);
     };
+
+    // Any table copied: the drawer opens with curves taken through it, to draw on and keep as a new table.
+    for (auto* grid : { &grid1, &grid2 })
+        grid->onCopy = [this] (int osc, int table)
+        {
+            drawer.copy (osc, table);
+            drawer.setVisible (true);
+            drawer.toFront (true);
+            drawer.grabKeyboardFocus();
+        };
 
     // A drawn table drawn again: the drawer opens with its curves.
     for (auto* grid : { &grid1, &grid2 })

@@ -20,6 +20,9 @@ public:
 
     /** Called when a drawn table's Edit or Delete is clicked. */
     std::function<void (int osc, int table)> onEdit;
+
+    /** Called when a table's Copy button is clicked, to draw on a copy of it. */
+    std::function<void (int osc, int table)> onCopy;
     std::function<void (int table)> onDelete;
 
     /** The table chosen. */

@@ -89,7 +89,7 @@ namespace Wavetables
         silent and isn't shown. What's drawn is kept in a file, for every sound and every instance of the synth. */
     constexpr int numCustom = 16;
     constexpr int curvePoints = 256;                // points across one cycle of a drawn curve
-    constexpr int fewestCurves = 2, mostCurves = 10;
+    constexpr int fewestCurves = 2, mostCurves = 32;
 
     /** One drawn cycle, each point from -1 to 1. Point 0 is both ends of the cycle, so a wave always joins up. */
     using Curve = std::array<float, curvePoints>;
@@ -104,7 +104,7 @@ namespace Wavetables
     /** The curves a custom slot was drawn with, or none if it hasn't been. */
     std::vector<Curve> curvesOf (int index);
 
-    /** Makes a table from curves (2 to 10) in the first custom slot not yet drawn, saves it, and gives its index,
+    /** Makes a table from curves (2 to 32) in the first custom slot not yet drawn, saves it, and gives its index,
         or -1 if every slot's been drawn. */
     int addCustom (const std::vector<Curve>& curves);
 
@@ -119,6 +119,17 @@ namespace Wavetables
         if that holds the same curves or nothing; otherwise whichever slot already holds the same curves; otherwise
         the first free slot. Gives -1 if it's nowhere and every slot's been drawn. */
     int restoreCustom (int savedIndex, const std::vector<Curve>& curves);
+
+    /** Curves that make a copy of any table, built-in or drawn, to draw on: frames taken evenly through it from its
+        first to its last, each one cycle of curvePoints points (its frame with up to 128 harmonics, as many as a
+        curve holds), scaled down only if it would go past -1 to 1. With a count of 0, it's the fewest curves (from 2
+        to 32) whose crossfades come within 10% of every frame of the table, or 32 for a table that changes too much
+        along its length for any fewer, such as the sync sweeps, whose waves slide sideways as they go. A drawn table gives back its own curves when no count's asked for. */
+    std::vector<Curve> curvesFrom (int index, int count = 0);
+
+    /** How closely curves crossfaded through a table come to its frames: how far off they are on average, against
+        how loud the table is, so 0 is exact. */
+    float curveError (int index, const std::vector<Curve>& curves);
 
     /** Curves packed into text, for saving with a sound, and unpacked again (none if the text isn't curves). */
     juce::String curvesToText (const std::vector<Curve>&);

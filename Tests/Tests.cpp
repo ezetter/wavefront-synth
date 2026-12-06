@@ -10,6 +10,7 @@
 #include "../Source/Wavetables.h"
 
 #include <iostream>
+#include <map>
 
 namespace
 {
@@ -910,6 +911,82 @@ namespace
 
         std::cout << "Presets: " << names.size() << " factory presets checked\n";
     }
+
+    /** Copying a table to draw on: curves taken through it, the fewest that come close, from any table. */
+    void checkCopying()
+    {
+        std::map<int, int> counts;
+        float worst = 0.0f;
+        juce::String worstName;
+
+        for (int index = 0; index < Wavetables::firstCustom(); ++index)
+        {
+            const auto curves = Wavetables::curvesFrom (index);
+            const auto error = Wavetables::curveError (index, curves);
+            ++counts[(int) curves.size()];
+
+            check (curves.size() >= (size_t) Wavetables::fewestCurves && curves.size() <= (size_t) Wavetables::mostCurves,
+                   Wavetables::names()[index] + " copies as " + juce::String ((int) curves.size()) + " curves");
+            check (curves.size() == (size_t) Wavetables::mostCurves || error <= 0.1f,
+                   Wavetables::names()[index] + " copies with fewer curves than it needs");
+
+            for (const auto& curve : curves)
+                for (const auto value : curve)
+                    check (std::isfinite (value) && std::abs (value) <= 1.0f, Wavetables::names()[index] + " copies outside -1 to 1");
+
+            if (error > worst)
+            {
+                worst = error;
+                worstName = Wavetables::names()[index];
+            }
+
+            if (std::getenv ("WAVEFRONTS_LIST_COPIES") != nullptr)
+                std::cout << "  " << Wavetables::names()[index] << ": " << curves.size() << " curves, " << juce::roundToInt (error * 100.0f) << "% off\n";
+        }
+
+        // A sine is a sine all the way through, so two curves copy it exactly, each one the sine.
+        {
+            const auto sine = Wavetables::curvesFrom (Wavetables::indexOf ("Basic Shapes"), 2);
+            check (sine.size() == 2 && std::abs (sine[0][64] - 1.0f) < 0.02f && std::abs (sine[0][0]) < 0.02f,
+                   "Basic Shapes doesn't start on a sine");
+        }
+
+        // Asked for a count, it's that many; a drawn table gives back its own curves.
+        check (Wavetables::curvesFrom (Wavetables::indexOf ("Glass"), 7).size() == 7, "a copy doesn't take the curves asked for");
+
+        // A copy kept as a table plays its curves: as many as 32 of them, saved and loaded with the rest.
+        {
+            const auto source = Wavetables::indexOf ("Harmonic Sweep");
+            const auto curves = Wavetables::curvesFrom (source);
+            Wavetables::deleteCustom (Wavetables::firstCustom() + Wavetables::numCustom - 1);   // a slot free for it
+            const auto index = Wavetables::addCustom (curves);
+            check (index >= 0 && Wavetables::curvesOf (index) == curves, "a copy with " + juce::String ((int) curves.size()) + " curves wasn't kept");
+
+            if (index >= 0)
+            {
+                const auto& made = Wavetables::get (index);
+                const auto& original = Wavetables::get (source);
+                double difference = 0.0, loudness = 0.0;
+
+                for (int f = 0; f < Wavetables::numFrames; ++f)
+                    for (int i = 0; i < 256; ++i)
+                    {
+                        const auto a = (double) original.frame (3, f)[i], b = (double) made.frame (3, f)[i];
+                        difference += (a - b) * (a - b);
+                        loudness += a * a;
+                    }
+
+                check (std::sqrt (difference / loudness) < 0.25, "a copy plays far from the table it copies: "
+                                                                    + juce::String (std::sqrt (difference / loudness)));
+                Wavetables::deleteCustom (index);
+            }
+        }
+
+        std::cout << "Copying: curves needed";
+        for (const auto& [count, tables] : counts)
+            std::cout << "  " << count << ": " << tables;
+        std::cout << "; furthest off " << worstName << ", " << juce::roundToInt (worst * 100.0f) << "%\n";
+    }
 }
 
 int main()
@@ -930,6 +1007,7 @@ int main()
     checkPointLines();
     checkFilters();
     checkPresets();
+    checkCopying();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");
     return failures == 0 ? 0 : 1;
