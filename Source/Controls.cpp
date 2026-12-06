@@ -18,6 +18,13 @@ juce::Colour Look::sourceColour (int source)
                                            : juce::Colour::fromHSV (0.58f, 0.40f, 1.0f, 1.0f);
 }
 
+juce::Colour Look::filterColour (int filter)
+{
+    // Five warm-to-cool colours, apart from the oscillators' own.
+    constexpr float hues[] { 0.98f, 0.10f, 0.16f, 0.50f, 0.70f };
+    return juce::Colour::fromHSV (hues[juce::jlimit (0, 4, filter)], 0.55f, 1.0f, 1.0f);
+}
+
 void Dial::Knob::mouseDown (const juce::MouseEvent& e)
 {
     alternateClick = e.mods.isPopupMenu();

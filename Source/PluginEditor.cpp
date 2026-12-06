@@ -50,13 +50,14 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
     : AudioProcessorEditor (p),
       playPage (p),
       oscillatorsPage (p),
+      filtersPage (p),
       effectsPage (p),
       modulationPage (p)
 {
     lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
     setLookAndFeel (&lookAndFeel);
 
-    for (auto* tab : { &playTab, &oscillatorsTab, &effectsTab, &modulationTab })
+    for (auto* tab : { &playTab, &oscillatorsTab, &filtersTab, &effectsTab, &modulationTab })
     {
         tab->setClickingTogglesState (false);
         tab->setColour (juce::TextButton::buttonColourId, Look::panel);
@@ -70,21 +71,24 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
 
     playTab.setConnectedEdges (juce::Button::ConnectedOnRight);
     oscillatorsTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    filtersTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     effectsTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     modulationTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
     playTab.onClick = [this] { showPage (play); };
     oscillatorsTab.onClick = [this] { showPage (oscillators); };
+    filtersTab.onClick = [this] { showPage (filters); };
     effectsTab.onClick = [this] { showPage (effects); };
     modulationTab.onClick = [this] { showPage (modulation); };
 
     addChildComponent (playPage);
     addChildComponent (oscillatorsPage);
+    addChildComponent (filtersPage);
     addChildComponent (effectsPage);
     addChildComponent (modulationPage);
     showPage (play);
 
     setResizable (true, true);
-    setResizeLimits (820, 560, 2600, 1600);
+    setResizeLimits (1060, 600, 2600, 1600);
     setSize (1100, 720);
 }
 
@@ -97,10 +101,12 @@ void WavefrontsEditor::showPage (Page page)
 {
     playPage.setVisible (page == play);
     oscillatorsPage.setVisible (page == oscillators);
+    filtersPage.setVisible (page == filters);
     effectsPage.setVisible (page == effects);
     modulationPage.setVisible (page == modulation);
     playTab.setToggleState (page == play, juce::dontSendNotification);
     oscillatorsTab.setToggleState (page == oscillators, juce::dontSendNotification);
+    filtersTab.setToggleState (page == filters, juce::dontSendNotification);
     effectsTab.setToggleState (page == effects, juce::dontSendNotification);
     modulationTab.setToggleState (page == modulation, juce::dontSendNotification);
 
@@ -129,14 +135,16 @@ void WavefrontsEditor::resized()
     auto area = getLocalBounds();
     auto header = area.removeFromTop (headerHeight);
 
-    auto tabs = header.withSizeKeepingCentre (440, 28);
+    auto tabs = header.withSizeKeepingCentre (550, 28);
     playTab.setBounds (tabs.removeFromLeft (110));
     oscillatorsTab.setBounds (tabs.removeFromLeft (110));
+    filtersTab.setBounds (tabs.removeFromLeft (110));
     effectsTab.setBounds (tabs.removeFromLeft (110));
     modulationTab.setBounds (tabs);
 
     playPage.setBounds (area);
     oscillatorsPage.setBounds (area);
+    filtersPage.setBounds (area);
     effectsPage.setBounds (area);
     modulationPage.setBounds (area);
 }

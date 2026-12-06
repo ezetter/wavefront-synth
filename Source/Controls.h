@@ -9,6 +9,9 @@ namespace Look
 {
     /** The LFOs' colour and the envelopes', for them and for what they move. */
     juce::Colour sourceColour (int source);
+
+    /** Each filter's colour, numbered from 0. */
+    juce::Colour filterColour (int filter);
 }
 
 /** A parameter's dial, in the app's style: a dark disc with a dim track around it, the value lit along the track in

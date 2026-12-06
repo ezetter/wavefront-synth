@@ -541,23 +541,44 @@ private:
         auto& engine = page.processor.modulation;
         juce::PopupMenu menu;
 
+        const auto addTarget = [&] (juce::PopupMenu& to, int target, juce::String name)
+        {
+            const auto assignment = engine.getAssignment (target);
+
+            if (assignment.isActive() && assignment.source != source)
+                name << "  (" << assignment.getShortName() << ")";
+
+            to.addItem (target + 1, name, true, assignment.source == source);
+            return assignment.source == source;
+        };
+
         const auto group = [&] (const juce::String& heading, std::initializer_list<int> targets)
         {
             menu.addSectionHeader (heading);
 
             for (const auto target : targets)
-            {
-                const auto assignment = engine.getAssignment (target);
-                auto name = getTargetName (target);
-
-                if (assignment.isActive() && assignment.source != source)
-                    name << "  (" << assignment.getShortName() << ")";
-
-                menu.addItem (target + 1, name, true, assignment.source == source);
-            }
+                addTarget (menu, target, getTargetName (target));
         };
 
         group ("Oscillators", { Modulation::position1, Modulation::position2, Modulation::level1, Modulation::level2, Modulation::volume });
+
+        // The filters' controls, a submenu for each filter, ticked where this moves one.
+        menu.addSectionHeader ("Filters");
+        for (int f = 0; f < Modulation::numFilters; ++f)
+        {
+            juce::PopupMenu controls;
+            auto movesOne = false;
+
+            for (int c = 0; c < Modulation::numFilterControls; ++c)
+            {
+                const auto target = Modulation::filterTarget (f, c);
+                movesOne |= addTarget (controls, target, getTargetName (target).fromFirstOccurrenceOf (" ", false, false)
+                                                                               .fromFirstOccurrenceOf (" ", false, false));
+            }
+
+            menu.addSubMenu ("Filter " + juce::String (f + 1), controls, true, nullptr, movesOne);
+        }
+
         group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2 });
         group ("Delay", { delayTime, delayDivision, delayFeedback, delayMix1, delayMix2 });
         group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2 });

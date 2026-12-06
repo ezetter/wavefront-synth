@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "EffectsPage.h"
+#include "FiltersPage.h"
 #include "ModulationPage.h"
 #include "OscillatorsPage.h"
 #include "WaveViewport.h"
@@ -34,13 +35,14 @@ public:
     void resized() override;
 
 private:
-    enum Page { play, oscillators, effects, modulation };
+    enum Page { play, oscillators, filters, effects, modulation };
     void showPage (Page);
 
     juce::LookAndFeel_V4 lookAndFeel;
     PlayPage playPage;
     OscillatorsPage oscillatorsPage;
+    FiltersPage filtersPage;
     EffectsPage effectsPage;
     ModulationPage modulationPage;
-    juce::TextButton playTab { "Play" }, oscillatorsTab { "Oscillators" }, effectsTab { "Effects" }, modulationTab { "Modulation" };
+    juce::TextButton playTab { "Play" }, oscillatorsTab { "Oscillators" }, filtersTab { "Filters" }, effectsTab { "Effects" }, modulationTab { "Modulation" };
 };

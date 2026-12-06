@@ -5,6 +5,7 @@
 
 #include "Chorus.h"
 #include "Delay.h"
+#include "FilterStage.h"
 #include "Modulation.h"
 #include "Reverb.h"
 #include "Wavetables.h"
@@ -22,6 +23,10 @@ namespace ParamIDs
     inline constexpr auto volume = "volume";
     inline constexpr auto granularity1 = "granularity1";
     inline constexpr auto granularity2 = "granularity2";
+
+    /** A filter's parameters, numbered from 0: what's "On", "Type", "Cutoff", "Resonance", "Width", "Q", "Depth",
+        "Osc1" and "Osc2" (whether each oscillator goes through it). */
+    inline juce::String filter (int filter, const char* what)     { return "filter" + juce::String (filter + 1) + what; }
 
     // The effects, which run in a chain, chorus, then delay, then reverb, each switched off to begin with. Each
     // oscillator goes through its own chain, so each effect has a mix for each oscillator.
@@ -93,6 +98,17 @@ struct BlockControls
     const Wavetables::Table* table1 = nullptr;
     const Wavetables::Table* table2 = nullptr;
     std::array<int, 2> granularity { Granularity::smooth, Granularity::smooth };
+
+    /** Each filter: whether it's on, its type, and whether each oscillator goes through it. Its cutoff and the rest
+        are among the targets, which each note works out for itself. */
+    struct Filter
+    {
+        bool on = false;
+        FilterType type = FilterType::lowPass;
+        std::array<bool, 2> sends { true, true };
+    };
+
+    std::array<Filter, Modulation::numFilters> filters {};
 };
 
 class WavefrontsProcessor final : public juce::AudioProcessor
@@ -137,6 +153,13 @@ public:
     /** Where an oscillator (0 or 1) is playing in its table, from 0 to 1: its moved position, snapped to a frame when
         its granularity isn't smooth. */
     float getPlayedPosition (int osc) const;
+
+    /** A filter's settings, numbered from 0, as the newest note has them at the end of the last block played: as
+        they're set, moved by anything on them. And whether each oscillator goes through it. */
+    FilterStage::Settings getShownFilter (int filter) const;
+    std::array<bool, 2> getFilterSends (int filter) const;
+
+    double getPreparedSampleRate() const noexcept           { return preparedSampleRate; }
 
     /** Puts both positions back where they start, as if nothing had moved them, and starts every LFO over from the
         beginning of its wave. */
@@ -218,6 +241,13 @@ private:
     std::atomic<float>* level2Param = nullptr;
     std::atomic<float>* volumeParam = nullptr;
     std::atomic<float>* granularityParam[2] {};
+
+    struct FilterParams
+    {
+        std::atomic<float>* on, * type, * sends[2];
+    };
+
+    std::array<FilterParams, Modulation::numFilters> filterParams {};
 
     // In a saved sound, alongside the parameters: the curves of the drawn tables it plays.
     inline static const juce::Identifier drawnTablesType { "DrawnTables" };

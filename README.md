@@ -4,7 +4,7 @@ A two-oscillator wavetable synthesizer, built with [JUCE](https://juce.com), tha
 
 ## Playing it
 
-Wavefronts has four screens, switched with the **Play**, **Oscillators**, **Effects** and **Modulation** tabs at the top.
+Wavefronts has five screens, switched with the **Play**, **Oscillators**, **Filters**, **Effects** and **Modulation** tabs at the top.
 
 ### Play
 
@@ -47,6 +47,29 @@ Play notes with:
 - **Osc 1 Granularity, Osc 2 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
 - **Volume:** sets the output level.
 
+### Filters
+
+Five filters, of the kinds EZ Synth has, sit along the bottom of the screen. Each one plays on every note, before the levels and effects. A filter that's on cuts the sound in turn after the one before it, so several together shape it further.
+
+- **On** switches a filter in. It starts switched off, and an off filter shows faintly but keeps its settings.
+- **Type** is the row of four pictures, each showing what its type lets through, low frequencies at the left:
+  - **Low pass** lets the lows through and cuts above its **Cutoff**. **Resonance** lifts the frequencies around the cutoff, from none to a ringing peak.
+  - **Mid pass** lets a band through around its **Cutoff**. **Width** sets how wide the band is, in octaves.
+  - **High pass** lets the highs through and cuts below its **Cutoff**, with **Resonance** as for a low pass.
+  - **Notch** cuts a band around its **Cutoff** and lets everything else through. **Q** sets how narrow the band is, and **Depth** how deeply it cuts, up to 60 dB.
+- **Osc 1** and **Osc 2**, under *Through it*, choose which oscillators go through the filter. Turn one off to keep that oscillator out of the filter.
+
+Only the dials a filter's type uses show. Each filter cuts at 12 dB an octave.
+
+The graph above the filters shows what they do together: how loud each frequency comes through all the filters that are on. Frequency runs from 20 Hz at the left to 20 kHz at the right, and loudness from +24 dB down to −48 dB.
+
+- Each filter's own response shows faintly in its colour, with its number on the curve at its cutoff.
+- Where the curve falls 3 dB below the unfiltered level (the filters' cutoff, all together), it's marked with a dashed line and the frequency.
+- If the two oscillators go through different filters, each gets its own curve, in that oscillator's colour.
+- When an LFO, envelope, velocity or MIDI controller moves a filter's dials, the curve moves with them. It follows the newest note, or the controls alone between notes.
+
+The filters' dials can be moved from the Modulation screen like any others: right-click a filter's dial to open its editor, or use **Move a control...** at the foot of a panel's list, which has a **Filters** section with a submenu for each filter.
+
 ### Effects
 
 The sound goes through three effects in turn: chorus, then delay, then reverb. Each oscillator goes through its own chain of them, so you can, say, keep oscillator 1 dry while oscillator 2 sits deep in the reverb. Each has an **On** switch; an effect that's switched off shows faintly, and its settings are kept for when it's switched back on.
@@ -61,7 +84,7 @@ Drag a dial up and down to turn it, and double-click it to reset it.
 
 ### Modulation
 
-Five LFOs, five envelopes, how hard each note's played (its velocity) and the controls on a MIDI controller can move the synth's controls: every dial on the Oscillators and Effects screens, and each oscillator's position through its table. Their settings follow EZ Wavetable's, and giving them something to move follows EZ Synth.
+Five LFOs, five envelopes, how hard each note's played (its velocity) and the controls on a MIDI controller can move the synth's controls: every dial on the Oscillators, Filters and Effects screens, and each oscillator's position through its table. Their settings follow EZ Wavetable's, and giving them something to move follows EZ Synth.
 
 The screen has a card for each across the top, LFO 1 to 5, Env 1 to 5, then Velocity and MIDI, each with a small live picture and how many controls it moves. Click a card to open its panel below, with a large picture (a dot shows where it's got to), its settings, and the list of what it moves.
 
@@ -138,18 +161,20 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | File | What it does |
 | --- | --- |
 | `Source/Wavetables.*` | Defines the 83 built-in tables and their categories, makes their band-limited frames, and makes, keeps and loads the drawn ones |
-| `Source/PluginProcessor.*` | The parameters, the voices (16 at once), the levels and an effects chain for each oscillator |
+| `Source/PluginProcessor.*` | The parameters, the voices (16 at once, each with its own five filters), the levels and an effects chain for each oscillator |
 | `Source/Chorus.*`, `Source/Delay.*`, `Source/Reverb.*` | The effects, from EZ Synth |
 | `Source/PluginEditor.*` | The window, the tabs and the Play screen's layout |
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
 | `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles, level dials and granularity sliders |
 | `Source/TableDrawer.*` | The drawer for drawing a new table |
+| `Source/FilterStage.*` | A filter (low pass, mid pass, high pass or notch), from EZ Synth, and how much it lets through at each frequency, for drawing it |
+| `Source/FiltersPage.*` | The Filters screen: the five filters' panels and the graph of what they do together |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
 | `Source/Controls.*` | The glowing dials and switches the screens share; a dial shows what moves it |
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -163,6 +188,13 @@ All of these can be automated from a host:
 | Osc 1 Level, Osc 2 Level | 0 – 100% |
 | Volume | 0 – 100% |
 | Osc 1 Granularity, Osc 2 Granularity | 8 – 128 steps, or Smooth |
+| Filter 1–5 On, Osc 1, Osc 2 | on or off |
+| Filter 1–5 Type | Low pass, Mid pass, High pass, Notch |
+| Filter 1–5 Cutoff | 20 Hz – 20 kHz |
+| Filter 1–5 Resonance | 0 – 100% |
+| Filter 1–5 Width | 0.2 – 6 octaves |
+| Filter 1–5 Q | 0.5 – 20 |
+| Filter 1–5 Depth | 0 – 60 dB |
 | Chorus On | on or off |
 | Chorus Rate | 0.05 – 10 Hz |
 | Chorus Depth | 0 – 100% |

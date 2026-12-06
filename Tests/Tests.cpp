@@ -1,6 +1,7 @@
 // Checks the wavetables and the synth's output without opening a window. Run it after building:
 //     build/WavefrontsTests
 
+#include "../Source/FiltersPage.h"
 #include "../Source/PluginProcessor.h"
 #include "../Source/TableDrawer.h"
 #include "../Source/Wavetables.h"
@@ -689,6 +690,107 @@ namespace
 
         std::cout << "Modulation: checked\n";
     }
+
+    /** The filters' responses, as the Filters screen draws them, and a filter's effect on a note. */
+    void checkFilters()
+    {
+        const auto near = [] (float a, float b, float tolerance) { return std::abs (a - b) <= tolerance; };
+        constexpr double rate = 48000.0;
+
+        FilterStage::Settings low;
+        low.on = true;
+        low.type = FilterType::lowPass;
+        low.cutoff = 1000.0f;
+        low.resonance = 0.0f;
+        check (near (FilterStage::responseAt (low, 1000.0f, rate), 0.7071f, 0.02f),
+               "a low pass without resonance isn't 3 dB down at its cutoff: " + juce::String (FilterStage::responseAt (low, 1000.0f, rate)));
+        check (near (FilterStage::responseAt (low, 50.0f, rate), 1.0f, 0.02f), "a low pass cuts low frequencies");
+        check (FilterStage::responseAt (low, 10000.0f, rate) < 0.02f, "a low pass lets high frequencies through");
+
+        auto high = low;
+        high.type = FilterType::highPass;
+        check (FilterStage::responseAt (high, 100.0f, rate) < 0.02f, "a high pass lets low frequencies through");
+        check (near (FilterStage::responseAt (high, 15000.0f, rate), 1.0f, 0.05f), "a high pass cuts high frequencies");
+
+        auto notch = low;
+        notch.type = FilterType::notch;
+        notch.depth = 40.0f;
+        check (near (juce::Decibels::gainToDecibels (FilterStage::responseAt (notch, 1000.0f, rate)), -40.0f, 1.0f),
+               "a 40 dB notch isn't 40 dB deep at its cutoff");
+        check (near (FilterStage::responseAt (notch, 100.0f, rate), 1.0f, 0.05f), "a notch cuts far from its cutoff");
+
+        // Together: a high pass at 200 Hz and a low pass at 5 kHz let the middle through and cut both ends.
+        auto band = high;
+        band.cutoff = 200.0f;
+        auto top = low;
+        top.cutoff = 5000.0f;
+        const std::vector<FilterStage::Settings> both { band, top };
+        check (near (FiltersPage::responseAt (both, 1000.0f, rate), 1.0f, 0.05f), "two filters together cut the middle");
+        check (FiltersPage::responseAt (both, 30.0f, rate) < 0.05f && FiltersPage::responseAt (both, 18000.0f, rate) < 0.1f,
+               "two filters together don't cut both ends");
+        auto off = top;
+        off.on = false;
+        check (near (FiltersPage::responseAt ({ band, off }, 10000.0f, rate), 1.0f, 0.05f), "a filter that's off still cuts");
+
+        // A low pass on a note: quieter than without it, unless neither oscillator goes through it.
+        const auto play = [] (bool on, bool sends, float* cutoffShown)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (rate, 512);
+            processor.setParameterValue (ParamIDs::filter (0, "On"), on ? 1.0f : 0.0f);
+            processor.setParameterValue (ParamIDs::filter (0, "Type"), 0.0f);
+            processor.setParameterValue (ParamIDs::filter (0, "Cutoff"), 150.0f);
+            processor.setParameterValue (ParamIDs::filter (0, "Osc1"), sends ? 1.0f : 0.0f);
+            processor.setParameterValue (ParamIDs::filter (0, "Osc2"), sends ? 1.0f : 0.0f);
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 72, 0.8f), 0);
+            double sum = 0.0;
+
+            for (int block = 0; block < 40; ++block)
+            {
+                processor.processBlock (buffer, midi);
+                midi.clear();
+                if (block >= 10)
+                    sum += rms (buffer.getReadPointer (0), 512);
+                juce::Thread::sleep (2);
+            }
+
+            if (cutoffShown != nullptr)
+                *cutoffShown = processor.getShownFilter (0).cutoff;
+            return (float) sum;
+        };
+
+        float shownCutoff = 0.0f;
+        const auto plain = play (false, true, nullptr), filtered = play (true, true, &shownCutoff), bypassed = play (true, false, nullptr);
+        check (filtered < plain * 0.5f, "a low pass at 150 Hz hardly quietens a C5: " + juce::String (filtered / plain));
+        check (near (bypassed, plain, plain * 0.02f), "a filter neither oscillator goes through changes the sound");
+        check (near (shownCutoff, 150.0f, 1.0f), "the screen is shown a cutoff of " + juce::String (shownCutoff));
+        // An LFO on a cutoff moves the cutoff the screen shows, with or without a note.
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (rate, 512);
+            processor.setParameterValue (ParamIDs::filter (0, "On"), 1.0f);
+            processor.modulation.setAssignment (Modulation::filterTarget (0, Modulation::cutoffControl), { 1, 1.0f, 0.0f, false });
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            float lowest = 1.0e6f, highest = 0.0f;
+
+            for (int block = 0; block < 60; ++block)
+            {
+                processor.processBlock (buffer, midi);
+                const auto cutoff = processor.getShownFilter (0).cutoff;
+                lowest = juce::jmin (lowest, cutoff);
+                highest = juce::jmax (highest, cutoff);
+            }
+
+            check (highest > lowest * 4.0f, "an LFO on a cutoff hardly moves the cutoff shown: " + juce::String (lowest) + " to " + juce::String (highest));
+        }
+
+        std::cout << "Filters: a 150 Hz low pass leaves " << filtered / plain << " of a C5\n";
+    }
 }
 
 int main()
@@ -707,6 +809,7 @@ int main()
     checkTables();
     checkCustom (customFile.getFile());
     checkPointLines();
+    checkFilters();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");
     return failures == 0 ? 0 : 1;

@@ -26,6 +26,25 @@ namespace
         return juce::String (seconds, seconds < 10.0f ? 2 : 1) + " s";
     }
 
+    juce::String formatFrequency (float hertz)
+    {
+        return hertz < 1000.0f ? juce::String (juce::roundToInt (hertz)) + " Hz"
+                               : juce::String (hertz / 1000.0f, hertz < 10000.0f ? 2 : 1) + " kHz";
+    }
+
+    /** A filter's settings from its targets' places along their travels, from 0 to 1. */
+    template <typename PlaceOf>
+    FilterStage::Settings filterSettings (const BlockControls::Filter& filter, const PlaceOf& placeOf, int f)
+    {
+        using namespace Modulation;
+        return { filter.on, filter.type,
+                 FilterStage::positionToCutoff (placeOf (filterTarget (f, cutoffControl))),
+                 placeOf (filterTarget (f, resonanceControl)),
+                 FilterStage::widthRange().convertFrom0to1 (placeOf (filterTarget (f, widthControl))),
+                 FilterStage::qRange().convertFrom0to1 (placeOf (filterTarget (f, qControl))),
+                 FilterStage::depthRange().convertFrom0to1 (placeOf (filterTarget (f, depthControl))) };
+    }
+
     struct Sound final : public juce::SynthesiserSound
     {
         bool appliesToNote (int) override       { return true; }
@@ -61,6 +80,14 @@ namespace
 
             for (auto& own : envelopes)
                 own.start (true);
+
+            // The note's filters start afresh, set as they are at its first sample.
+            for (auto& stage : filters)
+                stage.prepare (getSampleRate(), {});
+            for (auto& pair : memories)
+                pair = {};
+            filtersStarting = true;
+            untilFilterUpdate = 0;
         }
 
         void stopNote (float, bool allowTailOff) override
@@ -125,9 +152,43 @@ namespace
                     lastLevel = envelope.getNextSample();
                 }
 
+                // This note's filters, moved by its own envelopes, follow their controls every few samples, and
+                // glide between.
+                if (--untilFilterUpdate <= 0)
+                {
+                    untilFilterUpdate = filterUpdateInterval;
+
+                    for (int f = 0; f < Modulation::numFilters; ++f)
+                    {
+                        const auto& filter = controls.filters[(size_t) f];
+                        auto& stage = filters[(size_t) f];
+
+                        if (filtersStarting)
+                            stage.jumpTo (filterSettings (filter, valueOf, f));
+                        else if (filter.on || stage.isActive())
+                            stage.setTargets (filterSettings (filter, valueOf, f));
+                    }
+
+                    filtersStarting = false;
+                }
+
+                auto rawA = read (table1, Granularity::snap (valueOf (Modulation::position1), controls.granularity[0]));
+                auto rawB = read (table2, Granularity::snap (valueOf (Modulation::position2), controls.granularity[1]));
+
+                for (size_t f = 0; f < filters.size(); ++f)
+                {
+                    if (! filters[f].isActive())
+                        continue;
+
+                    const auto step = filters[f].advance();
+                    const auto& sends = controls.filters[f].sends;
+                    rawA = filters[f].filter (rawA, memories[f][0], step, sends[0] ? 1.0f : 0.0f);
+                    rawB = filters[f].filter (rawB, memories[f][1], step, sends[1] ? 1.0f : 0.0f);
+                }
+
                 const auto shape = releasing ? heldLevel : lastLevel;
-                const auto a = read (table1, Granularity::snap (valueOf (Modulation::position1), controls.granularity[0])) * valueOf (Modulation::level1) * loudness * shape * fades[0];
-                const auto b = read (table2, Granularity::snap (valueOf (Modulation::position2), controls.granularity[1])) * valueOf (Modulation::level2) * loudness * shape * fades[1];
+                const auto a = rawA * valueOf (Modulation::level1) * loudness * shape * fades[0];
+                const auto b = rawB * valueOf (Modulation::level2) * loudness * shape * fades[1];
 
                 channels[0][i] += a;
                 channels[1][i] += a;
@@ -177,6 +238,14 @@ namespace
         const BlockControls& controls;
         juce::ADSR envelope;
         std::array<Modulation::EnvelopeState, Modulation::numEnvelopes> envelopes;
+
+        // The note's own filters, and what each remembers of each oscillator's sound.
+        static constexpr int filterUpdateInterval = 16;     // samples
+        std::array<FilterStage, Modulation::numFilters> filters;
+        std::array<std::array<FilterStage::Memory, 2>, Modulation::numFilters> memories {};
+        bool filtersStarting = true;
+        int untilFilterUpdate = 0;
+
         bool releasing = false;
         float lastLevel = 0.0f, heldLevel = 0.0f;
         std::array<float, 2> fades { 1.0f, 1.0f };
@@ -206,6 +275,12 @@ WavefrontsProcessor::WavefrontsProcessor()
     level1Param = parameters.getRawParameterValue (ParamIDs::level1);
     level2Param = parameters.getRawParameterValue (ParamIDs::level2);
     volumeParam = parameters.getRawParameterValue (ParamIDs::volume);
+    for (int f = 0; f < Modulation::numFilters; ++f)
+        filterParams[(size_t) f] = { parameters.getRawParameterValue (ParamIDs::filter (f, "On")),
+                                     parameters.getRawParameterValue (ParamIDs::filter (f, "Type")),
+                                     { parameters.getRawParameterValue (ParamIDs::filter (f, "Osc1")),
+                                       parameters.getRawParameterValue (ParamIDs::filter (f, "Osc2")) } };
+
     granularityParam[0] = parameters.getRawParameterValue (ParamIDs::granularity1);
     granularityParam[1] = parameters.getRawParameterValue (ParamIDs::granularity2);
 
@@ -256,6 +331,51 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level1, 1 }, "Osc 1 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level2, 1 }, "Osc 2 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::volume, 1 }, "Volume", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
+
+    // The filters, as EZ Synth has them, each switched off to begin with: a low pass, a high pass, a mid pass, a notch
+    // and another low pass, at cutoffs that change the sound clearly once they're switched on.
+    {
+        juce::StringArray typeNames;
+        for (const auto type : allFilterTypes)
+            typeNames.add (FilterStage::getName (type));
+
+        const std::array<std::pair<FilterType, float>, Modulation::numFilters> defaults { {
+            { FilterType::lowPass, 1000.0f }, { FilterType::highPass, 250.0f }, { FilterType::midPass, 800.0f },
+            { FilterType::notch, 1500.0f }, { FilterType::lowPass, 5000.0f } } };
+
+        // Cutoffs are spread evenly by octave, as pitch is heard.
+        const NormalisableRange<float> cutoffRange (FilterStage::lowestCutoff, FilterStage::highestCutoff,
+                                                    [] (float, float, float position) { return FilterStage::positionToCutoff (position); },
+                                                    [] (float, float, float hertz) { return FilterStage::cutoffToPosition (hertz); });
+
+        for (int f = 0; f < Modulation::numFilters; ++f)
+        {
+            const auto name = "Filter " + String (f + 1);
+            const auto id = [f] (const char* what) { return ParameterID { ParamIDs::filter (f, what), 1 }; };
+
+            layout.add (std::make_unique<AudioParameterBool> (id ("On"), name + " On", false));
+            layout.add (std::make_unique<AudioParameterChoice> (id ("Type"), name + " Type", typeNames, (int) defaults[(size_t) f].first));
+            layout.add (std::make_unique<AudioParameterFloat> (id ("Cutoff"), name + " Cutoff", cutoffRange, defaults[(size_t) f].second,
+                AudioParameterFloatAttributes()
+                    .withStringFromValueFunction ([] (float hertz, int) { return formatFrequency (hertz); })
+                    .withValueFromStringFunction ([] (const String& text) { return number (text) * (text.containsIgnoreCase ("k") ? 1000.0f : 1.0f); })));
+            layout.add (std::make_unique<AudioParameterFloat> (id ("Resonance"), name + " Resonance", NormalisableRange<float> (0.0f, 1.0f), 0.0f, asPercentage()));
+            layout.add (std::make_unique<AudioParameterFloat> (id ("Width"), name + " Width", FilterStage::widthRange(), 2.0f,
+                AudioParameterFloatAttributes()
+                    .withStringFromValueFunction ([] (float octaves, int) { return String (octaves, 1) + " oct"; })
+                    .withValueFromStringFunction ([] (const String& text) { return number (text); })));
+            layout.add (std::make_unique<AudioParameterFloat> (id ("Q"), name + " Q", FilterStage::qRange(), 2.0f,
+                AudioParameterFloatAttributes()
+                    .withStringFromValueFunction ([] (float q, int) { return String (q, q < 10.0f ? 1 : 0); })
+                    .withValueFromStringFunction ([] (const String& text) { return number (text); })));
+            layout.add (std::make_unique<AudioParameterFloat> (id ("Depth"), name + " Depth", FilterStage::depthRange(), 60.0f,
+                AudioParameterFloatAttributes()
+                    .withStringFromValueFunction ([] (float decibels, int) { return String (roundToInt (decibels)) + " dB"; })
+                    .withValueFromStringFunction ([] (const String& text) { return number (text); })));
+            layout.add (std::make_unique<AudioParameterBool> (id ("Osc1"), name + " Osc 1", true));
+            layout.add (std::make_unique<AudioParameterBool> (id ("Osc2"), name + " Osc 2", true));
+        }
+    }
 
     // Smooth is the top of each granularity's range, past 128 steps.
     for (const auto osc : { 0, 1 })
@@ -420,6 +540,14 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     controls.table2 = playing2;
     for (const auto osc : { 0, 1 })
         controls.granularity[(size_t) osc] = (int) granularityParam[osc]->load();
+
+    for (int f = 0; f < numFilters; ++f)
+    {
+        const auto& params = filterParams[(size_t) f];
+        controls.filters[(size_t) f] = { params.on->load() >= 0.5f,
+                                         (FilterType) juce::jlimit (0, (int) allFilterTypes.size() - 1, juce::roundToInt (params.type->load())),
+                                         { params.sends[0]->load() >= 0.5f, params.sends[1]->load() >= 0.5f } };
+    }
     position1.setTargetValue (position1Param->load());
     position2.setTargetValue (position2Param->load());
     level1.setTargetValue (level1Param->load());
@@ -429,7 +557,8 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     // Where each of the notes' own controls is set (the positions by the pad, say), and how far an LFO or MIDI
     // controller moves it: the two add, so moving across the pad with an LFO speeds the wavefront up, and against it
     // slows it, or turns it back. An envelope or velocity on one is left to each note to work out.
-    std::array<juce::SmoothedValue<float>*, numVoiceTargets> setValues { &position1, &position2, &level1, &level2, &volume };
+    // The filters' controls, as places along their travels, aren't smoothed here, as each note's filters glide.
+    std::array<juce::SmoothedValue<float>*, 5> setValues { &position1, &position2, &level1, &level2, &volume };
 
     for (int t = 0; t < numVoiceTargets; ++t)
     {
@@ -438,10 +567,11 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         control.byVelocity = modulation.isMovedByVelocity (t);
         control.scale = modulation.getScale (t);
         const auto shared = modulation.isMoved (t) && control.envelope < 0 && ! control.byVelocity;
+        const auto place = isFilterTarget (t) ? targetParameters[(size_t) t]->convertTo0to1 (targetValues[(size_t) t]->load()) : 0.0f;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            control.setTo[(size_t) i] = setValues[(size_t) t]->getNextValue();
+            control.setTo[(size_t) i] = isFilterTarget (t) ? place : setValues[(size_t) t]->getNextValue();
             control.sharedOffset[(size_t) i] = shared ? modulation.getOffset (t, i) : 0.0f;
         }
     }
@@ -527,6 +657,20 @@ float WavefrontsProcessor::valueOf (int target) const
     // Moved along the control's travel, as its dial turns, so a rate or a time moves evenly through its range.
     const auto* parameter = targetParameters[(size_t) target];
     return parameter->convertFrom0to1 (Modulation::applyOffset (target, parameter->convertTo0to1 (value), modulation.getOffsetAtEnd (target)));
+}
+
+FilterStage::Settings WavefrontsProcessor::getShownFilter (int f) const
+{
+    const auto& params = filterParams[(size_t) f];
+    const BlockControls::Filter filter { params.on->load() >= 0.5f,
+                                         (FilterType) juce::jlimit (0, (int) allFilterTypes.size() - 1, juce::roundToInt (params.type->load())) };
+    return filterSettings (filter, [this] (int target) { return getMovedPosition (target); }, f);
+}
+
+std::array<bool, 2> WavefrontsProcessor::getFilterSends (int f) const
+{
+    const auto& params = filterParams[(size_t) f];
+    return { params.sends[0]->load() >= 0.5f, params.sends[1]->load() >= 0.5f };
 }
 
 void WavefrontsProcessor::resetPositions()

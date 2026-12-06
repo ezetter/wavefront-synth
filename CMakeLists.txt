@@ -45,6 +45,8 @@ target_sources(Wavefronts
         Source/Controls.cpp
         Source/Chorus.cpp
         Source/Delay.cpp
+        Source/FilterStage.cpp
+        Source/FiltersPage.cpp
         Source/Reverb.cpp
         Source/Modulation.cpp
         Source/ModulationEditor.cpp

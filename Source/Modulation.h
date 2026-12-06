@@ -51,6 +51,11 @@ namespace Modulation
     enum Target
     {
         position1, position2, level1, level2, volume,
+        filter1Cutoff, filter1Resonance, filter1Width, filter1Q, filter1Depth,
+        filter2Cutoff, filter2Resonance, filter2Width, filter2Q, filter2Depth,
+        filter3Cutoff, filter3Resonance, filter3Width, filter3Q, filter3Depth,
+        filter4Cutoff, filter4Resonance, filter4Width, filter4Q, filter4Depth,
+        filter5Cutoff, filter5Resonance, filter5Width, filter5Q, filter5Depth,
         chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2,
         delayTime, delayDivision, delayFeedback, delayMix1, delayMix2,
         reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2,
@@ -83,9 +88,15 @@ namespace Modulation
         return folded > 1.0f ? 2.0f - folded : folded;
     }
 
-    /** The targets each note has its own of, which a note's own envelopes move: the positions, the levels and the
-        volume, the first five targets. */
-    inline constexpr int numVoiceTargets = 5;
+    /** The filters' controls, as targets: each filter's five, in order. */
+    inline constexpr int numFilters = 5;
+    enum FilterControl { cutoffControl, resonanceControl, widthControl, qControl, depthControl, numFilterControls };
+    constexpr int filterTarget (int filter, int control) noexcept   { return filter1Cutoff + filter * numFilterControls + control; }
+    constexpr bool isFilterTarget (int target) noexcept             { return target >= filter1Cutoff && target <= filter5Depth; }
+
+    /** The targets each note has its own of, which a note's own envelopes move: the positions, the levels, the
+        volume and the filters' controls, the first thirty targets. */
+    inline constexpr int numVoiceTargets = filter5Depth + 1;
     constexpr bool isVoiceTarget (int target) noexcept      { return target >= 0 && target < numVoiceTargets; }
 
     /** Whether a target sets how loud a note is: an oscillator's level, or the volume. */
