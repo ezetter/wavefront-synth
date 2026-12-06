@@ -78,14 +78,14 @@ namespace Granularity
 struct BlockControls
 {
     /** One of the controls each note has its own of (Modulation's voice targets): where it's set, sample by sample,
-        how far something every note shares moves it (an LFO or a MIDI controller), and whether an envelope or
-        velocity moves it instead, which each note works out for itself. */
+        how far what every note shares moves it (an LFO and a MIDI controller), and whether an envelope and
+        velocity move it too, and by how much, which each note works out for itself. */
     struct VoiceTarget
     {
         std::vector<float> setTo, sharedOffset;
         int envelope = -1;
         bool byVelocity = false;
-        float scale = 0.0f;
+        float envelopeScale = 0.0f, velocityScale = 0.0f;
     };
 
     std::array<VoiceTarget, Modulation::numVoiceTargets> targets;

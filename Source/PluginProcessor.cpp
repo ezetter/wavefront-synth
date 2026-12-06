@@ -124,8 +124,8 @@ namespace
 
             for (int i = startSample; i < startSample + numSamples; ++i)
             {
-                // This note's envelopes, then its positions, levels and volume, each moved by its LFO or by this
-                // note's envelope.
+                // This note's envelopes, then its positions, levels and volume, each moved by what every note shares
+                // (an LFO, a MIDI controller), and by this note's own envelope and velocity, all added up.
                 for (size_t e = 0; e < envelopes.size(); ++e)
                     envelopes[e].tick (controls.envelopes[e]);
 
@@ -134,9 +134,9 @@ namespace
                     const auto& control = controls.targets[(size_t) target];
                     auto offset = control.sharedOffset[(size_t) i];
                     if (control.envelope >= 0)
-                        offset += control.scale * envelopes[(size_t) control.envelope].level;
-                    else if (control.byVelocity)
-                        offset += control.scale * (gain - 1.0f);     // none for the hardest notes
+                        offset += control.envelopeScale * envelopes[(size_t) control.envelope].level;
+                    if (control.byVelocity)
+                        offset += control.velocityScale * (gain - 1.0f);     // none for the hardest notes
                     return Modulation::applyOffset (target, control.setTo[(size_t) i], offset);
                 };
 
@@ -577,8 +577,8 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     volume.setTargetValue (volumeParam->load());
 
     // Where each of the notes' own controls is set (the positions by the pad, say), and how far an LFO or MIDI
-    // controller moves it: the two add, so moving across the pad with an LFO speeds the wavefront up, and against it
-    // slows it, or turns it back. An envelope or velocity on one is left to each note to work out.
+    // controller moves it: they add, so moving across the pad with an LFO speeds the wavefront up, and against it
+    // slows it, or turns it back. An envelope or velocity on one is left to each note to work out, on top.
     // The filters' controls, as places along their travels, aren't smoothed here, as each note's filters glide.
     std::array<juce::SmoothedValue<float>*, 5> setValues { &position1, &position2, &level1, &level2, &volume };
 
@@ -586,15 +586,16 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     {
         auto& control = controls.targets[(size_t) t];
         control.envelope = modulation.getEnvelopeOf (t);
+        control.envelopeScale = modulation.getEnvelopeScale (t);
         control.byVelocity = modulation.isMovedByVelocity (t);
-        control.scale = modulation.getScale (t);
-        const auto shared = modulation.isMoved (t) && control.envelope < 0 && ! control.byVelocity;
+        control.velocityScale = modulation.getVelocityScale (t);
+        const auto shared = modulation.isMoved (t);
         const auto place = isFilterTarget (t) ? targetParameters[(size_t) t]->convertTo0to1 (targetValues[(size_t) t]->load()) : 0.0f;
 
         for (int i = 0; i < numSamples; ++i)
         {
             control.setTo[(size_t) i] = isFilterTarget (t) ? place : setValues[(size_t) t]->getNextValue();
-            control.sharedOffset[(size_t) i] = shared ? modulation.getOffset (t, i) : 0.0f;
+            control.sharedOffset[(size_t) i] = shared ? modulation.getCommonOffset (t, i) : 0.0f;
         }
     }
 
@@ -719,7 +720,7 @@ float WavefrontsProcessor::getMovedPosition (int target) const
     const auto* parameter = targetParameters[(size_t) target];
     const auto position = parameter->convertTo0to1 (targetValues[(size_t) target]->load());
 
-    if (! modulation.getAssignment (target).isActive())
+    if (! modulation.isModulated (target))
         return position;
 
     return Modulation::applyOffset (target, position, modulation.getOffsetAtEnd (target));

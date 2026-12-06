@@ -9,7 +9,9 @@
 
     Five LFOs and five envelopes, set as in EZ Wavetable, can each move any of the synth's controls (targets), as in
     EZ Synth: a control is moved by one of them at a time, by a range, either way (its polarity), and for an LFO, with
-    its wave shifted by a phase for that control alone.
+    its wave shifted by a phase for that control alone. Velocity and a MIDI controller can each move it as well, at
+    the same time, each with its own range and polarity: what they all move it by adds up. And an oscillator's position
+    is moved by the pointer on the Play screen's pad too (see PointerAssignment).
 
     An LFO runs once for the whole synth, all the time, and with Retrigger on, starts its wave again with each note
     played. An envelope runs separately for every note: it starts its attack as the note starts, and lets go into its
@@ -39,12 +41,20 @@ namespace Modulation
         from where it's set as it's turned up (or down, inverted). */
     inline constexpr int midiSource = numSources + 1;
 
-    /** The pointer on the Play screen's pad: up and down for oscillator 1's position, left and right for oscillator 2's.
-        It isn't one of the sources a control chooses from: each position has it as well as whatever else moves it, set
-        with its own range and polarity, or turned off (see PointerAssignment). */
-    inline constexpr int pointerSource = numSources + 2;
+    /** The sources with a card on the Modulation screen, which can move any control. */
+    inline constexpr int numAllSources = numSources + 2;
 
-    inline constexpr int numAllSources = numSources + 3;
+    /** The pointer on the Play screen's pad: up and down for oscillator 1's position, left and right for oscillator 2's.
+        It moves only the positions, each set in its own editor (see PointerAssignment). */
+    inline constexpr int pointerSource = numAllSources;
+
+    /** What can move a control at once, each in its own slot: an LFO or an envelope (one of the ten), velocity, and a
+        MIDI controller. */
+    enum Slot { motionSlot, velocitySlot, midiSlot, numSlots };
+    constexpr int slotOf (int source) noexcept
+    {
+        return source == velocitySource ? velocitySlot : source == midiSource ? midiSlot : motionSlot;
+    }
 
     /** "LFO 1" to "LFO 5", "Env 1" to "Env 5", "Velocity", "MIDI" or "Pointer". */
     juce::String getSourceName (int source);
@@ -108,6 +118,7 @@ namespace Modulation
         {
             return on == other.on && juce::exactlyEqual (range, other.range) && inverted == other.inverted;
         }
+        bool operator!= (const PointerAssignment& other) const noexcept   { return ! (*this == other); }
 
         /** Where the pointer, along the pad from 0 to 1 (up for oscillator 1, across for 2), sets the position. */
         float positionAt (float along) const noexcept
@@ -220,6 +231,32 @@ namespace Modulation
         juce::String getShortName() const;
     };
 
+    /** Everything moving a control, one assignment for each slot. */
+    struct Movers
+    {
+        std::array<Assignment, numSlots> slots;
+
+        bool any() const noexcept
+        {
+            return std::any_of (slots.begin(), slots.end(), [] (const Assignment& a) { return a.isActive(); });
+        }
+
+        bool operator== (const Movers& other) const noexcept    { return slots == other.slots; }
+        bool operator!= (const Movers& other) const noexcept    { return ! (*this == other); }
+
+        /** The one to show it in the colour of: the LFO or envelope, else the MIDI controller, else velocity; or -1. */
+        int leadingSource() const noexcept
+        {
+            for (const auto slot : { motionSlot, midiSlot, velocitySlot })
+                if (slots[(size_t) slot].isActive())
+                    return slots[(size_t) slot].source;
+            return -1;
+        }
+
+        /** What moves it, briefly, such as "LFO 2 + Vel + CC 1". */
+        juce::String getShortName() const;
+    };
+
     /** The LFOs and envelopes as they run. The audio thread runs them through each block, following the notes, and
         works out how far each control's moved, sample by sample. Assignments can be changed from any thread. */
     class Engine
@@ -246,14 +283,23 @@ namespace Modulation
             return moved[(size_t) target] ? offsets[(size_t) target][(size_t) sample] : 0.0f;
         }
 
+        /** How far the LFO and MIDI controller moving a target move it at a sample of the block just run: what every
+            note shares. getOffset() adds the newest note's envelope and velocity to it. */
+        float getCommonOffset (int target, int sample) const noexcept
+        {
+            return moved[(size_t) target] ? commonOffsets[(size_t) target][(size_t) sample] : 0.0f;
+        }
+
         /** The envelope moving a target in the block just run, numbered from 0, or -1 if none does (an LFO might),
             and how far it moves it at its peak, from -1 to 1. A note's own envelope moves a voice target; getOffset()
             gives the newest note's. */
         int getEnvelopeOf (int target) const noexcept           { return blockEnvelopes[(size_t) target]; }
+        float getEnvelopeScale (int target) const noexcept      { return blockEnvelopeScales[(size_t) target]; }
 
-        /** Whether velocity moves a target in the block just run: each note by its own, for a voice target. */
+        /** Whether velocity moves a target in the block just run (each note by its own, for a voice target), and how
+            far the softest note moves it, from -1 to 1. */
         bool isMovedByVelocity (int target) const noexcept      { return blockByVelocity[(size_t) target]; }
-        float getScale (int target) const noexcept              { return blockScales[(size_t) target]; }
+        float getVelocityScale (int target) const noexcept      { return blockVelocityScales[(size_t) target]; }
 
         /** How each envelope moves each sample through the block just run, for the notes' own envelopes. */
         const EnvelopeSteps& getEnvelopeSteps (int envelope) const noexcept   { return envelopeSteps[(size_t) envelope]; }
@@ -270,8 +316,14 @@ namespace Modulation
             steps, or a fast attack leaps. Even a 30 Hz LFO over the whole travel moves about a tenth of that. */
         int getJumps (int target) const noexcept                { return jumps[(size_t) target].load (std::memory_order_relaxed); }
 
-        Assignment getAssignment (int target) const noexcept;
+        /** What moves a target in one slot (inactive if nothing does), and everything moving it. */
+        Assignment getAssignment (int target, int slot) const noexcept;
+        Movers getMovers (int target) const noexcept;
+        bool isModulated (int target) const noexcept            { return getMovers (target).any(); }
+
+        /** Has a source move a target, in the source's slot: an LFO or envelope takes the place of any other. */
         void setAssignment (int target, const Assignment&);
+        void clearAssignment (int target, int slot);
 
         /** How the pointer moves an oscillator's position (0 or 1). */
         PointerAssignment getPointerAssignment (int osc) const noexcept;
@@ -293,11 +345,11 @@ namespace Modulation
         /** Counts changes to the assignments, so a screen showing them can tell when to look again. */
         int getVersion() const noexcept                         { return version.load(); }
 
-        /** The targets a source moves: for the pointer, the positions it's on for. */
+        /** The targets a source moves. */
         juce::Array<int> getTargetsOf (int source) const;
 
-        /** Links the next MIDI controller moved to a target, keeping its range and polarity; or with -1, stops
-            waiting for one. */
+        /** Links the next MIDI controller moved to a target, keeping its controller's range and polarity, and
+            anything else moving it; or with -1, stops waiting for one. */
         void learn (int target) noexcept                        { learning.store (target); ++version; }
         int getLearningTarget() const noexcept                  { return learning.load(); }
 
@@ -362,7 +414,7 @@ namespace Modulation
         double sampleRate = 44100.0;
         std::array<Lfo, numLfos> lfos;
         std::array<Envelope, numEnvelopes> envelopes;
-        std::array<SharedAssignment, numTargets> assignments;
+        std::array<std::array<SharedAssignment, numSlots>, numTargets> assignments;
 
         struct SharedPointerAssignment
         {
@@ -382,14 +434,14 @@ namespace Modulation
         std::array<float, numTargets> smoothedControllers {};  // each target's controller, smoothed so it never steps
         std::array<EnvelopeSteps, numEnvelopes> envelopeSteps {};
         std::array<int, numTargets> blockEnvelopes {};
-        std::array<float, numTargets> blockScales {};
+        std::array<float, numTargets> blockEnvelopeScales {}, blockVelocityScales {};
 
         // The block just run: each LFO's phase and cycle, and each source's value, at every sample.
         std::array<std::vector<float>, numLfos> lfoPhases;
         std::array<std::vector<juce::uint32>, numLfos> lfoCycles;
         std::array<std::vector<float>, numSources> sourceValues;
 
-        std::array<std::vector<float>, numTargets> offsets;
+        std::array<std::vector<float>, numTargets> offsets, commonOffsets;
         std::array<bool, numTargets> moved {};
         std::array<std::atomic<float>, numTargets> endOffsets {};
         std::array<std::atomic<int>, numTargets> jumps {};

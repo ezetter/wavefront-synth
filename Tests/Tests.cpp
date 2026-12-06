@@ -603,9 +603,9 @@ namespace
             loaded.modulation.setAssignment (level1, { 1, 0.5f, 0.0f, false });     // not in the saved sound, so it goes
             loaded.setStateInformation (state.getData(), (int) state.getSize());
 
-            check (loaded.modulation.getAssignment (position2) == assignment, "Osc 2 Position's envelope wasn't loaded");
-            check (loaded.modulation.getAssignment (delayMix2).source == 3, "Delay Osc 2 Mix's LFO wasn't loaded");
-            check (! loaded.modulation.getAssignment (level1).isActive(), "loading a sound left an LFO the sound doesn't have");
+            check (loaded.modulation.getAssignment (position2, motionSlot) == assignment, "Osc 2 Position's envelope wasn't loaded");
+            check (loaded.modulation.getAssignment (delayMix2, motionSlot).source == 3, "Delay Osc 2 Mix's LFO wasn't loaded");
+            check (! loaded.modulation.getAssignment (level1, motionSlot).isActive(), "loading a sound left an LFO the sound doesn't have");
 
             // Saving again doesn't keep the old list alongside the new one.
             juce::MemoryBlock again;
@@ -735,24 +735,98 @@ namespace
             check (first < 0.05f, "a controller jumped straight to " + juce::String (first) + " rather than gliding");
             check (std::abs (settled - 0.6f) < 0.001f, "CC 74 at the top moved Chorus Rate by " + juce::String (settled) + ", not its range");
 
-            processor.modulation.setAssignment (delayFeedback, { 0, 0.25f, 0.0f, true });   // LFO 1, which Learn replaces
+            // Learn links a controller alongside the LFO already moving it, keeping the controller's own range and polarity.
+            processor.modulation.setAssignment (delayFeedback, { 0, 0.7f, 0.0f, false });  // LFO 1, which stays
+            Assignment unlearned;
+            unlearned.source = midiSource;
+            unlearned.range = 0.25f;
+            unlearned.inverted = true;
+            unlearned.controller = 5;
+            processor.modulation.setAssignment (delayFeedback, unlearned);
             processor.modulation.learn (delayFeedback);
             juce::MidiBuffer moved;
             moved.addEvent (juce::MidiMessage::controllerEvent (1, 21, 64), 0);
             run (processor, 1, moved);
 
-            const auto learned = processor.modulation.getAssignment (delayFeedback);
+            const auto learned = processor.modulation.getAssignment (delayFeedback, midiSlot);
             check (learned.source == midiSource && learned.controller == 21, "Learn didn't link CC 21");
             check (juce::exactlyEqual (learned.range, 0.25f) && learned.inverted, "Learn lost the range or polarity");
+            check (processor.modulation.getAssignment (delayFeedback, motionSlot).source == 0, "Learn took the place of the LFO");
             check (processor.modulation.getLearningTarget() == -1, "Learn kept waiting after linking a controller");
-            check (processor.modulation.getAssignment (chorusRate).controller == 74, "Learn changed another control's controller");
+            check (processor.modulation.getAssignment (chorusRate, midiSlot).controller == 74, "Learn changed another control's controller");
 
             // Saved and loaded with the sound.
             juce::MemoryBlock state;
             processor.getStateInformation (state);
             WavefrontsProcessor loaded;
             loaded.setStateInformation (state.getData(), (int) state.getSize());
-            check (loaded.modulation.getAssignment (delayFeedback) == learned, "a learned controller wasn't loaded");
+            check (loaded.modulation.getAssignment (delayFeedback, midiSlot) == learned, "a learned controller wasn't loaded");
+        }
+
+        // An LFO or envelope, velocity and a MIDI controller can all move one control, adding up; another LFO or
+        // envelope takes the place of the first, but velocity and a controller don't.
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            auto& engine = processor.modulation;
+            Assignment byController;
+            byController.source = midiSource;
+            byController.range = 0.4f;
+            byController.controller = 1;
+
+            engine.setAssignment (reverbMix1, { envelopeSource (0), 0.3f, 0.0f, false });
+            engine.setAssignment (reverbMix1, { velocitySource, 0.5f, 0.0f, false });
+            engine.setAssignment (reverbMix1, byController);
+            check (engine.getMovers (reverbMix1).getShortName() == "Env 1 + Vel + CC 1", "a control didn't keep all three moving it");
+
+            engine.setAssignment (reverbMix1, { 2, 0.0f, 0.0f, false });    // LFO 3 at no range, in the envelope's place
+            check (engine.getAssignment (reverbMix1, motionSlot).source == 2 && engine.getAssignment (reverbMix1, velocitySlot).isActive()
+                       && engine.getAssignment (reverbMix1, midiSlot).isActive(), "an LFO took the place of velocity or the controller");
+            check (engine.getTargetsOf (velocitySource) == juce::Array<int> { reverbMix1 }, "velocity's list didn't show the control");
+
+            juce::MidiBuffer played;
+            played.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 64), 0);
+            played.addEvent (juce::MidiMessage::controllerEvent (1, 1, 127), 0);
+            run (processor, 1, played);
+            run (processor, 20);
+
+            const auto expected = 0.5f * (64.0f / 127.0f - 1.0f) + 0.4f;
+            const auto offset = engine.getOffsetAtEnd (reverbMix1);
+            check (std::abs (offset - expected) < 0.002f, "velocity and a controller together moved Reverb Osc 1 Mix by "
+                                                              + juce::String (offset) + ", not " + juce::String (expected));
+            check (std::abs (engine.getCommonOffset (reverbMix1, 511) - 0.4f) < 0.002f, "what every note shares included velocity");
+
+            engine.clearAssignment (reverbMix1, velocitySlot);
+            check (! engine.getAssignment (reverbMix1, velocitySlot).isActive() && engine.getAssignment (reverbMix1, midiSlot).isActive(),
+                   "taking velocity off took the controller too");
+
+            // Saved and loaded, all of them.
+            juce::MemoryBlock state;
+            processor.getStateInformation (state);
+            WavefrontsProcessor loaded;
+            loaded.setStateInformation (state.getData(), (int) state.getSize());
+            check (loaded.modulation.getMovers (reverbMix1) == engine.getMovers (reverbMix1), "a control's movers weren't all loaded");
+        }
+
+        // An envelope and velocity move a level together: the newest note, played softer, sits lower.
+        {
+            const auto levelAt = [] (juce::uint8 velocity)
+            {
+                WavefrontsProcessor processor;
+                processor.prepareToPlay (48000.0, 512);
+                processor.setParameterValue (ParamIDs::level1, 0.0f);
+                processor.modulation.setAssignment (level1, { envelopeSource (0), 1.0f, 0.0f, false });
+                processor.modulation.setAssignment (level1, { velocitySource, 0.5f, 0.0f, false });
+                juce::MidiBuffer on;
+                on.addEvent (juce::MidiMessage::noteOn (1, 60, velocity), 0);
+                run (processor, 1, on);
+                run (processor, 40);
+                return processor.getMovedPosition (level1);
+            };
+
+            const auto hard = levelAt (127), soft = levelAt (32);
+            check (hard > 0.5f && soft < hard - 0.2f, "an envelope and velocity didn't add on a note's level: hard "
+                                                          + juce::String (hard) + ", soft " + juce::String (soft));
         }
 
         // The pointer: on for both positions at 50% as it starts, following the pointer across the pad as it always
@@ -762,7 +836,6 @@ namespace
             auto& engine = processor.modulation;
             check (engine.getPointerAssignment (0) == PointerAssignment {} && engine.getPointerAssignment (1) == PointerAssignment {}
                        && engine.getPointerAssignment (0).on, "the pointer didn't start on both positions at 50%");
-            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position2 }, "the pointer's moves weren't both positions");
 
             for (const auto along : { 0.0f, 0.2f, 0.5f, 0.83f, 1.0f })
                 check (std::abs (PointerAssignment {}.positionAt (along) - along) < 1.0e-6f, "at 50% the pointer didn't follow the pad at " + juce::String (along));
@@ -774,17 +847,13 @@ namespace
             check (std::abs (PointerAssignment { true, 0.5f, true }.positionAt (0.2f) - 0.8f) < 1.0e-6f, "an inverted pointer didn't run the other way");
             check (std::abs (PointerAssignment { true, 0.0f, false }.positionAt (0.9f) - 0.5f) < 1.0e-6f, "at 0 the pointer didn't hold the middle");
 
-            // It isn't one of the sources a control chooses from, so it can't take the place of an LFO.
+            // It has its own settings, alongside an LFO on the same position.
             engine.setAssignment (position1, { 0, 0.5f, 0.0f, false });
-            engine.setAssignment (position2, { pointerSource, 0.5f, 0.0f, false });
-            check (engine.getAssignment (position1).source == 0 && ! engine.getAssignment (position2).isActive(),
-                   "the pointer was taken as a control's source");
 
             // A sound that's never changed it saves nothing for it, and one that has keeps it.
             check (! engine.toValueTree().getChildWithName ("Pointer").isValid(), "the pointer as it starts was saved");
             engine.setPointerAssignment (1, { false, 0.5f, false });
             engine.setPointerAssignment (0, { true, 0.8f, true });
-            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1 }, "turning the pointer off left it moving Osc 2");
 
             juce::MemoryBlock state;
             processor.getStateInformation (state);
@@ -792,7 +861,7 @@ namespace
             loaded.setStateInformation (state.getData(), (int) state.getSize());
             check (loaded.modulation.getPointerAssignment (0) == PointerAssignment { true, 0.8f, true }
                        && ! loaded.modulation.getPointerAssignment (1).on, "the pointer's settings weren't loaded with the sound");
-            check (loaded.modulation.getAssignment (position1).source == 0, "the LFO beside the pointer wasn't loaded");
+            check (loaded.modulation.getAssignment (position1, motionSlot).source == 0, "the LFO beside the pointer wasn't loaded");
 
             // Loading a sound saved before the pointer could be changed puts it back as it starts.
             loaded.modulation.fromValueTree (juce::ValueTree (Engine::treeType));
@@ -974,15 +1043,15 @@ namespace
             check (loaded.loadPreset (file), "a saved preset didn't load");
             check (juce::approximatelyEqual (loaded.parameters.getRawParameterValue (ParamIDs::level2)->load(), 0.25f),
                    "a preset didn't bring its controls");
-            check (loaded.modulation.getAssignment (Modulation::position1).source == 0, "a preset didn't bring what moves its controls");
-            check (! loaded.modulation.getAssignment (Modulation::level1).isActive(), "a preset brought a change made after saving it");
+            check (loaded.modulation.getAssignment (Modulation::position1, Modulation::motionSlot).source == 0, "a preset didn't bring what moves its controls");
+            check (! loaded.modulation.getAssignment (Modulation::level1, Modulation::motionSlot).isActive(), "a preset brought a change made after saving it");
             check (loaded.getPresetName() == file.getFileNameWithoutExtension() && loaded.getPresetCategory() == "Pads",
                    "a loaded preset isn't named after its file, in its category");
             check (! loaded.isPresetEdited(), "a preset shows as edited as it loads");
 
             // Init puts everything back.
             loaded.loadInitPreset();
-            check (! loaded.modulation.getAssignment (Modulation::position1).isActive()
+            check (! loaded.modulation.isModulated (Modulation::position1)
                        && juce::approximatelyEqual (loaded.parameters.getRawParameterValue (ParamIDs::level2)->load(), 0.7f),
                    "Init doesn't put the sound back as it starts");
 

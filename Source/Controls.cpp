@@ -214,12 +214,12 @@ void Dial::timerCallback()
     if (processor == nullptr || ! isShowing())
         return;
 
-    const auto assignment = processor->modulation.getAssignment (target);
-    const auto position = assignment.isActive() ? processor->getMovedPosition (target) : -1.0f;
+    const auto movers = processor->modulation.getMovers (target);
+    const auto position = movers.any() ? processor->getMovedPosition (target) : -1.0f;
 
-    if (assignment != shownAssignment || std::abs (position - shownPosition) > 0.001f)
+    if (movers != shownMovers || std::abs (position - shownPosition) > 0.001f)
     {
-        shownAssignment = assignment;
+        shownMovers = movers;
         shownPosition = position;
         repaint();
     }
@@ -227,7 +227,7 @@ void Dial::timerCallback()
 
 void Dial::paintOverChildren (juce::Graphics& g)
 {
-    if (! shownAssignment.isActive() || shownPosition < 0.0f)
+    if (! shownMovers.any() || shownPosition < 0.0f)
         return;
 
     // The same circle the knob's track is on, a little further out.
@@ -235,7 +235,7 @@ void Dial::paintOverChildren (juce::Graphics& g)
     const auto radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto centre = bounds.getCentre();
     const auto ringRadius = radius + 2.5f;
-    const auto ringColour = ::Look::sourceColour (shownAssignment.source);
+    const auto ringColour = ::Look::sourceColour (shownMovers.leadingSource());
 
     const auto setAngle = dialStart + (float) knob.valueToProportionOfLength (knob.getValue()) * (dialEnd - dialStart);
     const auto movedAngle = dialStart + shownPosition * (dialEnd - dialStart);
@@ -253,9 +253,9 @@ void Dial::paintOverChildren (juce::Graphics& g)
 
     // What moves it, in the gap at the foot of the track.
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-    g.drawText (shownAssignment.getShortName(),
-                juce::Rectangle<float> (60.0f, 12.0f).withCentre ({ centre.x, centre.y + radius * 0.86f }),
-                juce::Justification::centred);
+    g.drawFittedText (shownMovers.getShortName(),
+                      juce::Rectangle<float> (70.0f, 12.0f).withCentre ({ centre.x, centre.y + radius * 0.86f }).toNearestInt(),
+                      juce::Justification::centred, 1, 0.6f);
 }
 
 void Dial::setColour (juce::Colour c)

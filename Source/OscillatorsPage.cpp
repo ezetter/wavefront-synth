@@ -55,16 +55,16 @@ public:
         }
 
         // The chosen table names what moves the position through it, in its colour.
-        if (isSelected && grid.shownAssignment.isActive())
+        if (isSelected && grid.shownMovers.any())
         {
-            const auto sourceColour = Look::sourceColour (grid.shownAssignment.source);
+            const auto sourceColour = Look::sourceColour (grid.shownMovers.leadingSource());
             const auto badge = juce::Rectangle<float> (46.0f, 17.0f).withPosition (bounds.getRight() - 51.0f, bounds.getY() + 5.0f);
             g.setColour (sourceColour.withAlpha (0.18f));
             g.fillRoundedRectangle (badge, 8.5f);
             g.setColour (sourceColour);
             g.drawRoundedRectangle (badge, 8.5f, 1.0f);
             g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
-            g.drawFittedText (grid.shownAssignment.getShortName(), badge.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.7f);
+            g.drawFittedText (grid.shownMovers.getShortName(), badge.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.5f);
         }
     }
 
@@ -274,11 +274,13 @@ void ShapeGrid::timerCallback()
         showCategory (shownCategory);
     }
 
-    const auto assignment = processor.modulation.getAssignment (positionTarget());
+    const auto movers = processor.modulation.getMovers (positionTarget());
+    const auto pointer = processor.modulation.getPointerAssignment (osc);
 
-    if (assignment != shownAssignment)
+    if (movers != shownMovers || pointer != shownPointer)
     {
-        shownAssignment = assignment;
+        shownMovers = movers;
+        shownPointer = pointer;
         repaint();
 
         if (juce::isPositiveAndBelow (selected, tiles.size()))
@@ -323,12 +325,17 @@ void ShapeGrid::paint (juce::Graphics& g)
     g.setColour (Look::oscColour (osc, 0.5f));
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     g.drawText ("OSC " + juce::String (osc + 1), header.removeFromLeft (70), juce::Justification::centredLeft);
-    auto text = Wavetables::nameOf (selected) + juce::String ("  -  moved by ") + (osc == 0 ? "up/down" : "left/right") + " on the pad";
+    // What moves its position: the pointer, as it's set for it, and anything else.
+    juce::StringArray movedBy;
+    if (shownPointer.on)
+        movedBy.add (juce::String (osc == 0 ? "up/down" : "left/right") + " on the pad");
+    if (shownMovers.any())
+        movedBy.add (shownMovers.getShortName());
 
-    if (shownAssignment.isActive())
-        text << " and " << shownAssignment.getShortName();
-    else
-        text << ";  right-click a table for an LFO";
+    auto text = Wavetables::nameOf (selected);
+    if (! movedBy.isEmpty())
+        text << "  -  moved by " << movedBy.joinIntoString (" and ");
+    text << ";  right-click a table to choose what moves it";
 
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (13.0f));

@@ -1,40 +1,51 @@
 #include "ModulationEditor.h"
 #include "Controls.h"
 
+using namespace Modulation;
+
 namespace
 {
-    constexpr int width = 330, rowHeight = 30, captionWidth = 80;
+    constexpr int width = 470, rowHeight = 28, rowGap = 6, captionWidth = 92, polarityWidth = 150;
 
-    // The menu's item IDs: None is 1, then each source's number plus 2.
+    // The LFO or envelope menu's item IDs: None is 1, then each source's number plus 2.
     constexpr int noneID = 1;
     constexpr int idOf (int source)     { return source + 2; }
+
+    /** The rows each section takes: a heading with what moves it, then its range and polarity; an LFO's phase too. */
+    constexpr int rowsOf (int kind)     { return kind == 0 ? 3 : 2; }
 }
 
-ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t, bool pointer)
-    : processor (p), target (t), forPointer (pointer && Modulation::isPosition (t))
+ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (p), target (t)
 {
-    if (forPointer)
-    {
-        source.addItem ("Off", noneID);
-        source.addItem (target == Modulation::position1 ? "Pointer (up and down)" : "Pointer (left and right)", idOf (Modulation::pointerSource));
-    }
-    else
-    {
-        source.addItem ("None", noneID);
-        source.addSectionHeading ("LFOs");
-        for (int s = 0; s < Modulation::numLfos; ++s)
-            source.addItem (Modulation::getSourceName (s), idOf (s));
-        source.addSectionHeading ("Envelopes");
-        for (int e = 0; e < Modulation::numEnvelopes; ++e)
-            source.addItem (Modulation::getSourceName (Modulation::envelopeSource (e)), idOf (Modulation::envelopeSource (e)));
-        source.addSectionHeading ("Playing");
-        source.addItem ("Velocity", idOf (Modulation::velocitySource));
-        source.addItem ("MIDI controller", idOf (Modulation::midiSource));
-    }
+    sections[motionKind].shown = true;
+    sections[velocityKind].shown = true;
+    sections[midiKind].shown = true;
+    sections[pointerKind].shown = isPosition (target);
 
-    // Which controller, by number (IDs are the number plus 1), or learned from the next one moved.
+    // The LFO or envelope, one of the ten.
+    source.addItem ("None", noneID);
+    source.addSectionHeading ("LFOs");
+    for (int s = 0; s < numLfos; ++s)
+        source.addItem (getSourceName (s), idOf (s));
+    source.addSectionHeading ("Envelopes");
+    for (int e = 0; e < numEnvelopes; ++e)
+        source.addItem (getSourceName (envelopeSource (e)), idOf (envelopeSource (e)));
+    source.onChange = [this] { apply (motionKind); };
+    addAndMakeVisible (source);
+
+    phase.setSliderStyle (juce::Slider::LinearHorizontal);
+    phase.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 22);
+    phase.setRange (0.0, 359.0, 1.0);
+    phase.setTextValueSuffix (juce::CharPointer_UTF8 ("\xc2\xb0"));
+    phase.setDoubleClickReturnValue (true, 0.0);
+    phase.onValueChange = [this] { apply (motionKind); };
+    addAndMakeVisible (phase);
+
+    // Which MIDI controller, by number (IDs are the number plus 1), or learned from the next one moved.
     for (int cc = 0; cc < 128; ++cc)
-        controller.addItem (Modulation::getControllerName (cc), cc + 1);
+        controller.addItem (getControllerName (cc), cc + 1);
+    controller.onChange = [this] { apply (midiKind); };
+    addAndMakeVisible (controller);
 
     learn.setClickingTogglesState (false);
     learn.setWantsKeyboardFocus (false);
@@ -42,52 +53,54 @@ ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t, bool pointer)
     {
         auto& engine = processor.modulation;
         engine.learn (engine.getLearningTarget() == target ? -1 : target);
-        showAssignment();
+        showAssignments();
     };
-    // The pointer has no controller or phase.
-    if (! forPointer)
+    addAndMakeVisible (learn);
+
+    for (int kind = 0; kind < numKinds; ++kind)
     {
-        addAndMakeVisible (controller);
-        addAndMakeVisible (learn);
+        auto& section = sections[(size_t) kind];
+        if (! section.shown)
+            continue;
+
+        if (kind != motionKind)
+        {
+            section.on.setButtonText ("On");
+            section.on.setWantsKeyboardFocus (false);
+            section.on.onClick = [this, kind] { apply (kind); };
+            addAndMakeVisible (section.on);
+        }
+
+        section.range.setSliderStyle (juce::Slider::LinearHorizontal);
+        section.range.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 22);
+        section.range.setRange (0.0, 100.0, 1.0);
+        section.range.setTextValueSuffix ("%");
+        section.range.setDoubleClickReturnValue (true, 50.0);
+        section.range.onValueChange = [this, kind] { apply (kind); };
+        addAndMakeVisible (section.range);
+
+        for (auto* button : { &section.normal, &section.inverted })
+        {
+            button->setRadioGroupId (kind + 1);
+            button->setClickingTogglesState (true);
+            button->setWantsKeyboardFocus (false);
+            button->onClick = [this, kind] { apply (kind); };
+            addAndMakeVisible (*button);
+        }
+
+        section.normal.setConnectedEdges (juce::Button::ConnectedOnRight);
+        section.inverted.setConnectedEdges (juce::Button::ConnectedOnLeft);
     }
 
-    for (auto* slider : { &range, &phase })
-    {
-        slider->setSliderStyle (juce::Slider::LinearHorizontal);
-        slider->setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
-        if (slider == &range || ! forPointer)
-            addAndMakeVisible (*slider);
-    }
+    showAssignments();
 
-    range.setRange (0.0, 100.0, 1.0);
-    range.setTextValueSuffix ("%");
-    range.setDoubleClickReturnValue (true, 50.0);
-    phase.setRange (0.0, 359.0, 1.0);
-    phase.setTextValueSuffix (juce::CharPointer_UTF8 ("\xc2\xb0"));
-    phase.setDoubleClickReturnValue (true, 0.0);
+    // As tall as its sections, with a gap between each and a note at the foot.
+    auto height = 12 + 26 + 10 + 36;
+    for (int kind = 0; kind < numKinds; ++kind)
+        if (sections[(size_t) kind].shown)
+            height += rowsOf (kind) * (rowHeight + rowGap) + 14;
 
-    for (auto* button : { &normal, &inverted })
-    {
-        button->setRadioGroupId (1);
-        button->setClickingTogglesState (true);
-        button->setWantsKeyboardFocus (false);
-        addAndMakeVisible (*button);
-    }
-
-    normal.setConnectedEdges (juce::Button::ConnectedOnRight);
-    inverted.setConnectedEdges (juce::Button::ConnectedOnLeft);
-
-    showAssignment();
-
-    source.onChange = [this] { apply(); };
-    controller.onChange = [this] { apply(); };
-    range.onValueChange = [this] { apply(); };
-    phase.onValueChange = [this] { apply(); };
-    normal.onClick = [this] { apply(); };
-    inverted.onClick = [this] { apply(); };
-    addAndMakeVisible (source);
-
-    setSize (width, forPointer ? 230 : 306);
+    setSize (width, height);
     startTimerHz (10);
 }
 
@@ -102,7 +115,7 @@ void ModulationEditor::timerCallback()
 {
     // A controller learned shows as it's learned.
     if (const auto version = processor.modulation.getVersion(); version != shownVersion)
-        showAssignment();
+        showAssignments();
 }
 
 void ModulationEditor::show (WavefrontsProcessor& p, int target, juce::Component& pointAt, std::optional<juce::Rectangle<int>> areaOfIt)
@@ -112,208 +125,239 @@ void ModulationEditor::show (WavefrontsProcessor& p, int target, juce::Component
     juce::CallOutBox::launchAsynchronously (std::make_unique<ModulationEditor> (p, target), area, parent);
 }
 
-void ModulationEditor::showPointer (WavefrontsProcessor& p, int osc, juce::Component& pointAt, std::optional<juce::Rectangle<int>> areaOfIt)
+bool ModulationEditor::isOn (int kind) const
 {
-    auto* parent = pointAt.getTopLevelComponent();
-    const auto area = parent->getLocalArea (&pointAt, areaOfIt.value_or (pointAt.getLocalBounds()));
-    juce::CallOutBox::launchAsynchronously (std::make_unique<ModulationEditor> (p, osc == 0 ? Modulation::position1 : Modulation::position2, true),
-                                            area, parent);
+    auto& engine = processor.modulation;
+
+    switch (kind)
+    {
+        case motionKind:    return engine.getAssignment (target, motionSlot).isActive();
+        case velocityKind:  return engine.getAssignment (target, velocitySlot).isActive();
+        case midiKind:      return engine.getAssignment (target, midiSlot).isActive();
+        default:            return engine.getPointerAssignment (osc()).on;
+    }
 }
 
-void ModulationEditor::showAssignment()
+juce::Colour ModulationEditor::colourOf (int kind) const
 {
-    shownVersion = processor.modulation.getVersion();
-
-    if (forPointer)
+    switch (kind)
     {
-        const auto pointer = processor.modulation.getPointerAssignment (osc());
-        source.setSelectedId (pointer.on ? idOf (Modulation::pointerSource) : noneID, juce::dontSendNotification);
-        range.setValue (pointer.range * 100.0, juce::dontSendNotification);
-        normal.setToggleState (! pointer.inverted, juce::dontSendNotification);
-        inverted.setToggleState (pointer.inverted, juce::dontSendNotification);
+        case motionKind:
+        {
+            const auto assignment = processor.modulation.getAssignment (target, motionSlot);
+            return Look::sourceColour (assignment.isActive() ? assignment.source : 0);
+        }
+        case velocityKind:  return Look::sourceColour (velocitySource);
+        case midiKind:      return Look::sourceColour (midiSource);
+        default:            return Look::sourceColour (pointerSource);
+    }
+}
 
-        for (auto* component : std::initializer_list<juce::Component*> { &range, &normal, &inverted })
-            component->setEnabled (pointer.on);
+juce::String ModulationEditor::captionOf (int kind) const
+{
+    switch (kind)
+    {
+        case motionKind:    return "LFO / Env";
+        case velocityKind:  return "Velocity";
+        case midiKind:      return "MIDI";
+        default:            return target == position1 ? "Pointer (up/down)" : "Pointer (left/right)";
+    }
+}
 
-        const auto colour = pointer.on ? Look::sourceColour (Modulation::pointerSource) : Look::dimText;
-        for (auto* button : { &normal, &inverted })
+void ModulationEditor::showAssignments()
+{
+    auto& engine = processor.modulation;
+    shownVersion = engine.getVersion();
+
+    const auto motion = engine.getAssignment (target, motionSlot);
+    source.setSelectedId (motion.isActive() ? idOf (motion.source) : noneID, juce::dontSendNotification);
+    phase.setValue (motion.phase * 360.0, juce::dontSendNotification);
+    phase.setEnabled (motion.isActive() && motion.source < numLfos);
+
+    const auto midi = engine.getAssignment (target, midiSlot);
+    controller.setSelectedId (midi.controller + 1, juce::dontSendNotification);
+
+    const auto isLearning = engine.getLearningTarget() == target;
+    learn.setButtonText (isLearning ? "Move one..." : "Learn");
+    learn.setToggleState (isLearning, juce::dontSendNotification);
+
+    for (int kind = 0; kind < numKinds; ++kind)
+    {
+        auto& section = sections[(size_t) kind];
+        if (! section.shown)
+            continue;
+
+        float range;
+        bool inverted;
+
+        if (kind == pointerKind)
+        {
+            const auto pointer = engine.getPointerAssignment (osc());
+            range = pointer.range;
+            inverted = pointer.inverted;
+        }
+        else
+        {
+            const auto assignment = engine.getAssignment (target, kind == motionKind ? motionSlot : kind == velocityKind ? velocitySlot : midiSlot);
+            range = assignment.range;
+            inverted = assignment.inverted;
+        }
+
+        const auto on = isOn (kind);
+        section.on.setToggleState (on, juce::dontSendNotification);
+        section.range.setValue (range * 100.0, juce::dontSendNotification);
+        section.normal.setToggleState (! inverted, juce::dontSendNotification);
+        section.inverted.setToggleState (inverted, juce::dontSendNotification);
+
+        // Only what moves it has a range and polarity, lit in its colour.
+        for (auto* component : std::initializer_list<juce::Component*> { &section.range, &section.normal, &section.inverted })
+            component->setEnabled (on);
+
+        const auto colour = on ? colourOf (kind) : Look::dimText;
+        for (auto* button : { &section.normal, &section.inverted, kind == midiKind ? &learn : &section.normal })
         {
             button->setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.35f));
             button->setColour (juce::TextButton::textColourOnId, Look::text.brighter (0.5f));
             button->setColour (juce::TextButton::textColourOffId, Look::dimText);
         }
 
-        repaint();
-        return;
-    }
-
-    const auto assignment = processor.modulation.getAssignment (target);
-    source.setSelectedId (assignment.isActive() ? idOf (assignment.source) : noneID, juce::dontSendNotification);
-    controller.setSelectedId (assignment.controller + 1, juce::dontSendNotification);
-
-    const auto isLearning = processor.modulation.getLearningTarget() == target;
-    learn.setButtonText (isLearning ? "Move one..." : "Learn");
-    learn.setToggleState (isLearning, juce::dontSendNotification);
-    controller.setEnabled (assignment.source == Modulation::midiSource);
-    range.setValue (assignment.range * 100.0, juce::dontSendNotification);
-    phase.setValue (assignment.phase * 360.0, juce::dontSendNotification);
-    normal.setToggleState (! assignment.inverted, juce::dontSendNotification);
-    inverted.setToggleState (assignment.inverted, juce::dontSendNotification);
-
-    // Only what moves it has a range and polarity, and only an LFO has a phase.
-    const auto active = assignment.isActive();
-    range.setEnabled (active);
-    normal.setEnabled (active);
-    inverted.setEnabled (active);
-    phase.setEnabled (active && assignment.source < Modulation::numLfos);
-
-    // The polarity chosen lights in the LFO's or envelope's colour.
-    const auto colour = active ? Look::sourceColour (assignment.source) : Look::dimText;
-    for (auto* button : { &normal, &inverted, &learn })
-    {
-        button->setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.35f));
-        button->setColour (juce::TextButton::textColourOnId, Look::text.brighter (0.5f));
-        button->setColour (juce::TextButton::textColourOffId, Look::dimText);
+        section.on.setColour (juce::ToggleButton::tickColourId, colourOf (kind));
     }
 
     repaint();
 }
 
-void ModulationEditor::apply()
+void ModulationEditor::apply (int kind)
 {
-    if (forPointer)
+    auto& engine = processor.modulation;
+    const auto& section = sections[(size_t) kind];
+    const auto range = (float) section.range.getValue() / 100.0f;
+    const auto inverted = section.inverted.getToggleState();
+
+    if (kind == pointerKind)
     {
-        Modulation::PointerAssignment pointer;
-        pointer.on = source.getSelectedId() != noneID;
-        pointer.range = (float) range.getValue() / 100.0f;
-        pointer.inverted = inverted.getToggleState();
-        processor.modulation.setPointerAssignment (osc(), pointer);
-        showAssignment();
-        return;
+        engine.setPointerAssignment (osc(), { section.on.getToggleState(), range, inverted });
+    }
+    else
+    {
+        const auto slot = kind == motionKind ? motionSlot : kind == velocityKind ? velocitySlot : midiSlot;
+        const auto chosen = kind == motionKind ? source.getSelectedId() - 2
+                          : section.on.getToggleState() ? (kind == velocityKind ? velocitySource : midiSource) : -1;
+
+        if (chosen < 0)
+        {
+            engine.clearAssignment (target, slot);
+        }
+        else
+        {
+            Assignment assignment;
+            assignment.source = chosen;
+            assignment.range = range;
+            assignment.inverted = inverted;
+            assignment.phase = kind == motionKind ? (float) phase.getValue() / 360.0f : 0.0f;
+            assignment.controller = kind == midiKind ? juce::jmax (0, controller.getSelectedId() - 1)
+                                                     : engine.getAssignment (target, midiSlot).controller;
+            engine.setAssignment (target, assignment);
+        }
     }
 
-    Modulation::Assignment assignment;
-    assignment.source = source.getSelectedId() - 2;
-    assignment.range = (float) range.getValue() / 100.0f;
-    assignment.phase = (float) phase.getValue() / 360.0f;
-    assignment.inverted = inverted.getToggleState();
-    assignment.controller = juce::jmax (0, controller.getSelectedId() - 1);
-    processor.modulation.setAssignment (target, assignment);
-    showAssignment();
-}
-
-juce::String ModulationEditor::describe() const
-{
-    if (forPointer)
-    {
-        const auto pointer = processor.modulation.getPointerAssignment (osc());
-        const auto way = target == Modulation::position1 ? (pointer.inverted ? "down" : "up") : (pointer.inverted ? "left" : "right");
-
-        if (! pointer.on)
-            return "The pointer leaves it alone. Its own control, and whatever else moves it, still do.";
-
-        if (pointer.range <= 0.0f)
-            return "Moving over the Play screen's pad holds it in the middle of its table.";
-
-        return "Moving " + juce::String (way) + " the Play screen's pad sweeps it through "
-             + juce::String (juce::roundToInt (pointer.range * 200.0f)) + "% of its table"
-             + (pointer.range > 0.5f ? ", bouncing off the ends." : (pointer.range < 0.5f ? ", about the middle." : ", end to end."));
-    }
-
-    const auto assignment = processor.modulation.getAssignment (target);
-
-    if (processor.modulation.getLearningTarget() == target)
-        return "Move a knob, slider or pedal on your MIDI controller to have it move this.";
-
-    if (! assignment.isActive())
-        return "Nothing moves it. Choose what moves it, or press Learn and move a control on your MIDI controller.";
-
-    const auto name = Modulation::getSourceName (assignment.source);
-    const auto percent = [] (float share) { return juce::String (juce::roundToInt (share * 100.0f)) + "%"; };
-    const auto way = assignment.inverted ? "down" : "up";
-
-    if (assignment.source == Modulation::velocitySource)
-    {
-        const auto each = Modulation::isVoiceTarget (target) ? "each note's own velocity" : "the newest note's velocity";
-        return juce::String ("The hardest notes leave it where it's set; softer ones move it ") + (assignment.inverted ? "up" : "down") + " by up to "
-             + percent (assignment.range) + " of its travel, by " + each + ".";
-    }
-
-    if (assignment.source == Modulation::midiSource)
-        return Modulation::getControllerName (assignment.controller) + " moves it " + way + " from where it's set as it's turned up, by "
-             + percent (assignment.range) + " of its travel at the top.";
-
-    if (Modulation::isEnvelope (assignment.source))
-    {
-        const auto each = Modulation::isVoiceTarget (target) ? " for each note" : " with the newest note";
-        const auto lasting = Modulation::isLoudness (target) ? " Notes fade out over its release." : "";
-        return name + " moves it " + way + each + ", by " + percent (assignment.range)
-             + " of its travel at its peak, and back as it falls." + lasting;
-    }
-
-    const auto unipolar = processor.parameters.getRawParameterValue (Modulation::Engine::lfoUnipolarID (assignment.source))->load() >= 0.5f;
-
-    if (unipolar)
-        return name + " moves it " + way + " from where it's set, by up to " + percent (assignment.range) + " of its travel.";
-
-    return name + " swings it " + percent (assignment.range * 0.5f) + " of its travel either side of where it's set.";
+    showAssignments();
 }
 
 void ModulationEditor::paint (juce::Graphics& g)
 {
-    const auto assignment = processor.modulation.getAssignment (target);
-    const auto colour = forPointer ? (processor.modulation.getPointerAssignment (osc()).on ? Look::sourceColour (Modulation::pointerSource) : Look::text)
-                                   : assignment.isActive() ? Look::sourceColour (assignment.source) : Look::text;
-
-    g.setColour (colour);
+    g.setColour (Look::text);
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    g.drawText (Modulation::getTargetName (target), titleArea, juce::Justification::centredLeft);
+    g.drawText (getTargetName (target), titleArea, juce::Justification::centredLeft);
 
-    g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (13.0f));
-    g.drawText (forPointer ? "Pointer" : "Moved by", sourceCaption, juce::Justification::centredLeft);
-    if (! forPointer)
-        g.drawText ("Controller", controllerCaption, juce::Justification::centredLeft);
-    g.drawText ("Range", rangeCaption, juce::Justification::centredLeft);
-    if (! forPointer)
-        g.drawText ("Phase", phaseCaption, juce::Justification::centredLeft);
-    g.drawText ("Polarity", polarityCaption, juce::Justification::centredLeft);
+    for (int kind = 0; kind < numKinds; ++kind)
+    {
+        const auto& section = sections[(size_t) kind];
+        if (! section.shown)
+            continue;
 
-    g.setColour (Look::text.withAlpha (0.85f));
-    g.setFont (juce::FontOptions (12.5f));
-    g.drawFittedText (describe(), descriptionArea, juce::Justification::topLeft, 3, 0.9f);
+        g.setColour (Look::outline.withAlpha (0.7f));
+        g.fillRect (section.separator);
+
+        g.setColour (isOn (kind) ? colourOf (kind) : Look::dimText);
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawFittedText (captionOf (kind), section.captionArea, juce::Justification::centredLeft, 1, 0.8f);
+
+        g.setColour (Look::dimText);
+        g.setFont (juce::FontOptions (12.5f));
+        g.drawText ("Range", section.rangeCaption, juce::Justification::centredLeft);
+    }
+
+    g.drawText ("Phase", phaseCaption, juce::Justification::centredLeft);
+
+    g.setColour (Look::text.withAlpha (0.75f));
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawFittedText (processor.modulation.getLearningTarget() == target
+                          ? "Move a knob, slider or pedal on your MIDI controller to have it move this."
+                          : "They all move it at once, adding up. One LFO or envelope at a time.",
+                      noteArea, juce::Justification::topLeft, 2, 0.9f);
 }
 
 void ModulationEditor::resized()
 {
     auto area = getLocalBounds().reduced (14, 12);
     titleArea = area.removeFromTop (26);
-    area.removeFromTop (8);
+    area.removeFromTop (10);
 
-    const auto row = [&] (juce::Rectangle<int>& caption)
+    for (int kind = 0; kind < numKinds; ++kind)
     {
-        auto line = area.removeFromTop (rowHeight);
+        auto& section = sections[(size_t) kind];
+        if (! section.shown)
+            continue;
+
+        section.separator = area.removeFromTop (1);
         area.removeFromTop (8);
-        caption = line.removeFromLeft (captionWidth);
-        return line;
-    };
 
-    source.setBounds (row (sourceCaption));
-    if (! forPointer)
-    {
-        auto controllerRow = row (controllerCaption);
-        learn.setBounds (controllerRow.removeFromRight (84));
-        controllerRow.removeFromRight (6);
-        controller.setBounds (controllerRow);
+        const auto nextRow = [&]
+        {
+            auto row = area.removeFromTop (rowHeight);
+            area.removeFromTop (rowGap);
+            return row;
+        };
+
+        // The heading: what it is, and whether (or which) moves it.
+        auto heading = nextRow();
+        section.captionArea = heading.removeFromLeft (captionWidth + (kind == pointerKind ? 40 : 0));
+
+        if (kind == motionKind)
+        {
+            source.setBounds (heading.removeFromLeft (180));
+        }
+        else
+        {
+            section.on.setBounds (heading.removeFromLeft (56));
+
+            if (kind == midiKind)
+            {
+                learn.setBounds (heading.removeFromRight (84));
+                heading.removeFromRight (6);
+                controller.setBounds (heading);
+            }
+        }
+
+        // Its range and polarity.
+        auto rangeRow = nextRow();
+        section.rangeCaption = rangeRow.removeFromLeft (captionWidth).withTrimmedLeft (12);
+        auto polarity = rangeRow.removeFromRight (polarityWidth).withSizeKeepingCentre (polarityWidth, 24);
+        rangeRow.removeFromRight (8);
+        section.range.setBounds (rangeRow);
+        section.normal.setBounds (polarity.removeFromLeft (polarityWidth / 2));
+        section.inverted.setBounds (polarity);
+
+        if (kind == motionKind)
+        {
+            auto phaseRow = nextRow();
+            phaseCaption = phaseRow.removeFromLeft (captionWidth).withTrimmedLeft (12);
+            phase.setBounds (phaseRow.withTrimmedRight (polarityWidth + 8));
+        }
+
+        area.removeFromTop (4);
     }
-    range.setBounds (row (rangeCaption));
-    if (! forPointer)
-        phase.setBounds (row (phaseCaption));
 
-    auto polarity = row (polarityCaption).withHeight (26);
-    normal.setBounds (polarity.removeFromLeft (polarity.getWidth() / 2));
-    inverted.setBounds (polarity);
-
-    area.removeFromTop (4);
-    descriptionArea = area;
+    noteArea = area;
 }

@@ -119,6 +119,17 @@ juce::String Assignment::getShortName() const
     return source == midiSource ? "CC " + juce::String (controller) : getSourceName (source);
 }
 
+juce::String Movers::getShortName() const
+{
+    juce::StringArray names;
+
+    for (const auto& assignment : slots)
+        if (assignment.isActive())
+            names.add (assignment.source == velocitySource ? juce::String ("Vel") : assignment.getShortName());
+
+    return names.joinIntoString (" + ");
+}
+
 const char* getParameterID (int target)        { return targetInfo[(size_t) target].parameterID; }
 juce::String getTargetName (int target)        { return targetInfo[(size_t) target].name; }
 
@@ -231,6 +242,7 @@ void Engine::prepare (double newSampleRate, int maximumBlockSize)
     for (auto& list : lfoCycles)        list.assign (size, 0);
     for (auto& list : sourceValues)     list.assign (size, 0.0f);
     for (auto& list : offsets)          list.assign (size, 0.0f);
+    for (auto& list : commonOffsets)    list.assign (size, 0.0f);
 }
 
 void Engine::noteStarted()
@@ -377,7 +389,7 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
             // Waiting to learn one: this is it.
             if (const auto target = learning.exchange (-1); target >= 0)
             {
-                auto assignment = getAssignment (target);
+                auto assignment = getAssignment (target, midiSlot);
                 assignment.source = midiSource;
                 assignment.controller = controller;
                 setAssignment (target, assignment);
@@ -399,14 +411,21 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
     // A controller glides to where it's been moved over about 20 ms, so turning it never steps.
     const auto glide = 1.0f - std::exp (-1.0f / (0.02f * (float) sampleRate));
 
-    // How far each target's moved, sample by sample.
+    // How far each target's moved, sample by sample: what its LFO or envelope, velocity and MIDI controller move it
+    // by, added up.
     for (int t = 0; t < numTargets; ++t)
     {
-        const auto assignment = getAssignment (t);
-        moved[(size_t) t] = assignment.isActive() && numSamples > 0;
-        blockEnvelopes[(size_t) t] = isEnvelope (assignment.source) ? assignment.source - numLfos : -1;
-        blockByVelocity[(size_t) t] = assignment.source == velocitySource;
-        blockScales[(size_t) t] = (assignment.inverted ? -1.0f : 1.0f) * assignment.range;
+        const auto movers = getMovers (t);
+        const auto& motion = movers.slots[motionSlot];
+        const auto& velocity = movers.slots[velocitySlot];
+        const auto& controller = movers.slots[midiSlot];
+        const auto scaleOf = [] (const Assignment& a) { return (a.inverted ? -1.0f : 1.0f) * a.range; };
+
+        moved[(size_t) t] = movers.any() && numSamples > 0;
+        blockEnvelopes[(size_t) t] = motion.isActive() && isEnvelope (motion.source) ? motion.source - numLfos : -1;
+        blockEnvelopeScales[(size_t) t] = scaleOf (motion);
+        blockByVelocity[(size_t) t] = velocity.isActive();
+        blockVelocityScales[(size_t) t] = scaleOf (velocity);
 
         constexpr float jumpSize = 0.01f;
         auto& lastOffset = lastOffsets[(size_t) t];
@@ -421,36 +440,48 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
             continue;
         }
 
-        const auto scale = (assignment.inverted ? -1.0f : 1.0f) * assignment.range;
         auto* out = offsets[(size_t) t].data();
+        auto* common = commonOffsets[(size_t) t].data();
+        std::fill (common, common + numSamples, 0.0f);
 
-        if (isEnvelope (assignment.source))
+        // What every note shares: an LFO, and a MIDI controller.
+        if (motion.isActive() && ! isEnvelope (motion.source))
         {
-            const auto* values = sourceValues[(size_t) assignment.source].data();
+            const auto scale = scaleOf (motion);
             for (int i = 0; i < numSamples; ++i)
-                out[i] = scale * values[i];
+                common[i] += scale * lfoOutput (motion.source, i, motion.phase);
         }
-        else if (assignment.source == velocitySource)
+
+        if (controller.isActive())
         {
-            // The newest note's: none for the hardest, the whole range for the softest.
-            const auto offset = scale * (newestVelocity.load (std::memory_order_relaxed) - 1.0f);
-            std::fill (out, out + numSamples, offset);
-        }
-        else if (assignment.source == midiSource)
-        {
-            const auto value = controllerValues[(size_t) assignment.controller].load (std::memory_order_relaxed);
+            const auto scale = scaleOf (controller);
+            const auto value = controllerValues[(size_t) controller.controller].load (std::memory_order_relaxed);
             auto& smoothed = smoothedControllers[(size_t) t];
 
             for (int i = 0; i < numSamples; ++i)
             {
                 smoothed += (value - smoothed) * glide;
-                out[i] = scale * smoothed;
+                common[i] += scale * smoothed;
             }
         }
-        else
+
+        std::copy (common, common + numSamples, out);
+
+        // Then the newest note's own: its envelope, and its velocity (none for the hardest, the whole range for the
+        // softest).
+        if (blockEnvelopes[(size_t) t] >= 0)
         {
+            const auto scale = scaleOf (motion);
+            const auto* values = sourceValues[(size_t) motion.source].data();
             for (int i = 0; i < numSamples; ++i)
-                out[i] = scale * lfoOutput (assignment.source, i, assignment.phase);
+                out[i] += scale * values[i];
+        }
+
+        if (velocity.isActive())
+        {
+            const auto offset = scaleOf (velocity) * (newestVelocity.load (std::memory_order_relaxed) - 1.0f);
+            for (int i = 0; i < numSamples; ++i)
+                out[i] += offset;
         }
 
         // A jump anywhere in the block, from the block before's last sample on.
@@ -482,9 +513,9 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
     }
 }
 
-Assignment Engine::getAssignment (int target) const noexcept
+Assignment Engine::getAssignment (int target, int slot) const noexcept
 {
-    const auto& shared = assignments[(size_t) target];
+    const auto& shared = assignments[(size_t) target][(size_t) slot];
     Assignment result;
     result.source = shared.source.load();
     result.range = shared.range.load();
@@ -494,14 +525,35 @@ Assignment Engine::getAssignment (int target) const noexcept
     return result;
 }
 
+Movers Engine::getMovers (int target) const noexcept
+{
+    Movers movers;
+    for (int slot = 0; slot < numSlots; ++slot)
+        movers.slots[(size_t) slot] = getAssignment (target, slot);
+    return movers;
+}
+
+void Engine::clearAssignment (int target, int slot)
+{
+    assignments[(size_t) target][(size_t) slot].source.store (-1);
+    ++version;
+}
+
 void Engine::setAssignment (int target, const Assignment& assignment)
 {
-    auto& shared = assignments[(size_t) target];
+    // Only the sources with cards move any control; the pointer has its own.
+    if (! juce::isPositiveAndBelow (assignment.source, numAllSources))
+    {
+        jassertfalse;
+        return;
+    }
+
+    auto& shared = assignments[(size_t) target][(size_t) slotOf (assignment.source)];
     shared.range.store (juce::jlimit (0.0f, 1.0f, assignment.range));
     shared.phase.store (juce::jlimit (0.0f, 0.9999f, assignment.phase));
     shared.inverted.store (assignment.inverted);
     shared.controller.store (juce::jlimit (0, 127, assignment.controller));
-    shared.source.store (juce::isPositiveAndBelow (assignment.source, pointerSource) ? assignment.source : -1);
+    shared.source.store (assignment.source);
     ++version;
 }
 
@@ -528,17 +580,8 @@ juce::Array<int> Engine::getTargetsOf (int source) const
 {
     juce::Array<int> result;
 
-    if (source == pointerSource)
-    {
-        for (int osc = 0; osc < 2; ++osc)
-            if (pointerAssignments[(size_t) osc].on.load())
-                result.add (osc == 0 ? position1 : position2);
-
-        return result;
-    }
-
     for (int t = 0; t < numTargets; ++t)
-        if (assignments[(size_t) t].source.load() == source)
+        if (assignments[(size_t) t][(size_t) slotOf (source)].source.load() == source)
             result.add (t);
 
     return result;
@@ -548,9 +591,11 @@ juce::ValueTree Engine::toValueTree() const
 {
     juce::ValueTree tree (treeType);
 
+    // One for each source moving each control, as a sound saved when a control had only one moving it has.
     for (int t = 0; t < numTargets; ++t)
+    for (int slot = 0; slot < numSlots; ++slot)
     {
-        const auto assignment = getAssignment (t);
+        const auto assignment = getAssignment (t, slot);
 
         if (! assignment.isActive())
             continue;
@@ -589,7 +634,8 @@ juce::ValueTree Engine::toValueTree() const
 void Engine::fromValueTree (const juce::ValueTree& tree)
 {
     for (int t = 0; t < numTargets; ++t)
-        setAssignment (t, {});
+        for (int slot = 0; slot < numSlots; ++slot)
+            clearAssignment (t, slot);
 
     for (int osc = 0; osc < 2; ++osc)
         setPointerAssignment (osc, {});
@@ -620,7 +666,8 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
             assignment.phase = child.getProperty ("phase", 0.0f);
             assignment.inverted = child.getProperty ("inverted", false);
             assignment.controller = child.getProperty ("controller", 1);
-            setAssignment (*target, assignment);
+            if (assignment.isActive() && assignment.source < numAllSources)
+                setAssignment (*target, assignment);
         }
     }
 }

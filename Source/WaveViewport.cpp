@@ -231,7 +231,7 @@ WaveViewport::Layout WaveViewport::layout() const
 
 void WaveViewport::moveTo (juce::Point<float> point)
 {
-    // The pointer moves each wavefront as the Modulation screen's Pointer has it: as it starts, at 50%, each follows
+    // The pointer moves each wavefront as its position's editor has it: as it starts, at 50%, each follows
     // the pointer, so it can be taken right to the pad's edges.
     pointer = point;
     const auto l = layout();
@@ -312,8 +312,8 @@ void WaveViewport::drawLabels (juce::Graphics& g, float p1, float p2)
     auto area = getLocalBounds().reduced (18, 14);
     const auto line = [&] (int osc, juce::RangedAudioParameter* shape, float position)
     {
-        const auto assignment = processor.modulation.getAssignment (osc == 0 ? Modulation::position1 : Modulation::position2);
-        const auto movedBy = assignment.isActive() ? "   moved by " + assignment.getShortName() : juce::String();
+        const auto movers = processor.modulation.getMovers (osc == 0 ? Modulation::position1 : Modulation::position2);
+        const auto movedBy = movers.any() ? "   moved by " + movers.getShortName() : juce::String();
         auto row = area.removeFromTop (22);
         g.setColour (Look::oscColour (osc, position));
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
@@ -327,13 +327,13 @@ void WaveViewport::drawLabels (juce::Graphics& g, float p1, float p2)
     line (0, shape1, p1);
     line (1, shape2, p2);
 
-    // What moving across the pad does, as the Pointer's set on the Modulation screen.
+    // What moving across the pad does, as each position's editor sets the pointer.
     const auto on1 = processor.modulation.getPointerAssignment (0).on;
     const auto on2 = processor.modulation.getPointerAssignment (1).on;
     const auto hint = on1 && on2 ? juce::String (juce::CharPointer_UTF8 ("Move across the pad  \xe2\x80\x94  up/down: Osc 1    left/right: Osc 2"))
                     : on1        ? juce::String (juce::CharPointer_UTF8 ("Move up and down the pad  \xe2\x80\x94  Osc 1"))
                     : on2        ? juce::String (juce::CharPointer_UTF8 ("Move across the pad  \xe2\x80\x94  Osc 2"))
-                                 : juce::String ("The pointer moves neither wavefront: see Pointer on the Modulation screen");
+                                 : juce::String ("The pointer moves neither wavefront: right-click a table on the Oscillators screen to turn it on");
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (12.5f));
     g.drawText (hint, getLocalBounds().reduced (18, 14), juce::Justification::topRight);

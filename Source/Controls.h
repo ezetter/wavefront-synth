@@ -72,7 +72,7 @@ private:
 
     WavefrontsProcessor* processor = nullptr;
     int target = -1;
-    Modulation::Assignment shownAssignment;
+    Modulation::Movers shownMovers;
     float shownPosition = -1.0f;        // where it's been moved to, from 0 to 1, as last drawn
 };
 

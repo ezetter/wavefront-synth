@@ -51,7 +51,8 @@ private:
 
     WavefrontsProcessor& processor;
     const int osc;
-    Modulation::Assignment shownAssignment;     // what moves the position, as last drawn
+    Modulation::Movers shownMovers;             // what moves the position, as last drawn
+    Modulation::PointerAssignment shownPointer;
     const juce::String parameterID;
     juce::OwnedArray<Tile> tiles;               // one for every table, shown when its category is
     juce::OwnedArray<CategoryTab> tabs;
