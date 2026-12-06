@@ -78,7 +78,7 @@ private:
 
     Layout layout() const;
     void moveTo (juce::Point<float>);
-    void drawPositionGuides (juce::Graphics&, const Layout&, float position1, float position2);
+    void drawPositionGuides (juce::Graphics&, const Layout&, float position1, float position2, float level1, float level2);
     void drawLabels (juce::Graphics&, float position1, float position2);
 
     WavefrontsProcessor& processor;

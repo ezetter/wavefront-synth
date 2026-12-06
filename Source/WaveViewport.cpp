@@ -222,8 +222,13 @@ void WaveViewport::paint (juce::Graphics& g)
                                              Look::background.darker (0.4f), 0.0f, 0.0f, true));
     g.fillAll();
 
+    // Each wavefront, and the line marking its position, is as bright as its oscillator is loud: unseen at level 0,
+    // full at full level. A level an LFO or envelope moves brightens and dims with it.
+    const auto level1 = juce::jlimit (0.0f, 1.0f, processor.getMovedPosition (Modulation::level1));
+    const auto level2 = juce::jlimit (0.0f, 1.0f, processor.getMovedPosition (Modulation::level2));
+
     const auto l = layout();
-    drawPositionGuides (g, l, p1, p2);
+    drawPositionGuides (g, l, p1, p2, level1, level2);
 
     // A newly chosen table shows once it has been made; until then, the one before it stays.
     if (auto* table = Wavetables::tryGet ((int) shape1->convertFrom0to1 (shape1->getValue())))
@@ -235,15 +240,13 @@ void WaveViewport::paint (juce::Graphics& g)
     const auto table2 = shown2->frames();
     const auto scale = juce::jlimit (0.8f, 1.6f, std::min (w, h) / 520.0f);
 
-    // Each wavefront is as bright as its oscillator is loud: unseen at level 0, full at full level. A level an LFO or
-    // envelope moves brightens and dims with it.
-    Look::drawTable (g, table2, l.standing, 1, p2, glow, scale, 2, &trail2, processor.getMovedPosition (Modulation::level2));
-    Look::drawTable (g, table1, l.lying, 0, p1, glow, scale, 2, &trail1, processor.getMovedPosition (Modulation::level1));
+    Look::drawTable (g, table2, l.standing, 1, p2, glow, scale, 2, &trail2, level2);
+    Look::drawTable (g, table1, l.lying, 0, p1, glow, scale, 2, &trail1, level1);
 
     drawLabels (g, p1, p2);
 }
 
-void WaveViewport::drawPositionGuides (juce::Graphics& g, const Layout& l, float p1, float p2)
+void WaveViewport::drawPositionGuides (juce::Graphics& g, const Layout& l, float p1, float p2, float level1, float level2)
 {
     const auto bounds = getLocalBounds().toFloat();
     const auto w = bounds.getWidth(), h = bounds.getHeight();
@@ -251,14 +254,15 @@ void WaveViewport::drawPositionGuides (juce::Graphics& g, const Layout& l, float
     const auto x = juce::jmap (p2, l.left, l.right);
 
     // Faint lines across the pad where the two positions are, and a bright tick at each edge.
-    g.setColour (Look::oscColour (0, p1).withAlpha (0.10f));
+    // Each fades with its oscillator's level, as its wavefront does.
+    g.setColour (Look::oscColour (0, p1).withAlpha (0.10f * level1));
     g.drawHorizontalLine ((int) y, 0.0f, w);
-    g.setColour (Look::oscColour (1, p2).withAlpha (0.10f));
+    g.setColour (Look::oscColour (1, p2).withAlpha (0.10f * level2));
     g.drawVerticalLine ((int) x, 0.0f, h);
 
-    g.setColour (Look::oscColour (0, p1));
+    g.setColour (Look::oscColour (0, p1).withAlpha (level1));
     g.fillRoundedRectangle (0.0f, y - 14.0f, 4.0f, 28.0f, 2.0f);
-    g.setColour (Look::oscColour (1, p2));
+    g.setColour (Look::oscColour (1, p2).withAlpha (level2));
     g.fillRoundedRectangle (x - 14.0f, h - 4.0f, 28.0f, 4.0f, 2.0f);
 }
 
