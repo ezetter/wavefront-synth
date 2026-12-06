@@ -14,7 +14,7 @@
     where a control's set rather than either side (Unipolar); an envelope's attack, decay, sustain and release.
 
     What an LFO or envelope moves is set as in EZ Synth, by right-clicking a control: here, it can be given more from
-    the list's "Move a control" menu, and each one in the list opens its editor when clicked, or stops being moved with
+    the list's "Add a modulation" menu, and each one in the list opens its editor when clicked, or stops being moved with
     its cross. A control is moved by one LFO or envelope at a time, but velocity and a MIDI controller can move it as
     well. The last card is the pointer on the Play screen's pad, which moves only the oscillators' positions. */
 class ModulationPage final : public juce::Component, private juce::Timer

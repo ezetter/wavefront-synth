@@ -79,7 +79,7 @@ The graph above the filters shows what they do together: how loud each frequency
 - If the two oscillators go through different filters, each gets its own curve, in that oscillator's colour.
 - When an LFO, envelope, velocity or MIDI controller moves a filter's dials, the curve moves with them. It follows the newest note, or the controls alone between notes.
 
-The filters' dials can be moved from the Modulation screen like any others: right-click a filter's dial to open its editor, or use **Move a control...** at the foot of a panel's list, which has a **Filters** section with a submenu for each filter.
+The filters' dials can be moved from the Modulation screen like any others: right-click a filter's dial to open its editor, or use **Add a modulation** at the foot of a panel's list, which has a **Filters** section with a submenu for each filter.
 
 ### Effects
 
@@ -107,7 +107,7 @@ The screen has a card for each across the top, LFO 1 to 5, Env 1 to 5, then Velo
 - **An envelope** runs separately for every note. It moves what it moves one way from where it's set: up over its **Attack** (1 ms to 10 s), down over its **Decay** (5 ms to 10 s) to its **Sustain** level while the note's key is held, and back over its **Release** (5 ms to 10 s) once it's let go.
 - **Velocity** leaves what it moves where it's set for the hardest notes, and moves it further (down, or up when inverted) the softer a note's played: at 100% range, a note played at nothing would move it the control's whole travel. Its panel shows the newest note's velocity. This is on top of the way softer notes already play more quietly.
 - **MIDI** moves what it moves from where it's set as a controller (a knob, slider, pedal or the mod wheel) is turned up: at 100% range, the controller at the top moves it the control's whole travel. Each control chooses its own controller, so different knobs can move different controls. The controller's moves are smoothed over about 20 ms so they don't click. Its panel shows a bar for each controller in use.
-- **Pointer** is the pointer moving across the Play screen's pad, which moves only the oscillators' positions: up and down Osc 1's, left and right Osc 2's. Its panel shows the pad with where the pointer was last, and lists the positions it moves with their range and polarity. Click one to open that position's editor (its **Pointer** section; see below), take it out with its cross to have the pointer leave it alone, or put it back with **Move a control...**.
+- **Pointer** is the pointer moving across the Play screen's pad, which moves only the oscillators' positions: up and down Osc 1's, left and right Osc 2's. Its panel shows the pad with where the pointer was last, and lists the positions it moves with their range and polarity. Click one to open that position's editor (its **Pointer** section; see below), take it out with its cross to have the pointer leave it alone, or put it back with **Add a modulation**.
 
 The LFOs run once for the whole synth, so every note moves together with them. The envelopes run per note:
 
@@ -119,7 +119,7 @@ Velocity works the same way: each note's own controls follow that note's velocit
 
 The Modulation screen's picture, and the rings on the dials, follow the newest note.
 
-**Giving one something to move.** Right-click (or Control-click) a dial to open its editor. To move an oscillator's position through its table, right-click any of that oscillator's tiles on the Oscillators screen. You can also use **Move a control...** at the foot of a panel's list. In the editor:
+**Giving one something to move.** Right-click (or Control-click) a dial to open its editor. To move an oscillator's position through its table, right-click any of that oscillator's tiles on the Oscillators screen. You can also use **Add a modulation** at the foot of a panel's list. In the editor:
 
 The editor has a section for each kind of source, as EZ Synth's does, and they can all move the control at once: what each moves it by adds up. Each section has its own **Range** (how far it moves the control, as a share of the control's travel) and **Polarity** (**Normal** raises the control as the source rises; **Inverted** lowers it).
 
@@ -128,7 +128,7 @@ The editor has a section for each kind of source, as EZ Synth's does, and they c
 - **MIDI**, turned **On**, moves it by a MIDI controller, chosen by number. Or press **Learn** and move a knob, slider or pedal on your MIDI controller: the first one moved is chosen and turned on, leaving the LFO or envelope and velocity as they are. Press Learn again, or close the editor, to stop waiting.
 - **Pointer** (only for an oscillator's position): moving across the Play screen's pad, up and down for Osc 1, left and right for Osc 2. It's on at 50% to start with. It sets where the position is set (as moving it by hand always has), and the LFO or envelope moves it from there. Across the pad it sweeps the position through twice its range about the middle of the table: at **50%** the wavefront follows the pointer from edge to edge; at **100%** it moves twice as fast and bounces off the table's ends; below 50% it covers less of the table about the middle (at 0, it stays in the middle). **Inverted** runs it the other way, and turning it off leaves the position alone, to its own control and whatever else moves it. These settings are saved with the sound.
 
-On the Modulation screen, **Move a control...** adds a control to the chosen card's list in the same way: an LFO or envelope takes the place of any other on that control, while Velocity and MIDI are added alongside what's already there.
+On the Modulation screen, **Add a modulation** adds a control to the chosen card's list in the same way: an LFO or envelope takes the place of any other on that control, while Velocity and MIDI are added alongside what's already there.
 
 A dial that's being moved shows a ring, in the colour of what moves it (blue for an LFO, green for an envelope, peach for velocity, lilac for MIDI; the LFO or envelope's when there's more than one), from where it's set to where it's been moved to, with the names of what moves it (such as *LFO 1 + Vel + CC 1*) under it. A moved table's chosen tile carries the same name as a badge. In a panel's list, click a control to open its editor, or its cross to stop moving it.
 

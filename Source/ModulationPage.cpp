@@ -680,7 +680,7 @@ private:
     }
 
     ModulationPage& page;
-    juce::TextButton add { "Move a control..." };
+    juce::TextButton add { "Add a modulation" };
     int hoveredRow = -1;
     bool hoveredCross = false;
 };
