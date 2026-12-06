@@ -106,10 +106,11 @@ private:
 
     enum Action { editAction, copyAction, deleteAction };
 
-    /** The buttons the tile shows: Copy alone on a built-in table, and Edit, Copy and Delete on a drawn one. */
+    /** The buttons the tile shows: Copy alone on a built-in table, and Edit, Copy and Delete on a drawn one or one
+        made from a sample. */
     std::vector<std::pair<Action, const char*>> buttons() const
     {
-        if (Wavetables::isCustom (index))
+        if (Wavetables::isCustom (index) || Wavetables::isSampled (index))
             return { { editAction, "Edit" }, { copyAction, "Copy" }, { deleteAction, "Delete" } };
 
         return { { copyAction, "Copy" } };
@@ -177,20 +178,27 @@ private:
     const int category;
 };
 
-/** The tile at the end of the Custom category, that opens the drawer to draw a new table there. */
+/** The tile at the end of the Custom category, that opens the drawer to draw a new table there, and the one at the end
+    of the Sample category, that opens the sample loader. */
 class ShapeGrid::DrawTile final : public juce::Component
 {
 public:
-    explicit DrawTile (ShapeGrid& g) : grid (g)
+    DrawTile (ShapeGrid& g, bool samples) : grid (g), forSamples (samples)
     {
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        setTitle ("Draw a wavetable");
+        setTitle (forSamples ? "Make a wavetable from a sample" : "Draw a wavetable");
+    }
+
+    bool isFull() const
+    {
+        return Wavetables::tablesIn (Wavetables::categories().indexOf (forSamples ? "Sample" : "Custom")).size()
+            >= (forSamples ? Wavetables::numSampled : Wavetables::numCustom);
     }
 
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat().reduced (3.0f);
-        const auto full = Wavetables::tablesIn (Wavetables::categories().indexOf ("Custom")).size() >= Wavetables::numCustom;
+        const auto full = isFull();
         const auto colour = Look::oscColour (grid.osc, 0.5f);
 
         g.setColour (Look::panel.brighter (isMouseOver() && ! full ? 0.08f : 0.0f));
@@ -207,20 +215,24 @@ public:
         g.drawText (full ? "-" : "+", area.removeFromTop (area.getHeight() * 2 / 3), juce::Justification::centredBottom);
         g.setColour (full ? Look::dimText : Look::text);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawFittedText (full ? "All 16 drawn" : "Draw a table", area, juce::Justification::centredTop, 1, 0.8f);
+        g.drawFittedText (forSamples ? (full ? "All 16 made" : "Load a sample") : (full ? "All 16 drawn" : "Draw a table"),
+                          area, juce::Justification::centredTop, 1, 0.8f);
     }
 
     void mouseEnter (const juce::MouseEvent&) override    { repaint(); }
     void mouseExit (const juce::MouseEvent&) override     { repaint(); }
     void mouseUp (const juce::MouseEvent& e) override
     {
-        const auto full = Wavetables::tablesIn (Wavetables::categories().indexOf ("Custom")).size() >= Wavetables::numCustom;
-        if (e.mouseWasClicked() && ! full && grid.onDraw)
-            grid.onDraw (grid.osc);
+        if (! e.mouseWasClicked() || isFull())
+            return;
+
+        if (forSamples && grid.onLoadSample)    grid.onLoadSample (grid.osc);
+        if (! forSamples && grid.onDraw)        grid.onDraw (grid.osc);
     }
 
 private:
     ShapeGrid& grid;
+    const bool forSamples;
 };
 
 ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
@@ -241,8 +253,10 @@ ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
     for (int i = 0; i < Wavetables::numTables(); ++i)
         addChildComponent (tiles.add (new Tile (*this, i)));
 
-    drawTile = std::make_unique<DrawTile> (*this);
+    drawTile = std::make_unique<DrawTile> (*this, false);
     addChildComponent (*drawTile);
+    sampleTile = std::make_unique<DrawTile> (*this, true);
+    addChildComponent (*sampleTile);
     shownCustomVersion = Wavetables::customVersion();
 
     attachment.sendInitialUpdate();
@@ -253,7 +267,7 @@ ShapeGrid::~ShapeGrid() = default;
 
 void ShapeGrid::timerCallback()
 {
-    // A table drawn (from either oscillator) shows in Custom.
+    // A table drawn or made from a sample (from either oscillator) shows in its category.
     if (const auto version = Wavetables::customVersion(); version != shownCustomVersion)
     {
         shownCustomVersion = version;
@@ -282,9 +296,12 @@ void ShapeGrid::showCategory (int category)
     shownCategory = category;
 
     for (int i = 0; i < tiles.size(); ++i)
-        tiles[i]->setVisible (Wavetables::categoryOf (i) == category && (! Wavetables::isCustom (i) || Wavetables::isDrawn (i)));
+        tiles[i]->setVisible (Wavetables::categoryOf (i) == category
+                              && (! Wavetables::isCustom (i) || Wavetables::isDrawn (i))
+                              && (! Wavetables::isSampled (i) || Wavetables::isLoaded (i)));
 
     drawTile->setVisible (Wavetables::categories()[category] == "Custom");
+    sampleTile->setVisible (Wavetables::categories()[category] == "Sample");
 
     resized();
     repaint();
@@ -350,8 +367,9 @@ void ShapeGrid::resized()
         ++place;
     }
 
-    if (drawTile->isVisible())
-        drawTile->setBounds (area.getX() + (place % columns) * tileWidth, area.getY() + (place / columns) * tileHeight, tileWidth, tileHeight);
+    for (auto* tile : { drawTile.get(), sampleTile.get() })
+        if (tile->isVisible())
+            tile->setBounds (area.getX() + (place % columns) * tileWidth, area.getY() + (place / columns) * tileHeight, tileWidth, tileHeight);
 }
 
 GranularitySlider::GranularitySlider (WavefrontsProcessor& p, int oscIndex)
@@ -440,17 +458,51 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
             drawer.grabKeyboardFocus();
         };
 
-    // A drawn table drawn again: the drawer opens with its curves.
+    // A table made from a sample: the loader covers the screen, and Make table keeps it and chooses it.
+    addChildComponent (loader);
+    for (auto* grid : { &grid1, &grid2 })
+        grid->onLoadSample = [this] (int osc)
+        {
+            loader.setVisible (true);
+            loader.toFront (true);
+            loader.grabKeyboardFocus();
+            loader.start (osc);
+        };
+
+    loader.onFinish = [this] (const Wavetables::Sampled& sampled)
+    {
+        if (! sampled.cycles.empty())
+        {
+            const auto editing = loader.getEditing();
+            const auto index = editing >= 0 ? (Wavetables::replaceSampled (editing, sampled) ? editing : -1)
+                                            : Wavetables::addSampled (sampled);
+            if (index >= 0)
+                (loader.getOscillator() == 0 ? grid1 : grid2).select (index);
+        }
+
+        loader.setVisible (false);
+    };
+
+    // A drawn table drawn again: the drawer opens with its curves. One made from a sample opens in the loader.
     for (auto* grid : { &grid1, &grid2 })
         grid->onEdit = [this] (int osc, int table)
         {
+            if (Wavetables::isSampled (table))
+            {
+                loader.setVisible (true);
+                loader.toFront (true);
+                loader.grabKeyboardFocus();
+                loader.edit (osc, table);
+                return;
+            }
+
             drawer.edit (osc, table);
             drawer.setVisible (true);
             drawer.toFront (true);
             drawer.grabKeyboardFocus();
         };
 
-    // A drawn table deleted, once that's confirmed: an oscillator playing it changes to Basic Shapes.
+    // A drawn table (or one made from a sample) deleted, once that's confirmed: an oscillator playing it changes to Basic Shapes.
     for (auto* grid : { &grid1, &grid2 })
         grid->onDelete = [this] (int table)
         {
@@ -467,7 +519,10 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
                 if (result != 1 || safe == nullptr)
                     return;
 
-                Wavetables::deleteCustom (table);
+                if (Wavetables::isSampled (table))
+                    Wavetables::deleteSampled (table);
+                else
+                    Wavetables::deleteCustom (table);
 
                 for (auto* g : { &safe->grid1, &safe->grid2 })
                     if (g->getSelected() == table)
@@ -492,6 +547,7 @@ void OscillatorsPage::paint (juce::Graphics& g)
 void OscillatorsPage::resized()
 {
     drawer.setBounds (getLocalBounds());
+    loader.setBounds (getLocalBounds());
 
     auto area = getLocalBounds().reduced (20, 12);
 

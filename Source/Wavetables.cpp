@@ -699,6 +699,15 @@ namespace
         return list;
     }
 
+    // The sample slots' recipes stand in for them too; each is made from its cycles.
+    std::vector<Recipe> sampledSlots()
+    {
+        std::vector<Recipe> list;
+        for (int i = 0; i < numSampled; ++i)
+            list.push_back ({ "Sample " + juce::String (i + 1), "Sample", {}, {} });
+        return list;
+    }
+
     std::vector<Recipe> builtIn()
     {
         std::vector<Recipe> all;
@@ -713,6 +722,8 @@ namespace
         {
             auto all = builtIn();
             for (auto&& recipe : custom())
+                all.push_back (recipe);
+            for (auto&& recipe : sampledSlots())
                 all.push_back (recipe);
             return all;
         }();
@@ -812,6 +823,149 @@ namespace
         return store.curves[(size_t) slot];
     }
 
+    //==================================================================================================================
+    // The tables made from samples, and the file they're kept in. Each cycle is kept as 16-bit numbers, which is
+    // plenty for a cycle peaking at 1, and keeps a table of 128 cycles to a quarter of a megabyte.
+
+    juce::String cyclesToText (const std::vector<Cycle>& cycles)
+    {
+        std::vector<juce::int16> packed (cycles.size() * (size_t) cycleSize);
+
+        for (size_t c = 0; c < cycles.size(); ++c)
+            for (int i = 0; i < cycleSize; ++i)
+                packed[c * (size_t) cycleSize + (size_t) i] = (juce::int16) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, cycles[c][(size_t) i]) * 32767.0f);
+
+        return juce::MemoryBlock (packed.data(), packed.size() * sizeof (juce::int16)).toBase64Encoding();
+    }
+
+    std::vector<Cycle> cyclesFromText (const juce::String& text)
+    {
+        juce::MemoryBlock data;
+        constexpr auto cycleBytes = (size_t) cycleSize * sizeof (juce::int16);
+
+        if (! data.fromBase64Encoding (text) || data.getSize() % cycleBytes != 0)
+            return {};
+
+        const auto count = data.getSize() / cycleBytes;
+        if (count < 1 || count > (size_t) mostCycles)
+            return {};
+
+        std::vector<Cycle> cycles (count);
+        const auto* packed = static_cast<const juce::int16*> (data.getData());
+
+        for (size_t c = 0; c < count; ++c)
+            for (int i = 0; i < cycleSize; ++i)
+                cycles[c][(size_t) i] = (float) packed[c * (size_t) cycleSize + (size_t) i] / 32767.0f;
+
+        return cycles;
+    }
+
+    struct SampledStore
+    {
+        std::mutex lock;
+        juce::File file = CustomStore::defaultFile().getSiblingFile ("SampleTables.xml");
+        bool loaded = false;
+        std::array<Sampled, numSampled> tables;
+
+        void loadIfNeeded()
+        {
+            if (std::exchange (loaded, true))
+                return;
+
+            if (const auto xml = juce::parseXML (file))
+            {
+                for (const auto* table : xml->getChildWithTagNameIterator ("Table"))
+                {
+                    const auto slot = table->getIntAttribute ("slot", -1);
+                    if (juce::isPositiveAndBelow (slot, numSampled))
+                        tables[(size_t) slot] = sampledFromXml (*table);
+                }
+            }
+        }
+
+        void save() const
+        {
+            juce::XmlElement xml ("SampleTables");
+
+            for (int slot = 0; slot < numSampled; ++slot)
+            {
+                if (tables[(size_t) slot].cycles.empty())
+                    continue;
+
+                auto table = sampledToXml (tables[(size_t) slot], "Table");
+                table->setAttribute ("slot", slot);
+                xml.addChildElement (table.release());
+            }
+
+            file.getParentDirectory().createDirectory();
+            xml.writeTo (file);
+        }
+    };
+
+    SampledStore& sampledStore()
+    {
+        static SampledStore store;
+        return store;
+    }
+
+    Sampled storedSampled (int slot)
+    {
+        auto& store = sampledStore();
+        const std::lock_guard guard (store.lock);
+        store.loadIfNeeded();
+        return store.tables[(size_t) slot];
+    }
+
+    /** The recipe for a table made from a sample: its cycles' harmonics, crossfading from one cycle to the next
+        through the table. Not yet loaded, it's silent. */
+    Recipe sampledRecipe (int index)
+    {
+        const auto sampled = storedSampled (index - numBuiltIn() - numCustom);
+        auto recipe = recipes()[(size_t) index];
+
+        // Each cycle's harmonics, found once.
+        auto spectra = std::make_shared<std::vector<std::vector<std::complex<double>>>>();
+        {
+            juce::dsp::FFT fft (juce::roundToInt (std::log2 (cycleSize)));
+            std::vector<juce::dsp::Complex<float>> in ((size_t) cycleSize), out ((size_t) cycleSize);
+
+            for (const auto& cycle : sampled.cycles)
+            {
+                for (int n = 0; n < cycleSize; ++n)
+                    in[(size_t) n] = { cycle[(size_t) n], 0.0f };
+
+                fft.perform (in.data(), out.data(), false);
+                auto& spectrum = spectra->emplace_back ((size_t) (cycleSize / 2));
+
+                for (int k = 1; k < cycleSize / 2; ++k)
+                    spectrum[(size_t) k] = { out[(size_t) k].real(), out[(size_t) k].imag() };
+            }
+        }
+
+        recipe.spectrum = [spectra] (double t, Harmonics& h)
+        {
+            if (spectra->empty())
+                return;
+
+            if (spectra->size() == 1)
+            {
+                std::copy (spectra->front().begin(), spectra->front().end(), h.c.begin());
+                return;
+            }
+
+            const auto place = clamp01 (t) * (double) (spectra->size() - 1);
+            const auto k = juce::jmin ((int) place, (int) spectra->size() - 2);
+            const auto between = place - k;
+            const auto& a = (*spectra)[(size_t) k];
+            const auto& b = (*spectra)[(size_t) k + 1];
+
+            for (size_t i = 0; i < a.size(); ++i)
+                h.c[i] = a[i] * (1.0 - between) + b[i] * between;
+        };
+
+        return recipe;
+    }
+
     /** The recipe for a custom table: its curves, each read smoothly between its points, crossfading from one to
         the next through the table. Undrawn, it's silent. */
     Recipe customRecipe (int index)
@@ -842,6 +996,9 @@ namespace
 
     const Recipe& recipeAt (int index, Recipe& customHolder)
     {
+        if (index >= numBuiltIn() + numCustom)
+            return customHolder = sampledRecipe (index);
+
         if (index >= numBuiltIn())
             return customHolder = customRecipe (index);
 
@@ -1055,7 +1212,7 @@ namespace
 
             std::vector<Recipe> custom;
             for (int i = numBuiltIn(); i < (int) list.size(); ++i)
-                custom.push_back (customRecipe (i));
+                custom.push_back (i < numBuiltIn() + numCustom ? customRecipe (i) : sampledRecipe (i));
 
             // Rough and quick: sampled coarsely, and kept to the first 127 harmonics.
             parallelFor ((int) list.size() * previewFrames, [&] (int job, Scratch& scratch)
@@ -1107,7 +1264,7 @@ juce::Array<int> tablesIn (int category)
 {
     juce::Array<int> result;
     for (int i = 0; i < numTables(); ++i)
-        if (categoryOf (i) == category && (! isCustom (i) || isDrawn (i)))
+        if (categoryOf (i) == category && (! isCustom (i) || isDrawn (i)) && (! isSampled (i) || isLoaded (i)))
             result.add (i);
     return result;
 }
@@ -1143,7 +1300,7 @@ Frames preview (int index)
 }
 
 int firstCustom()                               { return numBuiltIn(); }
-bool isCustom (int index)                       { return index >= numBuiltIn() && index < numTables(); }
+bool isCustom (int index)                       { return index >= numBuiltIn() && index < numBuiltIn() + numCustom; }
 bool isDrawn (int index)                        { return isCustom (index) && ! storedCurves (index - numBuiltIn()).empty(); }
 std::vector<Curve> curvesOf (int index)         { return isCustom (index) ? storedCurves (index - numBuiltIn()) : std::vector<Curve>(); }
 int customVersion()                             { return customStore().version.load(); }
@@ -1160,6 +1317,29 @@ void useCustomFile (const juce::File& file)
 
 namespace
 {
+    /** Makes a drawn or sampled slot's table and preview again, after it's changed. The table it had stays alive, as
+        a note may still be playing it. */
+    void remake (const Recipe& recipe, int index)
+    {
+        // Its table, made now, takes the place of the one it had.
+        auto table = make (recipe);
+        auto& slot = *slots()[(size_t) index];
+        {
+            const std::lock_guard guard (slot.lock);
+            slot.owned.push_back (std::move (table));
+            slot.table.store (slot.owned.back().get(), std::memory_order_release);
+        }
+
+        // And its preview.
+        auto& data = const_cast<std::vector<float>&> (previews());
+        parallelFor (previewFrames, [&] (int f, Scratch& scratch)
+        {
+            makePreviewFrame (recipe, f, scratch, data.data() + ((size_t) index * previewFrames + (size_t) f) * displayPoints);
+        });
+
+        ++customStore().version;
+    }
+
     /** Keeps a custom slot's curves (none to delete it), saves them, and makes its table and preview again. The
         table it had stays alive, as a note may still be playing it. */
     void storeCustom (int index, const std::vector<Curve>& curves)
@@ -1172,24 +1352,7 @@ namespace
             store.save();
         }
 
-        // Its table, made now, takes the place of the one it had.
-        auto table = make (customRecipe (index));
-        auto& slot = *slots()[(size_t) index];
-        {
-            const std::lock_guard guard (slot.lock);
-            slot.owned.push_back (std::move (table));
-            slot.table.store (slot.owned.back().get(), std::memory_order_release);
-        }
-
-        // And its preview.
-        auto& data = const_cast<std::vector<float>&> (previews());
-        const auto recipe = customRecipe (index);
-        parallelFor (previewFrames, [&] (int f, Scratch& scratch)
-        {
-            makePreviewFrame (recipe, f, scratch, data.data() + ((size_t) index * previewFrames + (size_t) f) * displayPoints);
-        });
-
-        ++customStore().version;
+        remake (customRecipe (index), index);
     }
 
     bool isValid (const std::vector<Curve>& curves)
@@ -1203,7 +1366,7 @@ int addCustom (const std::vector<Curve>& curves)
     if (! isValid (curves))
         return -1;
 
-    for (int index = numBuiltIn(); index < numTables(); ++index)
+    for (int index = firstCustom(); index < firstCustom() + numCustom; ++index)
     {
         if (! isDrawn (index))
         {
@@ -1238,7 +1401,7 @@ int restoreCustom (int savedIndex, const std::vector<Curve>& curves)
     if (isCustom (savedIndex) && curvesOf (savedIndex) == curves)
         return savedIndex;
 
-    for (int index = numBuiltIn(); index < numTables(); ++index)
+    for (int index = firstCustom(); index < firstCustom() + numCustom; ++index)
         if (curvesOf (index) == curves)
             return index;
 
@@ -1270,6 +1433,117 @@ std::vector<Curve> curvesFromText (const juce::String& text)
             value = std::isfinite (value) ? juce::jlimit (-1.0f, 1.0f, value) : 0.0f;
 
     return isValid (curves) ? curves : std::vector<Curve>();
+}
+
+//======================================================================================================================
+int firstSampled()                              { return numBuiltIn() + numCustom; }
+bool isSampled (int index)                      { return index >= firstSampled() && index < firstSampled() + numSampled; }
+bool isLoaded (int index)                       { return isSampled (index) && ! storedSampled (index - firstSampled()).cycles.empty(); }
+Sampled sampledOf (int index)                   { return isSampled (index) ? storedSampled (index - firstSampled()) : Sampled(); }
+
+namespace
+{
+    void storeSampled (int index, const Sampled& sampled)
+    {
+        {
+            auto& store = sampledStore();
+            const std::lock_guard guard (store.lock);
+            store.loadIfNeeded();
+            store.tables[(size_t) (index - firstSampled())] = sampled;
+            store.save();
+        }
+
+        remake (sampledRecipe (index), index);
+    }
+
+    bool isValid (const Sampled& sampled)
+    {
+        return ! sampled.cycles.empty() && sampled.cycles.size() <= (size_t) mostCycles;
+    }
+}
+
+int addSampled (const Sampled& sampled)
+{
+    if (! isValid (sampled))
+        return -1;
+
+    for (int index = firstSampled(); index < firstSampled() + numSampled; ++index)
+    {
+        if (! isLoaded (index))
+        {
+            storeSampled (index, sampled);
+            return index;
+        }
+    }
+
+    return -1;
+}
+
+bool replaceSampled (int index, const Sampled& sampled)
+{
+    if (! isLoaded (index) || ! isValid (sampled))
+        return false;
+
+    storeSampled (index, sampled);
+    return true;
+}
+
+void deleteSampled (int index)
+{
+    if (isLoaded (index))
+        storeSampled (index, {});
+}
+
+int restoreSampled (int savedIndex, const Sampled& sampled)
+{
+    if (! isValid (sampled))
+        return -1;
+
+    if (isSampled (savedIndex) && sampledOf (savedIndex) == sampled)
+        return savedIndex;
+
+    for (int index = firstSampled(); index < firstSampled() + numSampled; ++index)
+        if (sampledOf (index) == sampled)
+            return index;
+
+    if (isSampled (savedIndex) && ! isLoaded (savedIndex))
+    {
+        storeSampled (savedIndex, sampled);
+        return savedIndex;
+    }
+
+    return addSampled (sampled);
+}
+
+std::unique_ptr<juce::XmlElement> sampledToXml (const Sampled& sampled, const juce::String& tagName)
+{
+    auto xml = std::make_unique<juce::XmlElement> (tagName);
+    xml->setAttribute ("source", sampled.source);
+    xml->setAttribute ("start", sampled.start);
+    xml->setAttribute ("end", sampled.end);
+    xml->setAttribute ("cycles", (int) sampled.cycles.size());
+    xml->setAttribute ("data", cyclesToText (sampled.cycles));
+    return xml;
+}
+
+Sampled sampledFromXml (const juce::XmlElement& xml)
+{
+    Sampled sampled;
+    sampled.cycles = cyclesFromText (xml.hasAttribute ("data") ? xml.getStringAttribute ("data") : xml.getAllSubText().trim());
+    sampled.source = xml.getStringAttribute ("source");
+    sampled.start = xml.getDoubleAttribute ("start");
+    sampled.end = xml.getDoubleAttribute ("end");
+    return sampled;
+}
+
+void useSampledFile (const juce::File& file)
+{
+    auto& store = sampledStore();
+    const std::lock_guard guard (store.lock);
+    store.file = file;
+    store.loaded = false;
+    for (auto& table : store.tables)
+        table = {};
 }
 
 int levelFor (double frequency, double sampleRate) noexcept

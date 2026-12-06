@@ -807,6 +807,25 @@ juce::ValueTree WavefrontsProcessor::createSoundState()
     if (drawn.getNumChildren() > 0)
         state.appendChild (drawn, nullptr);
 
+    // And the cycles of any table made from a sample.
+    state.removeChild (state.getChildWithName (sampledTablesType), nullptr);
+    juce::ValueTree sampledTables (sampledTablesType);
+
+    for (const auto* param : { shape1Param, shape2Param })
+    {
+        const auto index = (int) param->load();
+
+        if (Wavetables::isLoaded (index) && ! sampledTables.getChildWithProperty ("index", index).isValid())
+        {
+            auto table = juce::ValueTree::fromXml (*Wavetables::sampledToXml (Wavetables::sampledOf (index), "Table"));
+            table.setProperty ("index", index, nullptr);
+            sampledTables.appendChild (table, nullptr);
+        }
+    }
+
+    if (sampledTables.getNumChildren() > 0)
+        state.appendChild (sampledTables, nullptr);
+
     return state;
 }
 
@@ -822,6 +841,8 @@ void WavefrontsProcessor::loadSoundState (juce::ValueTree state)
     state.removeChild (moves, nullptr);
     const auto drawn = state.getChildWithName (drawnTablesType);
     state.removeChild (drawn, nullptr);
+    const auto sampledTables = state.getChildWithName (sampledTablesType);
+    state.removeChild (sampledTables, nullptr);
 
     // A sound saved before a parameter was added leaves it as it starts, rather than as it was.
     for (const auto& child : initState)
@@ -836,6 +857,19 @@ void WavefrontsProcessor::loadSoundState (juce::ValueTree state)
     {
         const auto saved = (int) table.getProperty ("index", -1);
         const auto now = Wavetables::restoreCustom (saved, Wavetables::curvesFromText (table.getProperty ("curves").toString()));
+
+        if (now >= 0 && now != saved)
+            for (const auto* id : { ParamIDs::shape1, ParamIDs::shape2 })
+                if ((int) parameters.getRawParameterValue (id)->load() == saved)
+                    setParameterValue (id, (float) now);
+    }
+
+    // So do the tables made from samples.
+    for (const auto& table : sampledTables)
+    {
+        const auto saved = (int) table.getProperty ("index", -1);
+        const auto xml = table.createXml();
+        const auto now = xml != nullptr ? Wavetables::restoreSampled (saved, Wavetables::sampledFromXml (*xml)) : -1;
 
         if (now >= 0 && now != saved)
             for (const auto* id : { ParamIDs::shape1, ParamIDs::shape2 })

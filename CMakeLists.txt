@@ -48,6 +48,8 @@ target_sources(Wavefronts
         Source/FilterStage.cpp
         Source/FiltersPage.cpp
         Source/FactoryPresets.cpp
+        Source/SampleAnalysis.cpp
+        Source/SampleLoader.cpp
         Source/Favorites.cpp
         Source/PresetBar.cpp
         Source/PresetSearch.cpp

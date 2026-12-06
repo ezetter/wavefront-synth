@@ -27,7 +27,7 @@ Play notes with:
 
 ### Oscillators
 
-- **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital, Custom) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
+- **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital, Custom, Sample) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
 - **Drawing a wavetable:** the Custom tab holds the tables you've drawn, and ends with a **Draw a table** tile. Click it to open the drawer over the screen:
   - The table is drawn as a few **curves**, each one cycle of a wave, spread evenly through the table: the first at its start, the last at its end. **Curves** sets how many, from 2 to 32 (4 to begin with).
   - Each curve starts as a flat line across the middle of the frame. The two ends of a curve are one point, so the wave joins up as it cycles: drawing at either end moves the other with it.
@@ -44,6 +44,15 @@ Play notes with:
   There's room for 16 drawn tables. They're kept in `~/Library/Application Support/Wavefronts/CustomTables.xml`, so every sound and every instance of the synth can use them.
 
   A sound (or a host's project) also saves the curves of any drawn table its oscillators play, so it brings them with it. Loaded where its slot is empty, the table goes back in that slot. Where the slot holds the same curves, nothing changes. Where it's since been drawn over (or deleted and used again), the table comes back in the slot that already has the same curves, or else in the first free one, and the sound plays it from there; so a sound keeps the table it was saved with even after you've edited it. If every slot's taken, the sound plays whatever's in its old slot.
+- **Making a wavetable from a sample:** the Sample tab holds tables made from sound files, and ends with a **Load a sample** tile. Click it to choose a file (WAV, AIFF, FLAC, Ogg, MP3, M4A or CAF; you can also drop one on the loader). The loader shows the whole sample, mixed to mono:
+  - **Start** and **End** set the stretch to take waveforms from, in seconds, starting as the whole sample. Drag either marker over the sample (or click near one), type a time in its box, or double-click the sample to take all of it again.
+  - **Waveforms** sets how many single cycles to take, from 1 to 128 (32 to begin with), evenly through the stretch: the first starts at Start and the last ends at End. A tick above the sample marks each one.
+  - The table they make shows below, as it will play: its frames crossfade from each waveform to the next, so 128 waveforms fill the table frame for frame, and fewer morph between them.
+  - To find a cycle it needs the sound's pitch, which shows at the right (named as the keyboard names notes, middle C being C3, with its frequency). It's found where the sound repeats best, first over the whole stretch, which settles the octave, then at each waveform's own place, so a pitch that drifts or wavers is followed. Each cycle is resampled to the same length, keeping up to 511 harmonics, and turned so its fundamental starts at the same point as every other's, so neighbouring cycles crossfade without cancelling out. A sound with no steady pitch (noise, a drum) says so, and is cut into slices about 23 ms long instead.
+  - Each waveform is scaled to the same peak, as every table's frames are, so a sample fading in or out plays at one level through the table; shape the loudness with an envelope.
+  - **Make table** adds it to Sample as Sample 1, Sample 2 and so on, and chooses it for the oscillator. **Cancel** (or Escape) leaves everything as it was.
+
+  A sample table's tile shows **Edit**, **Copy** and **Delete** while the pointer's over it. Edit opens the loader on the same file, stretch and number of waveforms to change them; Make table changes it in its place. If the file has moved, it says so, and choosing it (or another) makes the table afresh. Copy opens the drawer with curves taken through it, as for any table. There's room for 16 sample tables, kept (the waveforms themselves, not the file) in `~/Library/Application Support/Wavefronts/SampleTables.xml`, and a sound or preset playing one saves its waveforms too, so it brings the table with it as it does a drawn one. That makes such a sound up to about 350 KB.
 - **Osc 1 Level, Osc 2 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
 - **Osc 1 Granularity, Osc 2 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
 - **Volume:** sets the output level.
@@ -153,7 +162,7 @@ Most shape each note's loudness with an envelope on the volume, so turning the V
 
 Each table holds 128 single-cycle frames that morph from one end to the other. Moving through a table's position crossfades smoothly between neighbouring frames, unless the oscillator's granularity is set to a number of steps (see Oscillators above).
 
-There are 83 built-in tables in 8 categories, and up to 16 drawn ones in Custom. Most come from EZ Wavetable; the six marked ★ are Wavefronts' own.
+There are 83 built-in tables in 8 categories, up to 16 drawn ones in Custom, and up to 16 made from samples in Sample. Most come from EZ Wavetable; the six marked ★ are Wavefronts' own.
 
 | Category | Tables |
 | --- | --- |
@@ -190,7 +199,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 
 | File | What it does |
 | --- | --- |
-| `Source/Wavetables.*` | Defines the 83 built-in tables and their categories, makes their band-limited frames, and makes, keeps and loads the drawn ones, and takes curves through any table to copy it |
+| `Source/Wavetables.*` | Defines the 83 built-in tables and their categories, makes their band-limited frames, makes, keeps and loads the drawn ones and those made from samples, and takes curves through any table to copy it |
 | `Source/PluginProcessor.*` | The parameters, saving and loading presets, the voices (16 at once, each with its own five filters), the levels and an effects chain for each oscillator |
 | `Source/Chorus.*`, `Source/Delay.*`, `Source/Reverb.*` | The effects, from EZ Synth |
 | `Source/PluginEditor.*` | The window, the tabs, the presets' place in the header and the Play screen's layout |
@@ -199,6 +208,8 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
 | `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles, level dials and granularity sliders |
 | `Source/TableDrawer.*` | The drawer for drawing a new table, drawing one again, or drawing on a copy of any table |
+| `Source/SampleAnalysis.*` | Reading a sound file, finding its pitch, and taking evenly spaced single cycles from it |
+| `Source/SampleLoader.*` | The loader for making a table from a sample: the sample with its markers, start, end, how many waveforms, and the table they make |
 | `Source/FilterStage.*` | A filter (low pass, mid pass, high pass or notch), from EZ Synth, and how much it lets through at each frequency, for drawing it |
 | `Source/FiltersPage.*` | The Filters screen: the five filters' panels and the graph of what they do together |
 | `Source/EffectsPage.*` | The Effects screen: a panel of switches and dials for each effect |
@@ -206,7 +217,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -215,7 +226,7 @@ All of these can be automated from a host:
 
 | Parameter | Range |
 | --- | --- |
-| Osc 1 Shape, Osc 2 Shape | one of the 83 built-in tables or Custom 1–16 |
+| Osc 1 Shape, Osc 2 Shape | one of the 83 built-in tables, Custom 1–16 or Sample 1–16 |
 | Osc 1 Position, Osc 2 Position | 0 – 1, through the table |
 | Osc 1 Level, Osc 2 Level | 0 – 100% |
 | Volume | 0 – 100% |

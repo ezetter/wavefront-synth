@@ -120,6 +120,58 @@ namespace Wavetables
         the first free slot. Gives -1 if it's nowhere and every slot's been drawn. */
     int restoreCustom (int savedIndex, const std::vector<Curve>& curves);
 
+    //==================================================================================================================
+    /** Tables made from samples, kept in the Sample category, after the drawn ones: Sample 1 to Sample 16. Each is a
+        few single cycles (1 to 128) taken from a sample, spread evenly through the table from its first frame to its
+        last, and the frames between them crossfade from one to the next. A slot that hasn't been loaded is silent
+        and isn't shown. Like the drawn tables, they're kept in a file for every sound and every instance of the
+        synth, and a sound saved with one brings it along. */
+    constexpr int numSampled = 16;
+    constexpr int cycleSize = 1024;                 // points in one cycle taken from a sample: up to 511 harmonics
+    constexpr int mostCycles = 128;
+
+    /** One cycle taken from a sample, peaking at no more than 1. */
+    using Cycle = std::array<float, cycleSize>;
+
+    /** A table made from a sample: its cycles, and where they came from, so it can be loaded again to change it. */
+    struct Sampled
+    {
+        std::vector<Cycle> cycles;
+        juce::String source;                        // the sample's file
+        double start = 0.0, end = 0.0;              // the stretch of it the cycles were taken from, in seconds
+
+        bool operator== (const Sampled& other) const   { return cycles == other.cycles; }
+    };
+
+    int firstSampled();
+    bool isSampled (int index);
+
+    /** Whether a sample slot holds a table. */
+    bool isLoaded (int index);
+
+    /** A sample slot's table, or one with no cycles if it hasn't been loaded. */
+    Sampled sampledOf (int index);
+
+    /** Keeps a table made from a sample in the first free sample slot, and gives its index, or -1 if all are taken. */
+    int addSampled (const Sampled&);
+
+    /** Makes a loaded sample slot's table again from new cycles, keeping its slot. */
+    bool replaceSampled (int index, const Sampled&);
+
+    /** Deletes a table made from a sample (or a drawn one): its slot goes silent and free again. */
+    void deleteSampled (int index);
+
+    /** Brings back a table made from a sample that a sound was saved with, as restoreCustom does for drawn ones. */
+    int restoreSampled (int savedIndex, const Sampled&);
+
+    /** A table made from a sample, packed into XML for saving with a sound, and unpacked again (with no cycles if
+        it isn't one). */
+    std::unique_ptr<juce::XmlElement> sampledToXml (const Sampled&, const juce::String& tagName);
+    Sampled sampledFromXml (const juce::XmlElement&);
+
+    /** Keeps the sample tables in this file rather than the usual one (for the tests). */
+    void useSampledFile (const juce::File&);
+
     /** Curves that make a copy of any table, built-in or drawn, to draw on: frames taken evenly through it from its
         first to its last, each one cycle of curvePoints points (its frame with up to 128 harmonics, as many as a
         curve holds), scaled down only if it would go past -1 to 1. With a count of 0, it's the fewest curves (from 2
@@ -135,7 +187,8 @@ namespace Wavetables
     juce::String curvesToText (const std::vector<Curve>&);
     std::vector<Curve> curvesFromText (const juce::String&);
 
-    /** Counts changes to the custom tables, so a screen showing them can tell when to look again. */
+    /** Counts changes to the drawn tables and those made from samples, so a screen showing them can tell when to
+        look again. */
     int customVersion();
 
     /** Keeps the custom tables in this file rather than the usual one (for the tests). Call before anything else. */

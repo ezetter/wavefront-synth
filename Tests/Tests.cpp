@@ -5,6 +5,7 @@
 #include "../Source/Favorites.h"
 #include "../Source/FiltersPage.h"
 #include "../Source/PresetBar.h"
+#include "../Source/SampleAnalysis.h"
 #include "../Source/PluginProcessor.h"
 #include "../Source/TableDrawer.h"
 #include "../Source/Wavetables.h"
@@ -987,6 +988,134 @@ namespace
             std::cout << "  " << count << ": " << tables;
         std::cout << "; furthest off " << worstName << ", " << juce::roundToInt (worst * 100.0f) << "%\n";
     }
+
+    /** Making tables from samples: a pitched sound's cycles found and lined up, a sound with no pitch sliced, and
+        the tables kept, saved with a sound, and brought back. */
+    void checkSamples()
+    {
+        constexpr double rate = 48000.0, pitch = 220.0, seconds = 2.0;
+
+        // A sound that turns from a sine into a sawtooth-like wave over two seconds, wavering a little in pitch, saved
+        // as a WAV file and read back.
+        const juce::TemporaryFile wavFile (".wav");
+        {
+            juce::AudioBuffer<float> buffer (2, (int) (rate * seconds));
+            double phase = 0.0;
+
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                const auto t = n / rate;
+                const auto along = t / seconds;
+                phase += pitch * (1.0 + 0.005 * std::sin (juce::MathConstants<double>::twoPi * 5.0 * t)) / rate;
+                double value = 0.0;
+
+                for (int h = 1; h <= 20; ++h)
+                    value += (h == 1 ? 1.0 : along) * std::sin (juce::MathConstants<double>::twoPi * h * phase) / h;
+
+                buffer.setSample (0, n, (float) (0.5 * value));
+                buffer.setSample (1, n, (float) (0.5 * value));
+            }
+
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> stream (wavFile.getFile().createOutputStream());
+            const auto options = juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (24);
+            if (auto writer = wav.createWriterFor (stream, options))
+                writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+        }
+
+        juce::String error;
+        const auto audio = SampleAnalysis::load (wavFile.getFile(), error);
+        check (audio.has_value(), "a WAV file didn't load: " + error);
+
+        if (! audio)
+            return;
+
+        check (std::abs (audio->getLength() - seconds) < 0.01, "a sample's length is " + juce::String (audio->getLength()));
+
+        const auto result = SampleAnalysis::analyse (*audio, 0.0, audio->getLength(), 16);
+        check (std::abs (result.pitch - pitch) < 3.0, "a 220 Hz sample's pitch was found as " + juce::String (result.pitch));
+        check (result.cycles.size() == 16 && result.positions.front() < 0.001 && result.positions.back() > 1.9,
+               "the cycles aren't spread from start to end");
+
+        // The first cycle is a sine, turned to start rising through the middle; the last has the sawtooth's
+        // harmonics. Every cycle starts the same way, so neighbours line up.
+        const auto& first = result.cycles.front();
+        check (std::abs (first[0]) < 0.05f && std::abs (first[Wavetables::cycleSize / 4] - 1.0f) < 0.05f,
+               "the first cycle isn't a sine starting at zero: " + juce::String (first[0]) + ", " + juce::String (first[256]));
+
+        auto lineUp = 0.0f;
+        for (size_t c = 1; c < result.cycles.size(); ++c)
+        {
+            double sum = 0.0, a2 = 0.0, b2 = 0.0;
+            for (int i = 0; i < Wavetables::cycleSize; ++i)
+            {
+                sum += result.cycles[c - 1][(size_t) i] * result.cycles[c][(size_t) i];
+                a2 += result.cycles[c - 1][(size_t) i] * result.cycles[c - 1][(size_t) i];
+                b2 += result.cycles[c][(size_t) i] * result.cycles[c][(size_t) i];
+            }
+            lineUp = juce::jmax (lineUp, 1.0f - (float) (sum / std::sqrt (a2 * b2)));
+        }
+        check (lineUp < 0.05f, "neighbouring cycles don't line up: " + juce::String (lineUp));
+
+        // Part of it, from a start to an end.
+        const auto part = SampleAnalysis::analyse (*audio, 0.5, 1.0, 3);
+        check (part.cycles.size() == 3 && std::abs (part.positions.front() - 0.5) < 0.001 && part.positions.back() < 1.0,
+               "a stretch of a sample isn't where its cycles come from");
+
+        // Noise has no pitch, so it's sliced.
+        {
+            auto noise = *audio;
+            juce::Random random (7);
+            for (auto& value : noise.samples)
+                value = random.nextFloat() * 2.0f - 1.0f;
+
+            const auto sliced = SampleAnalysis::analyse (noise, 0.0, noise.getLength(), 8);
+            check (juce::exactlyEqual (sliced.pitch, 0.0) && sliced.cycles.size() == 8, "noise was given a pitch of " + juce::String (sliced.pitch));
+        }
+
+        // Kept in the Sample category, in a file of the tests' own, and saved with a sound.
+        const juce::TemporaryFile sampledFile (".xml");
+        Wavetables::useSampledFile (sampledFile.getFile());
+
+        Wavetables::Sampled sampled { result.cycles, wavFile.getFile().getFullPathName(), 0.0, audio->getLength() };
+        const auto index = Wavetables::addSampled (sampled);
+        check (index == Wavetables::firstSampled() && Wavetables::isLoaded (index), "a table made from a sample didn't go in Sample 1");
+        check (Wavetables::tablesIn (Wavetables::categories().indexOf ("Sample")).size() == 1, "the Sample category doesn't show it alone");
+        check (! Wavetables::isCustom (index) && Wavetables::isSampled (index), "a sample table counts as drawn");
+
+        const auto kept = Wavetables::sampledOf (index);
+        auto worst = 0.0f;
+        for (size_t c = 0; c < kept.cycles.size(); ++c)
+            for (int i = 0; i < Wavetables::cycleSize; ++i)
+                worst = juce::jmax (worst, std::abs (kept.cycles[c][(size_t) i] - result.cycles[c][(size_t) i]));
+        check (worst < 1.0e-4f && kept.source == sampled.source, "a sample table isn't kept as it was made");
+
+        // Its table plays its cycles: the first frame a sine.
+        {
+            const auto& table = Wavetables::get (index);
+            const auto* frame = table.frame (3, 0);
+            check (std::abs (frame[64] - 1.0f) < 0.05f, "a sample table's first frame isn't its first cycle");
+        }
+
+        // Saved with a sound and brought back, as a drawn table is.
+        {
+            WavefrontsProcessor saved;
+            saved.setParameterValue (ParamIDs::shape2, (float) index);
+            juce::MemoryBlock state;
+            saved.getStateInformation (state);
+
+            Wavetables::deleteSampled (index);
+            check (! Wavetables::isLoaded (index), "a sample table wasn't deleted");
+
+            WavefrontsProcessor loaded;
+            loaded.setStateInformation (state.getData(), (int) state.getSize());
+            check (Wavetables::isLoaded (index) && (int) loaded.parameters.getRawParameterValue (ParamIDs::shape2)->load() == index,
+                   "a sound didn't bring back its sample table");
+        }
+
+        Wavetables::deleteSampled (index);
+        std::cout << "Samples: a 220 Hz sample's pitch found as " << result.pitch << " Hz, " << SampleAnalysis::describePitch (result.pitch) << "\n";
+    }
 }
 
 int main()
@@ -1008,6 +1137,7 @@ int main()
     checkFilters();
     checkPresets();
     checkCopying();
+    checkSamples();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");
     return failures == 0 ? 0 : 1;

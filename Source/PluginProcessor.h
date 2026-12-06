@@ -337,6 +337,7 @@ private:
 
     // In a saved sound, alongside the parameters: the curves of the drawn tables it plays.
     inline static const juce::Identifier drawnTablesType { "DrawnTables" };
+    inline static const juce::Identifier sampledTablesType { "SampleTables" };
 
     struct EffectParams
     {
