@@ -32,6 +32,7 @@ namespace
 void Trail::update (int osc, int newShape, float position, int jumps, float oscLevel, float secondsElapsed)
 {
     constexpr float fadeSeconds = 0.6f;   // the time it takes a ripple to fade to about a third, whatever the wavefront does
+    constexpr float jumpSeconds = 0.5f;   // a jump leaves the wake of a sweep this long from where it was to where it is
     const auto last = Wavetables::numFrames - 1;
 
     // A new table starts with no trail behind its wavefront.
@@ -50,16 +51,34 @@ void Trail::update (int osc, int newShape, float position, int jumps, float oscL
         lastPosition = position;
 
     // Every frame the wavefront crossed since last time lights up, in the colour the wavefront has now, as bright as
-    // the oscillator is loud: crossed while it's silent, it stays unseen. But a jump (a note starting an LFO or
-    // envelope over, a saw wrapping round, a square or S&H stepping) isn't a sweep: lighting everything it skipped
-    // would put ripples where the wavefront's about to go, so it leaves none.
+    // the oscillator is loud: crossed while it's silent, it stays unseen. A jump (a note starting an LFO or envelope
+    // over, a saw wrapping round, a square or S&H stepping) leaves the wake a sweep would have, had the wavefront moved
+    // smoothly from where it was to where it is over the last half second: brightest at the new position, fading back
+    // towards the old, each frame in the colour the wavefront would have had there.
     const auto jumped = jumps != lastJumps;
     lastJumps = jumps;
 
     const auto from = juce::jmin (lastPosition, position) * last;
     const auto to = juce::jmax (lastPosition, position) * last;
 
-    if (to > from && ! jumped)
+    if (to > from && jumped)
+    {
+        const auto distance = std::abs (position - lastPosition) * last;
+
+        for (int f = (int) std::ceil (from); f <= (int) std::floor (to); ++f)
+        {
+            const auto along = std::abs ((float) f - lastPosition * last) / distance;   // 0 at the old position, 1 at the new
+            const auto wake = std::exp (-jumpSeconds * (1.0f - along) / fadeSeconds);
+
+            if (wake >= strength[(size_t) f])
+            {
+                strength[(size_t) f] = wake;
+                colour[(size_t) f] = oscColour (osc, (float) f / (float) last);
+                level[(size_t) f] = juce::jlimit (0.0f, 1.0f, oscLevel);
+            }
+        }
+    }
+    else if (to > from)
     {
         const auto colourNow = oscColour (osc, position);
 

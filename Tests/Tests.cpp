@@ -544,8 +544,15 @@ namespace
             trail.update (0, 0, 0.3f, 0, 0.0f, 0.016f);
             check (juce::exactlyEqual (trail.level[(size_t) (0.35f * (Wavetables::numFrames - 1))], 0.0f), "a ripple crossed in silence shows");
 
+            // A jump from 0.3 to 0.9 leaves the wake of a half-second sweep: brightest at the new position, fading back
+            // towards the old, and nothing past where it landed.
             trail.update (0, 0, 0.9f, 1, 0.8f, 0.016f);
-            check (trail.strength[(size_t) (0.6f * (Wavetables::numFrames - 1))] < 0.5f, "a jump left ripples over what it skipped");
+            const auto at = [&] (float p) { return trail.strength[(size_t) std::lround (p * (Wavetables::numFrames - 1))]; };
+            check (at (0.89f) > 0.95f, "a jump left no ripple where it landed");
+            check (at (0.6f) > 0.55f && at (0.6f) < 0.75f, "a jump's wake wasn't half faded halfway back");
+            check (at (0.45f) < at (0.6f) && at (0.45f) > 0.3f, "a jump's wake didn't fade back towards where it came from");
+            check (std::abs (trail.level[(size_t) std::lround (0.6f * (Wavetables::numFrames - 1))] - 0.8f) < 1.0e-5f, "a jump's wake wasn't as loud as the oscillator");
+            check (at (0.95f) <= 0.0f, "a jump left ripples past where it landed");
 
             trail.update (0, 0, 0.85f, 1, 0.8f, 0.016f);
             const auto swept = (size_t) (0.87f * (Wavetables::numFrames - 1));

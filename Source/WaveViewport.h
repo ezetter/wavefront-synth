@@ -41,7 +41,7 @@ namespace Look
 
         /** Lights every frame the wavefront crossed since last time, as bright as the oscillator's level, and fades
             the rest. Jumps counts the times its position's been jumped rather than swept: one since last time leaves
-            no ripples, since what it skipped is still to come. */
+            the wake of a half-second sweep from where it was to where it is. */
         void update (int osc, int newShape, float position, int jumps, float oscLevel, float secondsElapsed);
     };
 
