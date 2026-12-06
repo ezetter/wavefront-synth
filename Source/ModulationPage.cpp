@@ -208,12 +208,19 @@ namespace
             }
 
             const juce::Point<float> at { pad.getX() + across * pad.getWidth(), pad.getBottom() - up * pad.getHeight() };
-            if (engine.getPointerAssignment (0).on)
+            const auto movesAny = [&] (bool upAndDown)
+            {
+                for (int osc = 0; osc < Modulation::numOscillators; ++osc)
+                    if (Modulation::movesUpAndDown (osc) == upAndDown && engine.getPointerAssignment (osc).on)
+                        return true;
+                return false;
+            };
+            if (movesAny (true))
             {
                 g.setColour (colour.withAlpha (0.35f));
                 g.drawHorizontalLine (juce::roundToInt (at.y), pad.getX(), pad.getRight());
             }
-            if (engine.getPointerAssignment (1).on)
+            if (movesAny (false))
             {
                 g.setColour (colour.withAlpha (0.35f));
                 g.drawVerticalLine (juce::roundToInt (at.x), pad.getY(), pad.getBottom());
@@ -470,7 +477,7 @@ public:
         {
             g.setColour (Look::dimText.withAlpha (0.8f));
             g.setFont (juce::FontOptions (12.5f));
-            g.drawFittedText (source == pointerSource ? "Nothing: moving across the Play screen's pad leaves both wavefronts alone. Add a position below."
+            g.drawFittedText (source == pointerSource ? "Nothing: moving across the Play screen's pad leaves every wavefront alone. Add a position below."
                             : source == midiSource ? "Nothing yet. Right-click a dial, press Learn, and move a control on your MIDI controller; or add a control below."
                                                    : "Nothing yet. Right-click a dial, or a wavetable's tile for its position, or add a control below.",
                               area.removeFromTop (60).reduced (0, 4), juce::Justification::topLeft, 3, 0.9f);
@@ -508,8 +515,8 @@ public:
 
             if (source == pointerSource)
             {
-                const auto pointer = engine.getPointerAssignment (target == Modulation::position1 ? 0 : 1);
-                how = target == Modulation::position1 ? "Up and down" : "Left and right";
+                const auto pointer = engine.getPointerAssignment (Modulation::oscillatorOf (target));
+                how = Modulation::movesUpAndDown (Modulation::oscillatorOf (target)) ? "Up and down" : "Left and right";
                 how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Range ")) << juce::roundToInt (pointer.range * 100.0f) << "%";
                 if (pointer.inverted)
                     how << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Inverted"));
@@ -565,7 +572,7 @@ public:
         // The pointer's cross turns it off for that position; its row opens the position's editor, as the others' do.
         if (page.selected == pointerSource && crossArea (row).contains (e.getPosition()))
         {
-            const auto osc = target == Modulation::position1 ? 0 : 1;
+            const auto osc = Modulation::oscillatorOf (target);
             auto pointer = modulation.getPointerAssignment (osc);
             pointer.on = false;
             modulation.setPointerAssignment (osc, pointer);
@@ -601,8 +608,10 @@ private:
         if (source == pointerSource)
         {
             menu.addSectionHeader ("Oscillators");
-            menu.addItem (1, "Osc 1 Position (up and down)", true, engine.getPointerAssignment (0).on);
-            menu.addItem (2, "Osc 2 Position (left and right)", true, engine.getPointerAssignment (1).on);
+            for (int osc = 0; osc < Modulation::numOscillators; ++osc)
+                menu.addItem (osc + 1, "Osc " + juce::String (osc + 1) + " Position ("
+                                           + (Modulation::movesUpAndDown (osc) ? "up and down)" : "left and right)"),
+                              true, engine.getPointerAssignment (osc).on);
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
                                 [safeThis = juce::Component::SafePointer<MovesList> (this)] (int result)
                                 {
@@ -637,7 +646,8 @@ private:
                 addTarget (menu, target, getTargetName (target));
         };
 
-        group ("Oscillators", { Modulation::position1, Modulation::position2, Modulation::level1, Modulation::level2, Modulation::volume });
+        group ("Oscillators", { Modulation::position1, Modulation::position2, Modulation::position3, Modulation::position4,
+                                Modulation::level1, Modulation::level2, Modulation::level3, Modulation::level4, Modulation::volume });
 
         // The filters' controls, a submenu for each filter, ticked where this moves one.
         menu.addSectionHeader ("Filters");
@@ -656,9 +666,9 @@ private:
             menu.addSubMenu ("Filter " + juce::String (f + 1), controls, true, nullptr, movesOne);
         }
 
-        group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2 });
-        group ("Delay", { delayTime, delayDivision, delayFeedback, delayMix1, delayMix2 });
-        group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2 });
+        group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2, chorusMix3, chorusMix4 });
+        group ("Delay", { delayTime, delayDivision, delayFeedback, delayMix1, delayMix2, delayMix3, delayMix4 });
+        group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2, reverbMix3, reverbMix4 });
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
                             [safeThis = juce::Component::SafePointer<MovesList> (this), source] (int result)

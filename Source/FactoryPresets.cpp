@@ -29,10 +29,11 @@ namespace FactoryPresets
     {
         const auto name = juce::String (juce::CharPointer_UTF8 (table));
         jassert (Wavetables::names().contains (name));
-        set (osc == 0 ? ParamIDs::shape1 : ParamIDs::shape2, (float) Wavetables::indexOf (name));
-        set (osc == 0 ? ParamIDs::position1 : ParamIDs::position2, position);
-        set (osc == 0 ? ParamIDs::level1 : ParamIDs::level2, level);
-        set (osc == 0 ? ParamIDs::granularity1 : ParamIDs::granularity2, (float) granularity);
+        set (ParamIDs::oscOn (osc), 1.0f);
+        set (ParamIDs::shape (osc), (float) Wavetables::indexOf (name));
+        set (ParamIDs::position (osc), position);
+        set (ParamIDs::level (osc), level);
+        set (ParamIDs::granularity (osc), (float) granularity);
     }
 
     void Sound::lfo (int index, int shape, float rate, bool retrigger, bool unipolar)
@@ -80,8 +81,8 @@ namespace FactoryPresets
         set (ParamIDs::chorusOn, 1.0f);
         set (ParamIDs::chorusRate, rate);
         set (ParamIDs::chorusDepth, depth);
-        set (ParamIDs::chorusMix1, mix);
-        set (ParamIDs::chorusMix2, mix);
+        for (int osc = 0; osc < numOscillators; ++osc)
+            set (ParamIDs::chorusMix (osc), mix);
     }
 
     void Sound::delay (float milliseconds, float feedback, float mix)
@@ -90,16 +91,16 @@ namespace FactoryPresets
         set (ParamIDs::delaySync, 0.0f);
         set (ParamIDs::delayTime, milliseconds);
         set (ParamIDs::delayFeedback, feedback);
-        set (ParamIDs::delayMix1, mix);
-        set (ParamIDs::delayMix2, mix);
+        for (int osc = 0; osc < numOscillators; ++osc)
+            set (ParamIDs::delayMix (osc), mix);
     }
 
     void Sound::reverb (int room, float mix)
     {
         set (ParamIDs::reverbOn, 1.0f);
         processor.setReverbRoom (room);
-        set (ParamIDs::reverbMix1, mix);
-        set (ParamIDs::reverbMix2, mix);
+        for (int osc = 0; osc < numOscillators; ++osc)
+            set (ParamIDs::reverbMix (osc), mix);
     }
 
     const std::vector<Recipe>& all()

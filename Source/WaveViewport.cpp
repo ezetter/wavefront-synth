@@ -4,9 +4,16 @@ namespace Look
 {
 juce::Colour oscColour (int osc, float position, float brightness)
 {
-    // Oscillator 1 runs cyan, through violet, to pink; oscillator 2 from ember, through gold, to green.
-    const auto hue = osc == 0 ? 0.52f + 0.40f * position : 0.02f + 0.36f * position;
-    return juce::Colour::fromHSV (hue - std::floor (hue), 0.72f, juce::jlimit (0.0f, 1.0f, 0.95f * brightness), 1.0f);
+    // Oscillator 1 runs cyan, through violet, to pink; oscillator 2 from ember, through gold, to green. Oscillators 3
+    // and 4, softer, start at the other end of their tables, so their spans run backwards, to start (at position 1)
+    // well apart from 1 and 2: oscillator 3 lime at the top, through sea green to aqua at the bottom, and oscillator 4
+    // blue at the top, through lavender to rose at the bottom.
+    struct Span { float from, across, saturation; };
+    static constexpr std::array<Span, Modulation::numOscillators> spans { { { 0.52f, 0.40f, 0.72f }, { 0.02f, 0.36f, 0.72f },
+                                                                             { 0.48f, -0.26f, 0.55f }, { 0.96f, -0.36f, 0.50f } } };
+    const auto& span = spans[(size_t) juce::jlimit (0, Modulation::numOscillators - 1, osc)];
+    const auto hue = span.from + span.across * position;
+    return juce::Colour::fromHSV (hue - std::floor (hue), span.saturation, juce::jlimit (0.0f, 1.0f, 0.95f * brightness), 1.0f);
 }
 
 namespace
@@ -169,19 +176,36 @@ void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projec
 }
 
 WaveViewport::WaveViewport (WavefrontsProcessor& p)
-    : processor (p),
-      shape1 (p.parameters.getParameter (ParamIDs::shape1)),
-      shape2 (p.parameters.getParameter (ParamIDs::shape2)),
-      position1 (p.parameters.getParameter (ParamIDs::position1)),
-      position2 (p.parameters.getParameter (ParamIDs::position2)),
-      shown1 (&Wavetables::get ((int) shape1->convertFrom0to1 (shape1->getValue()))),
-      shown2 (&Wavetables::get ((int) shape2->convertFrom0to1 (shape2->getValue())))
+    : processor (p)
 {
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        shapes[(size_t) osc] = p.parameters.getParameter (ParamIDs::shape (osc));
+        ons[(size_t) osc] = p.parameters.getRawParameterValue (ParamIDs::oscOn (osc));
+        shown[(size_t) osc] = &Wavetables::get (shapeOf (osc));
+    }
+
     setOpaque (true);
     setMouseCursor (juce::MouseCursor::CrosshairCursor);
     setWantsKeyboardFocus (false);
     setMouseClickGrabsKeyboardFocus (false);
     startTimerHz (60);
+}
+
+int WaveViewport::shapeOf (int osc) const
+{
+    const auto* shape = shapes[(size_t) osc];
+    return (int) shape->convertFrom0to1 (shape->getValue());
+}
+
+float WaveViewport::opacityOf (int osc) const
+{
+    // As bright as the oscillator is loud: unseen at level 0, or switched off, full at full level. A level an LFO or
+    // envelope moves brightens and dims with it.
+    if (ons[(size_t) osc]->load() < 0.5f)
+        return 0.0f;
+
+    return juce::jlimit (0.0f, 1.0f, processor.getMovedPosition (Modulation::levelTarget (osc)));
 }
 
 void WaveViewport::timerCallback()
@@ -194,10 +218,9 @@ void WaveViewport::timerCallback()
     lastTick = now;
 
     // Where each wavefront is playing: where the pointer put it, moved by any LFO or envelope on it.
-    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), processor.getPlayedPosition (0),
-                   processor.modulation.getJumps (Modulation::position1), processor.getMovedPosition (Modulation::level1), elapsed);
-    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), processor.getPlayedPosition (1),
-                   processor.modulation.getJumps (Modulation::position2), processor.getMovedPosition (Modulation::level2), elapsed);
+    for (int osc = 0; osc < numOscillators; ++osc)
+        trails[(size_t) osc].update (osc, shapeOf (osc), processor.getPlayedPosition (osc),
+                                     processor.modulation.getJumps (Modulation::positionTarget (osc)), opacityOf (osc), elapsed);
 
     if (isShowing())
         repaint();
@@ -219,12 +242,18 @@ WaveViewport::Layout WaveViewport::layout() const
     result.right = w - margin2;
 
     // Oscillator 1 lies along the screen. Its frames step up the pad, leaning a little to the right as they go back.
-    result.lying = { { w * 0.04f, result.bottom }, { w * 0.84f, 0.0f }, { 0.0f, -height1 },
-                     { w * 0.08f, result.top - result.bottom } };
+    // Oscillator 3 lies along it too, leaning the other way, so the two stay apart.
+    result.projections[0] = { { w * 0.04f, result.bottom }, { w * 0.84f, 0.0f }, { 0.0f, -height1 },
+                              { w * 0.08f, result.top - result.bottom } };
+    result.projections[2] = { { w * 0.12f, result.bottom }, { w * 0.84f, 0.0f }, { 0.0f, -height1 },
+                              { -w * 0.08f, result.top - result.bottom } };
 
     // Oscillator 2 stands up, rising from near the bottom. Its frames step across the pad, leaning a little upwards.
-    result.standing = { { result.left, h * 0.92f }, { 0.0f, -h * 0.80f }, { height2, 0.0f },
-                        { result.right - result.left, -h * 0.08f } };
+    // Oscillator 4 stands up too, leaning a little downwards.
+    result.projections[1] = { { result.left, h * 0.92f }, { 0.0f, -h * 0.80f }, { height2, 0.0f },
+                              { result.right - result.left, -h * 0.08f } };
+    result.projections[3] = { { result.left, h * 0.84f }, { 0.0f, -h * 0.80f }, { height2, 0.0f },
+                              { result.right - result.left, h * 0.08f } };
 
     return result;
 }
@@ -232,7 +261,8 @@ WaveViewport::Layout WaveViewport::layout() const
 void WaveViewport::moveTo (juce::Point<float> point)
 {
     // The pointer moves each wavefront as its position's editor has it: as it starts, at 50%, each follows
-    // the pointer, so it can be taken right to the pad's edges.
+    // the pointer, so it can be taken right to the pad's edges. Oscillators 1 and 3 follow it up and down, 2 and 4
+    // left and right; 3 and 4 start inverted, so they move opposite 1 and 2.
     pointer = point;
     const auto l = layout();
     const auto up = juce::jlimit (0.0f, 1.0f, (l.bottom - point.y) / (l.bottom - l.top));
@@ -240,10 +270,10 @@ void WaveViewport::moveTo (juce::Point<float> point)
     auto& modulation = processor.modulation;
     modulation.setPointer (up, across);
 
-    if (const auto pointer1 = modulation.getPointerAssignment (0); pointer1.on)
-        processor.setParameterValue (ParamIDs::position1, pointer1.positionAt (up));
-    if (const auto pointer2 = modulation.getPointerAssignment (1); pointer2.on)
-        processor.setParameterValue (ParamIDs::position2, pointer2.positionAt (across));
+    for (int osc = 0; osc < numOscillators; ++osc)
+        if (const auto assignment = modulation.getPointerAssignment (osc); assignment.on)
+            processor.setParameterValue (ParamIDs::position (osc),
+                                         assignment.positionAt (Modulation::movesUpAndDown (osc) ? up : across));
 }
 
 void WaveViewport::mouseMove (const juce::MouseEvent& e)   { moveTo (e.position); }
@@ -256,63 +286,83 @@ void WaveViewport::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
     const auto w = bounds.getWidth(), h = bounds.getHeight();
-    const auto p1 = processor.getPlayedPosition (0);
-    const auto p2 = processor.getPlayedPosition (1);
+
+    std::array<float, numOscillators> positions {}, opacities {};
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        positions[(size_t) osc] = processor.getPlayedPosition (osc);
+        opacities[(size_t) osc] = opacityOf (osc);
+    }
 
     g.setGradientFill (juce::ColourGradient (Look::background.brighter (0.06f), w * 0.5f, h * 0.45f,
                                              Look::background.darker (0.4f), 0.0f, 0.0f, true));
     g.fillAll();
 
-    // Each wavefront, and the line marking its position, is as bright as its oscillator is loud: unseen at level 0,
-    // full at full level. A level an LFO or envelope moves brightens and dims with it.
-    const auto level1 = juce::jlimit (0.0f, 1.0f, processor.getMovedPosition (Modulation::level1));
-    const auto level2 = juce::jlimit (0.0f, 1.0f, processor.getMovedPosition (Modulation::level2));
-
     const auto l = layout();
-    drawPositionGuides (g, l, p1, p2, level1, level2);
+    drawPositionGuides (g, l, positions, opacities);
 
     // A newly chosen table shows once it has been made; until then, the one before it stays.
-    if (auto* table = Wavetables::tryGet ((int) shape1->convertFrom0to1 (shape1->getValue())))
-        shown1 = table;
-    if (auto* table = Wavetables::tryGet ((int) shape2->convertFrom0to1 (shape2->getValue())))
-        shown2 = table;
+    for (int osc = 0; osc < numOscillators; ++osc)
+        if (auto* table = Wavetables::tryGet (shapeOf (osc)))
+            shown[(size_t) osc] = table;
 
-    const auto table1 = shown1->frames();
-    const auto table2 = shown2->frames();
     const auto scale = juce::jlimit (0.8f, 1.6f, std::min (w, h) / 520.0f);
 
-    Look::drawTable (g, table2, l.standing, 1, p2, glow, scale, 2, &trail2, level2);
-    Look::drawTable (g, table1, l.lying, 0, p1, glow, scale, 2, &trail1, level1);
+    // The standing ones behind, then the lying ones, oscillator 1 in front.
+    for (const int osc : { 3, 1, 2, 0 })
+        if (opacities[(size_t) osc] > 0.0f)
+            Look::drawTable (g, shown[(size_t) osc]->frames(), l.projections[(size_t) osc], osc, positions[(size_t) osc],
+                             glow, scale, 2, &trails[(size_t) osc], opacities[(size_t) osc]);
 
-    drawLabels (g, p1, p2);
+    drawLabels (g, positions);
 }
 
-void WaveViewport::drawPositionGuides (juce::Graphics& g, const Layout& l, float p1, float p2, float level1, float level2)
+void WaveViewport::drawPositionGuides (juce::Graphics& g, const Layout& l, const std::array<float, numOscillators>& positions,
+                                       const std::array<float, numOscillators>& opacities)
 {
     const auto bounds = getLocalBounds().toFloat();
     const auto w = bounds.getWidth(), h = bounds.getHeight();
-    const auto y = juce::jmap (p1, l.bottom, l.top);
-    const auto x = juce::jmap (p2, l.left, l.right);
 
-    // Faint lines across the pad where the two positions are, and a bright tick at each edge.
-    // Each fades with its oscillator's level, as its wavefront does.
-    g.setColour (Look::oscColour (0, p1).withAlpha (0.10f * level1));
-    g.drawHorizontalLine ((int) y, 0.0f, w);
-    g.setColour (Look::oscColour (1, p2).withAlpha (0.10f * level2));
-    g.drawVerticalLine ((int) x, 0.0f, h);
+    // Faint lines across the pad where the positions are, and a bright tick at an edge for each: the left edge for
+    // those moving up and down, the bottom for those moving across. Each fades with its wavefront.
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        const auto position = positions[(size_t) osc], opacity = opacities[(size_t) osc];
+        if (opacity <= 0.0f)
+            continue;
 
-    g.setColour (Look::oscColour (0, p1).withAlpha (level1));
-    g.fillRoundedRectangle (0.0f, y - 14.0f, 4.0f, 28.0f, 2.0f);
-    g.setColour (Look::oscColour (1, p2).withAlpha (level2));
-    g.fillRoundedRectangle (x - 14.0f, h - 4.0f, 28.0f, 4.0f, 2.0f);
+        const auto colour = Look::oscColour (osc, position);
+
+        if (Modulation::movesUpAndDown (osc))
+        {
+            const auto y = juce::jmap (position, l.bottom, l.top);
+            g.setColour (colour.withAlpha (0.10f * opacity));
+            g.drawHorizontalLine ((int) y, 0.0f, w);
+            g.setColour (colour.withAlpha (opacity));
+            g.fillRoundedRectangle (0.0f, y - 14.0f, 4.0f, 28.0f, 2.0f);
+        }
+        else
+        {
+            const auto x = juce::jmap (position, l.left, l.right);
+            g.setColour (colour.withAlpha (0.10f * opacity));
+            g.drawVerticalLine ((int) x, 0.0f, h);
+            g.setColour (colour.withAlpha (opacity));
+            g.fillRoundedRectangle (x - 14.0f, h - 4.0f, 28.0f, 4.0f, 2.0f);
+        }
+    }
 }
 
-void WaveViewport::drawLabels (juce::Graphics& g, float p1, float p2)
+void WaveViewport::drawLabels (juce::Graphics& g, const std::array<float, numOscillators>& positions)
 {
+    // A line for each oscillator that's on.
     auto area = getLocalBounds().reduced (18, 14);
-    const auto line = [&] (int osc, juce::RangedAudioParameter* shape, float position)
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
-        const auto movers = processor.modulation.getMovers (osc == 0 ? Modulation::position1 : Modulation::position2);
+        if (ons[(size_t) osc]->load() < 0.5f)
+            continue;
+
+        const auto position = positions[(size_t) osc];
+        const auto movers = processor.modulation.getMovers (Modulation::positionTarget (osc));
         const auto movedBy = movers.any() ? "   moved by " + movers.getShortName() : juce::String();
         auto row = area.removeFromTop (22);
         g.setColour (Look::oscColour (osc, position));
@@ -320,20 +370,28 @@ void WaveViewport::drawLabels (juce::Graphics& g, float p1, float p2)
         g.drawText ("OSC " + juce::String (osc + 1), row.removeFromLeft (52), juce::Justification::centredLeft);
         g.setColour (Look::text);
         g.setFont (juce::FontOptions (14.0f));
-        g.drawText (shape->getCurrentValueAsText() + "   " + juce::String (juce::roundToInt (position * 100.0f)) + "%" + movedBy,
+        g.drawText (shapes[(size_t) osc]->getCurrentValueAsText() + "   " + juce::String (juce::roundToInt (position * 100.0f)) + "%" + movedBy,
                     row, juce::Justification::centredLeft);
-    };
+    }
 
-    line (0, shape1, p1);
-    line (1, shape2, p2);
+    // What moving across the pad does, as each position's editor sets the pointer, for the oscillators that are on.
+    juce::StringArray upAndDown, leftAndRight;
+    for (int osc = 0; osc < numOscillators; ++osc)
+        if (ons[(size_t) osc]->load() >= 0.5f && processor.modulation.getPointerAssignment (osc).on)
+            (Modulation::movesUpAndDown (osc) ? upAndDown : leftAndRight).add ("Osc " + juce::String (osc + 1));
 
-    // What moving across the pad does, as each position's editor sets the pointer.
-    const auto on1 = processor.modulation.getPointerAssignment (0).on;
-    const auto on2 = processor.modulation.getPointerAssignment (1).on;
-    const auto hint = on1 && on2 ? juce::String (juce::CharPointer_UTF8 ("Move across the pad  \xe2\x80\x94  up/down: Osc 1    left/right: Osc 2"))
-                    : on1        ? juce::String (juce::CharPointer_UTF8 ("Move up and down the pad  \xe2\x80\x94  Osc 1"))
-                    : on2        ? juce::String (juce::CharPointer_UTF8 ("Move across the pad  \xe2\x80\x94  Osc 2"))
-                                 : juce::String ("The pointer moves neither wavefront: right-click a table on the Oscillators screen to turn it on");
+    const auto dash = juce::String (juce::CharPointer_UTF8 ("  \xe2\x80\x94  "));
+    juce::String hint;
+    if (! upAndDown.isEmpty() && ! leftAndRight.isEmpty())
+        hint = "Move across the pad" + dash + "up/down: " + upAndDown.joinIntoString (", ")
+                 + "    left/right: " + leftAndRight.joinIntoString (", ");
+    else if (! upAndDown.isEmpty())
+        hint = "Move up and down the pad" + dash + upAndDown.joinIntoString (", ");
+    else if (! leftAndRight.isEmpty())
+        hint = "Move across the pad" + dash + leftAndRight.joinIntoString (", ");
+    else
+        hint = "The pointer moves no wavefront: right-click a table on the Oscillators screen to turn it on";
+
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (12.5f));
     g.drawText (hint, getLocalBounds().reduced (18, 14), juce::Justification::topRight);

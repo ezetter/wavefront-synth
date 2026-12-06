@@ -160,7 +160,7 @@ juce::String ModulationEditor::captionOf (int kind) const
         case motionKind:    return "LFO / Env";
         case velocityKind:  return "Velocity";
         case midiKind:      return "MIDI";
-        default:            return target == position1 ? "Pointer (up/down)" : "Pointer (left/right)";
+        default:            return movesUpAndDown (osc()) ? "Pointer (up/down)" : "Pointer (left/right)";
     }
 }
 

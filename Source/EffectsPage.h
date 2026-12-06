@@ -25,7 +25,7 @@ private:
         juce::Colour colour;
         std::unique_ptr<Switch> onSwitch;
         std::vector<std::unique_ptr<Dial>> dials;       // its settings
-        std::array<std::unique_ptr<Dial>, 2> mixes;      // how much of it each oscillator gets
+        std::array<std::unique_ptr<Dial>, numOscillators> mixes;     // how much of it each oscillator gets
         std::unique_ptr<juce::ParameterAttachment> onWatch;
         bool on = false;
         juce::Rectangle<int> area;
@@ -42,7 +42,7 @@ private:
 
     Section& addSection (const juce::String& name, const juce::String& description, juce::Colour, const char* onID);
     Dial& addDial (Section&, const char* parameterID, const juce::String& caption);
-    void addMixes (Section&, const char* mix1ID, const char* mix2ID);
+    void addMixes (Section&, std::function<juce::String (int osc)> mixID);
     void showOnOff (Section&);
     void showDelaySync (bool synced);
     void showRoomMenu();

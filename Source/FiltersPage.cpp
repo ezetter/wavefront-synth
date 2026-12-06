@@ -64,26 +64,41 @@ public:
             if (shown[(size_t) f].on)
                 strokeResponse (g, plot, { shown[(size_t) f] }, rate, Look::filterColour (f).withAlpha (0.6f), 1.4f);
 
-        // What comes through all of them: one curve, or one for each oscillator where they go through different ones.
-        const auto through1 = chainFor (0), through2 = chainFor (1);
-        const auto same = sends == decltype (sends) {} || std::all_of (sends.begin(), sends.end(), [] (auto s) { return s[0] == s[1]; });
+        // What comes through all of them: one curve, or, where the oscillators that are on go through different ones,
+        // one for each different chain, in the colour of the first oscillator through it.
+        std::vector<int> drawn;      // the first oscillator with each different chain
+        for (int osc = 0; osc < numOscillators; ++osc)
+        {
+            if (! oscOn[(size_t) osc] && ! (osc == 0 && std::none_of (oscOn.begin(), oscOn.end(), [] (bool on) { return on; })))
+                continue;
+
+            if (std::none_of (drawn.begin(), drawn.end(), [&] (int other) { return sameChain (other, osc); }))
+                drawn.push_back (osc);
+        }
+
+        const auto same = drawn.size() <= 1;
+        const auto first = drawn.empty() ? 0 : drawn.front();
 
         if (same)
         {
-            strokeResponse (g, plot, through1, rate, Look::text.brighter (0.3f), 2.4f, true);
+            strokeResponse (g, plot, chainFor (first), rate, Look::text.brighter (0.3f), 2.4f, true);
         }
         else
         {
-            strokeResponse (g, plot, through2, rate, Look::oscColour (1, 0.5f), 2.2f, true);
-            strokeResponse (g, plot, through1, rate, Look::oscColour (0, 0.5f), 2.2f, true);
+            for (auto it = drawn.rbegin(); it != drawn.rend(); ++it)
+                strokeResponse (g, plot, chainFor (*it), rate, Look::oscColour (*it, 0.5f), 2.2f, true);
         }
 
         g.restoreState();
 
         // Where what comes through has fallen 3 dB: the filters' cutoffs, all together.
-        paintCutoffs (g, plot, through1, rate, same ? Look::text : Look::oscColour (0, 0.5f), 0);
-        if (! same)
-            paintCutoffs (g, plot, through2, rate, Look::oscColour (1, 0.5f), 1);
+        for (size_t i = 0; i < drawn.size() || i == 0; ++i)
+        {
+            const auto osc = drawn.empty() ? 0 : drawn[i];
+            paintCutoffs (g, plot, chainFor (osc), rate, same ? Look::text : Look::oscColour (osc, 0.5f), (int) i);
+            if (drawn.empty())
+                break;
+        }
 
         // Each filter's number at its cutoff, on the curve of what comes through.
         for (int f = 0; f < Modulation::numFilters; ++f)
@@ -91,7 +106,15 @@ public:
             if (! shown[(size_t) f].on)
                 continue;
 
-            const auto& chain = sends[(size_t) f][0] || ! sends[(size_t) f][1] ? through1 : through2;
+            auto through = first;
+            for (const auto osc : drawn)
+                if (sends[(size_t) f][(size_t) osc])
+                {
+                    through = osc;
+                    break;
+                }
+
+            const auto chain = chainFor (through);
             const auto x = plot.getX() + alongAt (shown[(size_t) f].cutoff) * plot.getWidth();
             const auto y = yOf (plot, FiltersPage::responseAt (chain, shown[(size_t) f].cutoff, rate));
             const auto dot = juce::Rectangle<float> (18.0f, 18.0f).withCentre ({ x, juce::jlimit (plot.getY() + 9.0f, plot.getBottom() - 9.0f, y) });
@@ -118,12 +141,16 @@ private:
         // Redrawn only as the filters change.
         std::array<FilterStage::Settings, Modulation::numFilters> now;
         decltype (sends) nowSends;
+        decltype (oscOn) nowOn;
 
         for (int f = 0; f < Modulation::numFilters; ++f)
         {
             now[(size_t) f] = processor.getShownFilter (f);
             nowSends[(size_t) f] = processor.getFilterSends (f);
         }
+
+        for (int osc = 0; osc < numOscillators; ++osc)
+            nowOn[(size_t) osc] = processor.isOscillatorOn (osc);
 
         const auto changed = [] (const FilterStage::Settings& a, const FilterStage::Settings& b)
         {
@@ -132,7 +159,7 @@ private:
                 || ! juce::approximatelyEqual (a.q, b.q) || ! juce::approximatelyEqual (a.depth, b.depth);
         };
 
-        auto anyChange = nowSends != sends;
+        auto anyChange = nowSends != sends || nowOn != oscOn;
         for (size_t f = 0; f < now.size(); ++f)
             anyChange |= changed (now[f], shown[f]);
 
@@ -140,6 +167,7 @@ private:
         {
             shown = now;
             sends = nowSends;
+            oscOn = nowOn;
             repaint();
         }
     }
@@ -153,6 +181,15 @@ private:
     {
         const auto decibels = juce::Decibels::gainToDecibels (gain, bottomDecibels - 12.0f);
         return juce::jmap (decibels, topDecibels, bottomDecibels, plot.getY(), plot.getBottom());
+    }
+
+    /** Whether two oscillators go through the same filters, of those that are on. */
+    bool sameChain (int a, int b) const
+    {
+        for (int f = 0; f < Modulation::numFilters; ++f)
+            if (shown[(size_t) f].on && sends[(size_t) f][(size_t) a] != sends[(size_t) f][(size_t) b])
+                return false;
+        return true;
     }
 
     std::vector<FilterStage::Settings> chainFor (int osc) const
@@ -268,7 +305,8 @@ private:
 
     WavefrontsProcessor& processor;
     std::array<FilterStage::Settings, Modulation::numFilters> shown {};
-    std::array<std::array<bool, 2>, Modulation::numFilters> sends {};
+    std::array<std::array<bool, numOscillators>, Modulation::numFilters> sends {};
+    std::array<bool, numOscillators> oscOn {};
 };
 
 //======================================================================================================================
@@ -360,8 +398,6 @@ public:
         : filter (f),
           colour (Look::filterColour (f)),
           onSwitch (p.parameters, ParamIDs::filter (f, "On"), "On", colour),
-          osc1 (p.parameters, ParamIDs::filter (f, "Osc1"), "Osc 1", Look::oscColour (0, 0.5f)),
-          osc2 (p.parameters, ParamIDs::filter (f, "Osc2"), "Osc 2", Look::oscColour (1, 0.5f)),
           cutoff (p.parameters, ParamIDs::filter (f, "Cutoff"), "Cutoff", colour),
           resonance (p.parameters, ParamIDs::filter (f, "Resonance"), "Resonance", colour),
           width (p.parameters, ParamIDs::filter (f, "Width"), "Width", colour),
@@ -377,7 +413,11 @@ public:
         q.setModulation (p, filterTarget (f, qControl));
         depth.setModulation (p, filterTarget (f, depthControl));
 
-        for (auto* child : std::initializer_list<juce::Component*> { &onSwitch, &osc1, &osc2, &cutoff, &resonance, &width, &q, &depth, &type })
+        for (int osc = 0; osc < numOscillators; ++osc)
+            addAndMakeVisible (sends.add (new Switch (p.parameters, ParamIDs::filterSend (f, osc), "Osc " + juce::String (osc + 1),
+                                                      Look::oscColour (osc, 0.5f))));
+
+        for (auto* child : std::initializer_list<juce::Component*> { &onSwitch, &cutoff, &resonance, &width, &q, &depth, &type })
             addAndMakeVisible (child);
 
         type.start();
@@ -424,11 +464,14 @@ public:
         auto secondRow = area.removeFromTop (dialSize.y);
         depth.setBounds (secondRow.getX() + gap, secondRow.getY(), dialSize.x, dialSize.y);
 
-        auto sends = juce::Rectangle<int> (secondRow.getX() + 2 * gap + dialSize.x - 6, secondRow.getY() + 14, dialSize.x + 12, 80);
-        sendsCaption = sends.removeFromTop (18);
-        osc1.setBounds (sends.removeFromTop (28));
-        sends.removeFromTop (4);
-        osc2.setBounds (sends.removeFromTop (28));
+        // Which oscillators go through it, a switch for each, stacked beside the depth.
+        auto sendsArea = juce::Rectangle<int> (secondRow.getX() + 2 * gap + dialSize.x - 6, secondRow.getY(), dialSize.x + 12, dialSize.y);
+        sendsCaption = sendsArea.removeFromTop (16);
+        for (auto* send : sends)
+        {
+            send->setBounds (sendsArea.removeFromTop (20));
+            sendsArea.removeFromTop (2);
+        }
     }
 
 private:
@@ -445,14 +488,17 @@ private:
     void showOn (bool isOn)
     {
         on = isOn;
-        for (auto* child : std::initializer_list<juce::Component*> { &osc1, &osc2, &cutoff, &resonance, &width, &q, &depth, &type })
+        for (auto* child : std::initializer_list<juce::Component*> { &cutoff, &resonance, &width, &q, &depth, &type })
             child->setAlpha (on ? 1.0f : 0.45f);
+        for (auto* send : sends)
+            send->setAlpha (on ? 1.0f : 0.45f);
         repaint();
     }
 
     const int filter;
     const juce::Colour colour;
-    Switch onSwitch, osc1, osc2;
+    Switch onSwitch;
+    juce::OwnedArray<Switch> sends;
     Dial cutoff, resonance, width, q, depth;
     TypePicker type;
     juce::ParameterAttachment onWatch;

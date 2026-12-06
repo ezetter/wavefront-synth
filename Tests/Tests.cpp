@@ -342,6 +342,70 @@ namespace
         check (wet > 1.0e-4f, "oscillator 2's own reverb mix doesn't ring on");
     }
 
+    /** Four oscillators: 1 and 2 on as they start, at the bottom of their tables, 3 and 4 off, at the top. Oscillator 3
+        sounds only once it's switched on, and oscillator 4 through its own reverb mix. */
+    void checkFourOscillators()
+    {
+        {
+            WavefrontsProcessor processor;
+            const auto value = [&] (const juce::String& id) { return processor.parameters.getRawParameterValue (id)->load(); };
+            check (value (ParamIDs::oscOn (0)) > 0.5f && value (ParamIDs::oscOn (1)) > 0.5f
+                       && value (ParamIDs::oscOn (2)) < 0.5f && value (ParamIDs::oscOn (3)) < 0.5f,
+                   "oscillators 1 and 2 didn't start on and 3 and 4 off");
+            check (value (ParamIDs::position (0)) == 0.0f && value (ParamIDs::position (1)) == 0.0f
+                       && value (ParamIDs::position (2)) == 1.0f && value (ParamIDs::position (3)) == 1.0f,
+                   "oscillators 3 and 4 didn't start at the other ends of their tables from 1 and 2");
+        }
+
+        // Oscillator 3 alone, with the others' levels at nothing (set before preparing, so they start there).
+        const auto peakWith = [] (int osc, bool on, const juce::String& mixID, int tailFrom, float* tail)
+        {
+            WavefrontsProcessor processor;
+            for (int other = 0; other < numOscillators; ++other)
+                if (other != osc)
+                    processor.setParameterValue (ParamIDs::level (other), 0.0f);
+            processor.setParameterValue (ParamIDs::oscOn (osc), on ? 1.0f : 0.0f);
+            if (mixID.isNotEmpty())
+            {
+                processor.setParameterValue (ParamIDs::reverbOn, 1.0f);
+                for (int other = 0; other < numOscillators; ++other)
+                    processor.setParameterValue (ParamIDs::reverbMix (other), 0.0f);
+                processor.setParameterValue (mixID, 1.0f);
+            }
+            processor.prepareToPlay (48000.0, 512);
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+            float peak = 0.0f;
+
+            for (int block = 0; block < 200; ++block)
+            {
+                if (block == 30)
+                    midi.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+
+                processor.processBlock (buffer, midi);
+                midi.clear();
+                peak = juce::jmax (peak, buffer.getMagnitude (0, 512));
+
+                if (tail != nullptr && block >= tailFrom)
+                    *tail = juce::jmax (*tail, buffer.getMagnitude (0, 512));
+            }
+
+            return peak;
+        };
+
+        const auto off = peakWith (2, false, {}, 0, nullptr), on = peakWith (2, true, {}, 0, nullptr);
+        check (off < 1.0e-6f, "oscillator 3 sounds while it's off, at " + juce::String (off));
+        check (on > 0.01f && on < 1.0f, "oscillator 3 switched on peaks at " + juce::String (on));
+
+        float dry = 0.0f, wet = 0.0f;
+        peakWith (3, true, ParamIDs::reverbMix (0), 100, &dry);
+        peakWith (3, true, ParamIDs::reverbMix (3), 100, &wet);
+        check (dry < 1.0e-6f, "oscillator 4 rings on in oscillator 1's reverb, at " + juce::String (dry));
+        check (wet > 1.0e-4f, "oscillator 4's own reverb mix doesn't ring on");
+    }
+
     void checkGranularity()
     {
         // The steps spread evenly from the first frame to the last, and Smooth leaves the position alone.
@@ -836,7 +900,10 @@ namespace
             auto& engine = processor.modulation;
             check (engine.getPointerAssignment (0) == PointerAssignment {} && engine.getPointerAssignment (1) == PointerAssignment {}
                        && engine.getPointerAssignment (0).on, "the pointer didn't start on both positions at 50%");
-            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position2 }, "the Pointer card's list wasn't both positions");
+            check (engine.getPointerAssignment (2) == PointerAssignment { true, 0.5f, true } && engine.getPointerAssignment (3) == PointerAssignment { true, 0.5f, true },
+                   "the pointer didn't start inverted for oscillators 3 and 4");
+            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position2, position3, position4 },
+                   "the Pointer card's list wasn't every position");
 
             for (const auto along : { 0.0f, 0.2f, 0.5f, 0.83f, 1.0f })
                 check (std::abs (PointerAssignment {}.positionAt (along) - along) < 1.0e-6f, "at 50% the pointer didn't follow the pad at " + juce::String (along));
@@ -855,7 +922,7 @@ namespace
             check (! engine.toValueTree().getChildWithName ("Pointer").isValid(), "the pointer as it starts was saved");
             engine.setPointerAssignment (1, { false, 0.5f, false });
             engine.setPointerAssignment (0, { true, 0.8f, true });
-            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1 }, "turning the pointer off left Osc 2 in the Pointer card's list");
+            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position3, position4 }, "turning the pointer off left Osc 2 in the Pointer card's list");
 
             juce::MemoryBlock state;
             processor.getStateInformation (state);
@@ -1325,6 +1392,7 @@ int main()
     checkPlaying();
     checkEffects();
     checkSeparateMixes();
+    checkFourOscillators();
     checkGranularity();
     checkModulation();
     checkTables();

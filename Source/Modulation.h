@@ -63,20 +63,31 @@ namespace Modulation
     /** A MIDI controller's number with its usual use, if it has one, such as "CC 1 (Mod wheel)". */
     juce::String getControllerName (int controller);
 
+    /** How many oscillators there are. Oscillators 1 and 3 move up and down the Play screen's pad, 2 and 4 across it. */
+    inline constexpr int numOscillators = 4;
+    constexpr bool movesUpAndDown (int osc) noexcept        { return osc % 2 == 0; }
+
     /** The controls they can move. */
     enum Target
     {
-        position1, position2, level1, level2, volume,
+        position1, position2, position3, position4, level1, level2, level3, level4, volume,
         filter1Cutoff, filter1Resonance, filter1Width, filter1Q, filter1Depth,
         filter2Cutoff, filter2Resonance, filter2Width, filter2Q, filter2Depth,
         filter3Cutoff, filter3Resonance, filter3Width, filter3Q, filter3Depth,
         filter4Cutoff, filter4Resonance, filter4Width, filter4Q, filter4Depth,
         filter5Cutoff, filter5Resonance, filter5Width, filter5Q, filter5Depth,
-        chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2,
-        delayTime, delayDivision, delayFeedback, delayMix1, delayMix2,
-        reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2,
+        chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2, chorusMix3, chorusMix4,
+        delayTime, delayDivision, delayFeedback, delayMix1, delayMix2, delayMix3, delayMix4,
+        reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2, reverbMix3, reverbMix4,
         numTargets
     };
+
+    /** Each oscillator's (numbered from 0) position, level and mix of each effect, as targets. */
+    constexpr int positionTarget (int osc) noexcept         { return position1 + osc; }
+    constexpr int levelTarget (int osc) noexcept            { return level1 + osc; }
+    constexpr int chorusMixTarget (int osc) noexcept        { return chorusMix1 + osc; }
+    constexpr int delayMixTarget (int osc) noexcept         { return delayMix1 + osc; }
+    constexpr int reverbMixTarget (int osc) noexcept        { return reverbMix1 + osc; }
 
     /** The parameter a target sets. */
     const char* getParameterID (int target);
@@ -89,7 +100,10 @@ namespace Modulation
 
     /** Whether a target is an oscillator's position through its table. Moved past either end, a position comes back
         off it, as the wavefront bounces off the pad's edge, rather than stopping there. */
-    constexpr bool isPosition (int target) noexcept         { return target == position1 || target == position2; }
+    constexpr bool isPosition (int target) noexcept         { return target >= position1 && target <= position4; }
+
+    /** The oscillator whose position a position target is, numbered from 0. */
+    constexpr int oscillatorOf (int positionTarget) noexcept   { return positionTarget - position1; }
 
     /** Where a target set at a position along its travel, from 0 to 1, is moved to by an offset along it. */
     inline float applyOffset (int target, float position, float offset) noexcept
@@ -121,7 +135,12 @@ namespace Modulation
         }
         bool operator!= (const PointerAssignment& other) const noexcept   { return ! (*this == other); }
 
-        /** Where the pointer, along the pad from 0 to 1 (up for oscillator 1, across for 2), sets the position. */
+        /** How it starts for an oscillator: on at 50%, running the other way for oscillators 3 and 4, so each starts
+            on the opposite side of its table from 1 or 2, and keeps opposite it as the pointer moves. */
+        static PointerAssignment startingFor (int osc) noexcept     { return { true, 0.5f, osc >= 2 }; }
+
+        /** Where the pointer, along the pad from 0 to 1 (up for oscillators 1 and 3, across for 2 and 4), sets the
+            position. */
         float positionAt (float along) const noexcept
         {
             const auto way = inverted ? 1.0f - along : along;
@@ -141,7 +160,7 @@ namespace Modulation
     constexpr bool isVoiceTarget (int target) noexcept      { return target >= 0 && target < numVoiceTargets; }
 
     /** Whether a target sets how loud a note is: an oscillator's level, or the volume. */
-    constexpr bool isLoudness (int target) noexcept         { return target == level1 || target == level2 || target == volume; }
+    constexpr bool isLoudness (int target) noexcept         { return (target >= level1 && target <= level4) || target == volume; }
 
     /** How far an envelope moves each sample, at its settings, as EZ Wavetable's envelopes do: the attack aims past
         the top so it rises nearly straight, then the decay and release fall away in curves, each over about the time
@@ -422,7 +441,7 @@ namespace Modulation
             std::atomic<bool> on { true }, inverted { false };
             std::atomic<float> range { 0.5f };
         };
-        std::array<SharedPointerAssignment, 2> pointerAssignments;
+        std::array<SharedPointerAssignment, numOscillators> pointerAssignments;
         std::atomic<float> pointerUp { -1.0f }, pointerAcross { -1.0f };
         std::atomic<int> version { 0 };
         std::atomic<bool> restartRequested { false };

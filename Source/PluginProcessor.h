@@ -24,9 +24,17 @@ namespace ParamIDs
     inline constexpr auto granularity1 = "granularity1";
     inline constexpr auto granularity2 = "granularity2";
 
+    /** Each oscillator's (numbered from 0) table, position, level, granularity, and whether it's on. */
+    inline juce::String shape (int osc)         { return "shape" + juce::String (osc + 1); }
+    inline juce::String position (int osc)      { return "position" + juce::String (osc + 1); }
+    inline juce::String level (int osc)         { return "level" + juce::String (osc + 1); }
+    inline juce::String granularity (int osc)   { return "granularity" + juce::String (osc + 1); }
+    inline juce::String oscOn (int osc)         { return "osc" + juce::String (osc + 1) + "On"; }
+
     /** A filter's parameters, numbered from 0: what's "On", "Type", "Cutoff", "Resonance", "Width", "Q", "Depth",
-        "Osc1" and "Osc2" (whether each oscillator goes through it). */
+        and "Osc1" to "Osc4" (whether each oscillator goes through it; see filterSend()). */
     inline juce::String filter (int filter, const char* what)     { return "filter" + juce::String (filter + 1) + what; }
+    inline juce::String filterSend (int f, int osc)               { return filter (f, ("Osc" + juce::String (osc + 1)).toRawUTF8()); }
 
     // The effects, which run in a chain, chorus, then delay, then reverb, each switched off to begin with. Each
     // oscillator goes through its own chain, so each effect has a mix for each oscillator.
@@ -52,7 +60,14 @@ namespace ParamIDs
     inline constexpr auto reverbDecay = "reverbDecay";
     inline constexpr auto reverbMix1 = "reverbMix1";
     inline constexpr auto reverbMix2 = "reverbMix2";
+
+    /** Each oscillator's (numbered from 0) mix of each effect. */
+    inline juce::String chorusMix (int osc)     { return "chorusMix" + juce::String (osc + 1); }
+    inline juce::String delayMix (int osc)      { return "delayMix" + juce::String (osc + 1); }
+    inline juce::String reverbMix (int osc)     { return "reverbMix" + juce::String (osc + 1); }
 }
+
+using Modulation::numOscillators;
 
 /** How an oscillator moves through its table. Smooth (the most) crossfades between neighbouring frames, so a sweep
     morphs. Any other setting, from 8 to 128, splits the table into that many steps, each playing one frame alone with
@@ -93,11 +108,12 @@ struct BlockControls
 
     /** How fast each oscillator fades once its note's let go, each sample: over the release of the longest envelope
         on its level or the volume, or the usual release if none. */
-    std::array<float, 2> releaseFactor { 1.0f, 1.0f };
+    std::array<float, numOscillators> releaseFactor { 1.0f, 1.0f, 1.0f, 1.0f };
 
-    const Wavetables::Table* table1 = nullptr;
-    const Wavetables::Table* table2 = nullptr;
-    std::array<int, 2> granularity { Granularity::smooth, Granularity::smooth };
+    /** Each oscillator's table, granularity, and whether it's on: one that's off is silent, and isn't played. */
+    std::array<const Wavetables::Table*, numOscillators> tables {};
+    std::array<int, numOscillators> granularity { Granularity::smooth, Granularity::smooth, Granularity::smooth, Granularity::smooth };
+    std::array<bool, numOscillators> on { true, true, false, false };
 
     /** Each filter: whether it's on, its type, and whether each oscillator goes through it. Its cutoff and the rest
         are among the targets, which each note works out for itself. */
@@ -105,7 +121,7 @@ struct BlockControls
     {
         bool on = false;
         FilterType type = FilterType::lowPass;
-        std::array<bool, 2> sends { true, true };
+        std::array<bool, numOscillators> sends { true, true, true, true };
     };
 
     std::array<Filter, Modulation::numFilters> filters {};
@@ -151,18 +167,21 @@ public:
         plus how far an LFO or envelope has moved it. */
     float getMovedPosition (int target) const;
 
-    /** Where an oscillator (0 or 1) is playing in its table, from 0 to 1: its moved position, snapped to a frame when
-        its granularity isn't smooth. */
+    /** Where an oscillator (numbered from 0) is playing in its table, from 0 to 1: its moved position, snapped to a
+        frame when its granularity isn't smooth. */
     float getPlayedPosition (int osc) const;
+
+    /** Whether an oscillator (numbered from 0) is switched on. */
+    bool isOscillatorOn (int osc) const     { return oscParams[(size_t) osc].on->load() >= 0.5f; }
 
     /** A filter's settings, numbered from 0, as the newest note has them at the end of the last block played: as
         they're set, moved by anything on them. And whether each oscillator goes through it. */
     FilterStage::Settings getShownFilter (int filter) const;
-    std::array<bool, 2> getFilterSends (int filter) const;
+    std::array<bool, numOscillators> getFilterSends (int filter) const;
 
     double getPreparedSampleRate() const noexcept           { return preparedSampleRate; }
 
-    /** Puts both positions back where they start, as if nothing had moved them, and starts every LFO over from the
+    /** Puts every position back where it starts, as if nothing had moved it, and starts every LFO over from the
         beginning of its wave. */
     void resetPositions();
 
@@ -278,13 +297,14 @@ private:
 
     juce::Synthesiser synth;
     BlockControls controls;
-    juce::SmoothedValue<float> position1, position2, level1, level2, volume;
+    std::array<juce::SmoothedValue<float>, numOscillators> positions, levels;
+    juce::SmoothedValue<float> volume;
 
     // The effects, a chain for each oscillator, and the buffer the voices play into for them: each oscillator in
-    // stereo (channels 0 and 1 for oscillator 1, 2 and 3 for oscillator 2), whatever the output's channels.
-    std::array<Chorus, 2> chorus;
-    std::array<Delay, 2> delay;
-    std::array<Reverb, 2> reverb;
+    // stereo (channels 0 and 1 for oscillator 1, 2 and 3 for oscillator 2, and so on), whatever the output's channels.
+    std::array<Chorus, numOscillators> chorus;
+    std::array<Delay, numOscillators> delay;
+    std::array<Reverb, numOscillators> reverb;
     juce::AudioBuffer<float> effectsBuffer;
     double tempo = 120.0;
     double preparedSampleRate = 44100.0;     // as prepareToPlay was given it, which a host might not set as the processor's own
@@ -316,21 +336,20 @@ private:
     TableMaker tableMaker { *this };
 
     // The tables playing now. A newly chosen table takes over once it has been made.
-    const Wavetables::Table* playing1 = nullptr;
-    const Wavetables::Table* playing2 = nullptr;
+    std::array<const Wavetables::Table*, numOscillators> playing {};
 
-    std::atomic<float>* shape1Param = nullptr;
-    std::atomic<float>* shape2Param = nullptr;
-    std::atomic<float>* position1Param = nullptr;
-    std::atomic<float>* position2Param = nullptr;
-    std::atomic<float>* level1Param = nullptr;
-    std::atomic<float>* level2Param = nullptr;
+    struct OscillatorParams
+    {
+        std::atomic<float>* shape = nullptr, * position = nullptr, * level = nullptr, * granularity = nullptr, * on = nullptr;
+    };
+
+    std::array<OscillatorParams, numOscillators> oscParams {};
     std::atomic<float>* volumeParam = nullptr;
-    std::atomic<float>* granularityParam[2] {};
 
     struct FilterParams
     {
-        std::atomic<float>* on, * type, * sends[2];
+        std::atomic<float>* on, * type;
+        std::array<std::atomic<float>*, numOscillators> sends;
     };
 
     std::array<FilterParams, Modulation::numFilters> filterParams {};
@@ -341,9 +360,9 @@ private:
 
     struct EffectParams
     {
-        std::atomic<float>* chorusOn, * chorusRate, * chorusDepth, * chorusDelay, * chorusFeedback, * chorusMix[2];
-        std::atomic<float>* delayOn, * delaySync, * delayTime, * delayDivision, * delayFeedback, * delayMix[2];
-        std::atomic<float>* reverbOn, * reverbDelay, * reverbSize, * reverbDecay, * reverbMix[2];
+        std::atomic<float>* chorusOn, * chorusRate, * chorusDepth, * chorusDelay, * chorusFeedback;
+        std::atomic<float>* delayOn, * delaySync, * delayTime, * delayDivision, * delayFeedback;
+        std::atomic<float>* reverbOn, * reverbDelay, * reverbSize, * reverbDecay;
     } fx {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WavefrontsProcessor)

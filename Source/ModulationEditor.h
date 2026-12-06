@@ -47,7 +47,7 @@ private:
     juce::String captionOf (int kind) const;
     juce::Colour colourOf (int kind) const;
     bool isOn (int kind) const;
-    int osc() const noexcept    { return target == Modulation::position1 ? 0 : 1; }
+    int osc() const noexcept    { return Modulation::oscillatorOf (target); }
 
     WavefrontsProcessor& processor;
     const int target;

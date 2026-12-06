@@ -47,7 +47,7 @@ private:
     class DrawTile;
     void showCategory (int category);
     void timerCallback() override;
-    int positionTarget() const noexcept     { return osc == 0 ? Modulation::position1 : Modulation::position2; }
+    int positionTarget() const noexcept     { return Modulation::positionTarget (osc); }
 
     WavefrontsProcessor& processor;
     const int osc;
@@ -80,9 +80,10 @@ private:
     const int osc;
 };
 
-/** The Oscillators screen: each oscillator's table, level and granularity, and the volume. Drawing a new table opens
-    the drawer over all of it, and making one from a sample the sample loader. */
-class OscillatorsPage final : public juce::Component
+/** The Oscillators screen: the four oscillators in a grid, each with its table, whether it's on, its level and its
+    granularity, and the volume at the right. An oscillator that's off shows faintly. Drawing a new table opens the
+    drawer over all of it, and making one from a sample the sample loader. */
+class OscillatorsPage final : public juce::Component, private juce::Timer
 {
 public:
     explicit OscillatorsPage (WavefrontsProcessor&);
@@ -91,10 +92,15 @@ public:
     void resized() override;
 
 private:
-    ShapeGrid grid1, grid2;
-    Dial level1, level2, volume;
-    GranularitySlider granularity1, granularity2;
+    void timerCallback() override;
+
+    WavefrontsProcessor& processor;
+    juce::OwnedArray<ShapeGrid> grids;
+    juce::OwnedArray<Switch> ons;
+    juce::OwnedArray<Dial> levels;
+    juce::OwnedArray<GranularitySlider> granularities;
+    Dial volume;
     TableDrawer drawer;
     SampleLoader loader;
-    int dividerY = 0;
+    int dividerX = 0, dividerY = 0;
 };

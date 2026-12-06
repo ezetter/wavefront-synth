@@ -52,8 +52,9 @@ namespace
         bool appliesToChannel (int) override    { return true; }
     };
 
-    /** One note: both oscillators reading their tables at the positions the controls give, sample by sample, each
-        into its own pair of channels (0 and 1 for oscillator 1, 2 and 3 for oscillator 2), for its own effects.
+    /** One note: each oscillator that's on reading its table at the positions the controls give, sample by sample,
+        each into its own pair of channels (0 and 1 for oscillator 1, 2 and 3 for oscillator 2, and so on), for its own
+        effects. Switching an oscillator on or off fades it in or out over a few milliseconds, so it doesn't click.
         Each note runs the five envelopes for itself, from its start, and moves its own positions and levels with
         them. Once its key's let go, each oscillator fades out over its own release (see BlockControls). */
     class Voice final : public juce::SynthesiserVoice
@@ -77,7 +78,11 @@ namespace
             envelope.reset();
             envelope.noteOn();
             releasing = false;
-            fades = { 1.0f, 1.0f };
+            fades.fill (1.0f);
+
+            // An oscillator that's on starts sounding at once; one that's off stays silent.
+            for (int osc = 0; osc < numOscillators; ++osc)
+                onGains[(size_t) osc] = controls.on[(size_t) osc] ? 1.0f : 0.0f;
 
             for (auto& own : envelopes)
                 own.start (true);
@@ -117,10 +122,9 @@ namespace
             if (! isVoiceActive())
                 return;
 
-            const auto& table1 = *controls.table1;
-            const auto& table2 = *controls.table2;
-            jassert (output.getNumChannels() == 4);
+            jassert (output.getNumChannels() == 2 * numOscillators);
             auto* const* channels = output.getArrayOfWritePointers();
+            const auto onStep = (float) (1.0 / (0.01 * getSampleRate()));     // switching on or off takes 10 ms
 
             for (int i = startSample; i < startSample + numSamples; ++i)
             {
@@ -145,8 +149,8 @@ namespace
 
                 if (releasing)
                 {
-                    fades[0] *= controls.releaseFactor[0];
-                    fades[1] *= controls.releaseFactor[1];
+                    for (size_t osc = 0; osc < fades.size(); ++osc)
+                        fades[osc] *= controls.releaseFactor[osc];
                 }
                 else
                 {
@@ -173,8 +177,20 @@ namespace
                     filtersStarting = false;
                 }
 
-                auto rawA = read (table1, Granularity::snap (valueOf (Modulation::position1), controls.granularity[0]));
-                auto rawB = read (table2, Granularity::snap (valueOf (Modulation::position2), controls.granularity[1]));
+                // Each oscillator that's on (or fading out after being switched off), through the filters it's sent to.
+                std::array<float, numOscillators> raw {};
+                std::array<bool, numOscillators> sounding {};
+
+                for (int osc = 0; osc < numOscillators; ++osc)
+                {
+                    auto& onGain = onGains[(size_t) osc];
+                    onGain = controls.on[(size_t) osc] ? juce::jmin (1.0f, onGain + onStep) : juce::jmax (0.0f, onGain - onStep);
+                    sounding[(size_t) osc] = onGain > 0.0f;
+
+                    if (sounding[(size_t) osc])
+                        raw[(size_t) osc] = read (*controls.tables[(size_t) osc],
+                                                  Granularity::snap (valueOf (Modulation::positionTarget (osc)), controls.granularity[(size_t) osc]));
+                }
 
                 for (size_t f = 0; f < filters.size(); ++f)
                 {
@@ -183,24 +199,30 @@ namespace
 
                     const auto step = filters[f].advance();
                     const auto& sends = controls.filters[f].sends;
-                    rawA = filters[f].filter (rawA, memories[f][0], step, sends[0] ? 1.0f : 0.0f);
-                    rawB = filters[f].filter (rawB, memories[f][1], step, sends[1] ? 1.0f : 0.0f);
+
+                    for (size_t osc = 0; osc < (size_t) numOscillators; ++osc)
+                        if (sounding[osc])
+                            raw[osc] = filters[f].filter (raw[osc], memories[f][osc], step, sends[osc] ? 1.0f : 0.0f);
                 }
 
                 const auto shape = releasing ? heldLevel : lastLevel;
-                const auto a = rawA * valueOf (Modulation::level1) * loudness * shape * fades[0];
-                const auto b = rawB * valueOf (Modulation::level2) * loudness * shape * fades[1];
 
-                channels[0][i] += a;
-                channels[1][i] += a;
-                channels[2][i] += b;
-                channels[3][i] += b;
+                for (int osc = 0; osc < numOscillators; ++osc)
+                {
+                    if (! sounding[(size_t) osc])
+                        continue;
+
+                    const auto out = raw[(size_t) osc] * valueOf (Modulation::levelTarget (osc)) * loudness * shape
+                                   * fades[(size_t) osc] * onGains[(size_t) osc];
+                    channels[osc * 2][i] += out;
+                    channels[osc * 2 + 1][i] += out;
+                }
 
                 phase += increment;
                 if (phase >= 1.0)
                     phase -= 1.0;
 
-                if (releasing && fades[0] < 0.0003f && fades[1] < 0.0003f)
+                if (releasing && std::all_of (fades.begin(), fades.end(), [] (float fade) { return fade < 0.0003f; }))
                 {
                     envelope.reset();
                     clearCurrentNote();
@@ -243,13 +265,14 @@ namespace
         // The note's own filters, and what each remembers of each oscillator's sound.
         static constexpr int filterUpdateInterval = 16;     // samples
         std::array<FilterStage, Modulation::numFilters> filters;
-        std::array<std::array<FilterStage::Memory, 2>, Modulation::numFilters> memories {};
+        std::array<std::array<FilterStage::Memory, numOscillators>, Modulation::numFilters> memories {};
         bool filtersStarting = true;
         int untilFilterUpdate = 0;
 
         bool releasing = false;
         float lastLevel = 0.0f, heldLevel = 0.0f;
-        std::array<float, 2> fades { 1.0f, 1.0f };
+        std::array<float, numOscillators> fades { 1.0f, 1.0f, 1.0f, 1.0f };
+        std::array<float, numOscillators> onGains {};     // each oscillator fading in or out as it's switched on or off
         int noteNumber = 60;
         int level = 0;
         float gain = 0.0f;
@@ -269,29 +292,30 @@ WavefrontsProcessor::WavefrontsProcessor()
         jassert (targetParameters[(size_t) t] != nullptr);
     }
 
-    shape1Param = parameters.getRawParameterValue (ParamIDs::shape1);
-    shape2Param = parameters.getRawParameterValue (ParamIDs::shape2);
-    position1Param = parameters.getRawParameterValue (ParamIDs::position1);
-    position2Param = parameters.getRawParameterValue (ParamIDs::position2);
-    level1Param = parameters.getRawParameterValue (ParamIDs::level1);
-    level2Param = parameters.getRawParameterValue (ParamIDs::level2);
-    volumeParam = parameters.getRawParameterValue (ParamIDs::volume);
-    for (int f = 0; f < Modulation::numFilters; ++f)
-        filterParams[(size_t) f] = { parameters.getRawParameterValue (ParamIDs::filter (f, "On")),
-                                     parameters.getRawParameterValue (ParamIDs::filter (f, "Type")),
-                                     { parameters.getRawParameterValue (ParamIDs::filter (f, "Osc1")),
-                                       parameters.getRawParameterValue (ParamIDs::filter (f, "Osc2")) } };
+    for (int osc = 0; osc < numOscillators; ++osc)
+        oscParams[(size_t) osc] = { parameters.getRawParameterValue (ParamIDs::shape (osc)),
+                                    parameters.getRawParameterValue (ParamIDs::position (osc)),
+                                    parameters.getRawParameterValue (ParamIDs::level (osc)),
+                                    parameters.getRawParameterValue (ParamIDs::granularity (osc)),
+                                    parameters.getRawParameterValue (ParamIDs::oscOn (osc)) };
 
-    granularityParam[0] = parameters.getRawParameterValue (ParamIDs::granularity1);
-    granularityParam[1] = parameters.getRawParameterValue (ParamIDs::granularity2);
+    volumeParam = parameters.getRawParameterValue (ParamIDs::volume);
+
+    for (int f = 0; f < Modulation::numFilters; ++f)
+    {
+        auto& params = filterParams[(size_t) f];
+        params.on = parameters.getRawParameterValue (ParamIDs::filter (f, "On"));
+        params.type = parameters.getRawParameterValue (ParamIDs::filter (f, "Type"));
+        for (int osc = 0; osc < numOscillators; ++osc)
+            params.sends[(size_t) osc] = parameters.getRawParameterValue (ParamIDs::filterSend (f, osc));
+    }
 
     const auto find = [this] (const char* id) { return parameters.getRawParameterValue (id); };
     fx = { find (ParamIDs::chorusOn), find (ParamIDs::chorusRate), find (ParamIDs::chorusDepth), find (ParamIDs::chorusDelay),
-           find (ParamIDs::chorusFeedback), { find (ParamIDs::chorusMix1), find (ParamIDs::chorusMix2) },
+           find (ParamIDs::chorusFeedback),
            find (ParamIDs::delayOn), find (ParamIDs::delaySync), find (ParamIDs::delayTime), find (ParamIDs::delayDivision),
-           find (ParamIDs::delayFeedback), { find (ParamIDs::delayMix1), find (ParamIDs::delayMix2) },
-           find (ParamIDs::reverbOn), find (ParamIDs::reverbDelay), find (ParamIDs::reverbSize), find (ParamIDs::reverbDecay),
-           { find (ParamIDs::reverbMix1), find (ParamIDs::reverbMix2) } };
+           find (ParamIDs::delayFeedback),
+           find (ParamIDs::reverbOn), find (ParamIDs::reverbDelay), find (ParamIDs::reverbSize), find (ParamIDs::reverbDecay) };
 
     for (int i = 0; i < numVoices; ++i)
         synth.addVoice (new Voice (controls));
@@ -299,8 +323,8 @@ WavefrontsProcessor::WavefrontsProcessor()
     synth.addSound (new Sound());
 
     // The starting tables are made now; any others are made in the background as they're chosen.
-    playing1 = &Wavetables::get ((int) shape1Param->load());
-    playing2 = &Wavetables::get ((int) shape2Param->load());
+    for (int osc = 0; osc < numOscillators; ++osc)
+        playing[(size_t) osc] = &Wavetables::get ((int) oscParams[(size_t) osc].shape->load());
     tableMaker.startThread (juce::Thread::Priority::low);
 
     // Init is the sound as it starts. Any control changed from then on edits the preset.
@@ -326,8 +350,8 @@ void WavefrontsProcessor::TableMaker::run()
 {
     while (! threadShouldExit())
     {
-        Wavetables::get ((int) processor.shape1Param->load());
-        Wavetables::get ((int) processor.shape2Param->load());
+        for (const auto& params : processor.oscParams)
+            Wavetables::get ((int) params.shape->load());
         wait (30);
     }
 }
@@ -344,14 +368,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
         return maximumLength > 0 ? name.substring (0, maximumLength) : name;
     });
 
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape1, 1 }, "Osc 1 Shape", Wavetables::names(),
-                                                        Wavetables::indexOf ("Basic Shapes"), shapeText));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape2, 1 }, "Osc 2 Shape", Wavetables::names(),
-                                                        Wavetables::indexOf (juce::CharPointer_UTF8 ("Sine \u2192 Saw")), shapeText));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position1, 1 }, "Osc 1 Position", 0.0f, 1.0f, 0.0f));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position2, 1 }, "Osc 2 Position", 0.0f, 1.0f, 0.0f));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level1, 1 }, "Osc 1 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level2, 1 }, "Osc 2 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
+    // The oscillators: 1 and 2 on, 3 and 4 off to begin with. 3 and 4 start at the far end of their tables, opposite
+    // where 1 and 2 start.
+    const std::array<juce::String, numOscillators> startingTables { "Basic Shapes", juce::CharPointer_UTF8 ("Sine \u2192 Saw"),
+                                                                    "PWM", juce::CharPointer_UTF8 ("Sine \u2192 Square") };
+
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        const auto name = "Osc " + String (osc + 1);
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape (osc), 1 }, name + " Shape", Wavetables::names(),
+                                                            juce::jmax (0, Wavetables::indexOf (startingTables[(size_t) osc])), shapeText));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position (osc), 1 }, name + " Position", 0.0f, 1.0f,
+                                                           osc < 2 ? 0.0f : 1.0f));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level (osc), 1 }, name + " Level",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::oscOn (osc), 1 }, name + " On", osc < 2));
+    }
+
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::volume, 1 }, "Volume", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
 
     // The filters, as EZ Synth has them, each switched off to begin with: a low pass, a high pass, a mid pass, a notch
@@ -394,13 +427,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                 AudioParameterFloatAttributes()
                     .withStringFromValueFunction ([] (float decibels, int) { return String (roundToInt (decibels)) + " dB"; })
                     .withValueFromStringFunction ([] (const String& text) { return number (text); })));
-            layout.add (std::make_unique<AudioParameterBool> (id ("Osc1"), name + " Osc 1", true));
-            layout.add (std::make_unique<AudioParameterBool> (id ("Osc2"), name + " Osc 2", true));
+            for (int osc = 0; osc < numOscillators; ++osc)
+                layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::filterSend (f, osc), 1 },
+                                                                  name + " Osc " + String (osc + 1), true));
         }
     }
 
     // Smooth is the top of each granularity's range, past 128 steps.
-    for (const auto osc : { 0, 1 })
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
         const auto attributes = AudioParameterIntAttributes()
             .withStringFromValueFunction ([] (int steps, int) { return steps >= Granularity::smooth ? String ("Smooth") : String (steps); })
@@ -409,8 +443,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                 return text.containsIgnoreCase ("smooth") || text.trim().isEmpty() ? Granularity::smooth
                                                                                      : jlimit (Granularity::fewest, Granularity::most, text.getIntValue());
             });
-        layout.add (std::make_unique<AudioParameterInt> (ParameterID { osc == 0 ? ParamIDs::granularity1 : ParamIDs::granularity2, 1 },
-                                                         osc == 0 ? "Osc 1 Granularity" : "Osc 2 Granularity",
+        layout.add (std::make_unique<AudioParameterInt> (ParameterID { ParamIDs::granularity (osc), 1 },
+                                                         "Osc " + String (osc + 1) + " Granularity",
                                                          Granularity::fewest, Granularity::smooth, Granularity::smooth, attributes));
     }
 
@@ -433,8 +467,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                                .withValueFromStringFunction (number)));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusFeedback, 1 }, "Chorus Feedback",
                                                            NormalisableRange<float> (0.0f, Chorus::mostFeedback), 0.0f, asPercentage()));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix1, 1 }, "Chorus Osc 1 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix2, 1 }, "Chorus Osc 2 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        for (int osc = 0; osc < numOscillators; ++osc)
+            layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix (osc), 1 }, "Chorus Osc " + String (osc + 1) + " Mix",
+                                                               NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
     }
 
     {
@@ -454,8 +489,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::delayDivision, 1 }, "Delay Note",
                                                             Delay::getDivisionNames(), Delay::quarterDivision));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayFeedback, 1 }, "Delay Feedback", NormalisableRange<float> (0.0f, 1.0f), 0.35f, asPercentage()));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix1, 1 }, "Delay Osc 1 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix2, 1 }, "Delay Osc 2 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        for (int osc = 0; osc < numOscillators; ++osc)
+            layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix (osc), 1 }, "Delay Osc " + String (osc + 1) + " Mix",
+                                                               NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
     }
 
     {
@@ -484,8 +520,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                                    const auto value = text.retainCharacters ("0123456789.").getFloatValue();
                                                                    return text.containsIgnoreCase ("ms") ? value / 1000.0f : value;
                                                                })));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix1, 1 }, "Reverb Osc 1 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix2, 1 }, "Reverb Osc 2 Mix", NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+        for (int osc = 0; osc < numOscillators; ++osc)
+            layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix (osc), 1 }, "Reverb Osc " + String (osc + 1) + " Mix",
+                                                               NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
     }
 
     Modulation::Engine::addParameters (layout);
@@ -503,13 +540,16 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     preparedSampleRate = sampleRate;
     synth.setCurrentPlaybackSampleRate (sampleRate);
 
-    for (auto* value : { &position1, &position2, &level1, &level2, &volume })
-        value->reset (sampleRate, 0.03);
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        auto& params = oscParams[(size_t) osc];
+        positions[(size_t) osc].reset (sampleRate, 0.03);
+        levels[(size_t) osc].reset (sampleRate, 0.03);
+        positions[(size_t) osc].setCurrentAndTargetValue (params.position->load());
+        levels[(size_t) osc].setCurrentAndTargetValue (params.level->load());
+    }
 
-    position1.setCurrentAndTargetValue (position1Param->load());
-    position2.setCurrentAndTargetValue (position2Param->load());
-    level1.setCurrentAndTargetValue (level1Param->load());
-    level2.setCurrentAndTargetValue (level2Param->load());
+    volume.reset (sampleRate, 0.03);
     volume.setCurrentAndTargetValue (volumeParam->load());
 
     for (auto& control : controls.targets)
@@ -518,14 +558,14 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         control.sharedOffset.assign ((size_t) samplesPerBlock, 0.0f);
     }
 
-    for (int osc = 0; osc < 2; ++osc)
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
         chorus[(size_t) osc].prepare (sampleRate, 1);
         delay[(size_t) osc].prepare (sampleRate);
         reverb[(size_t) osc].prepare (sampleRate);
     }
 
-    effectsBuffer.setSize (4, samplesPerBlock);
+    effectsBuffer.setSize (2 * numOscillators, samplesPerBlock);
     modulation.prepare (sampleRate, samplesPerBlock);
 }
 
@@ -553,34 +593,43 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     modulation.process (midi, numSamples);
     using namespace Modulation;
 
-    if (auto* table = Wavetables::tryGet ((int) shape1Param->load()))
-        playing1 = table;
-    if (auto* table = Wavetables::tryGet ((int) shape2Param->load()))
-        playing2 = table;
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        const auto& params = oscParams[(size_t) osc];
 
-    controls.table1 = playing1;
-    controls.table2 = playing2;
-    for (const auto osc : { 0, 1 })
-        controls.granularity[(size_t) osc] = (int) granularityParam[osc]->load();
+        if (auto* table = Wavetables::tryGet ((int) params.shape->load()))
+            playing[(size_t) osc] = table;
+
+        controls.tables[(size_t) osc] = playing[(size_t) osc];
+        controls.granularity[(size_t) osc] = (int) params.granularity->load();
+        controls.on[(size_t) osc] = params.on->load() >= 0.5f;
+        positions[(size_t) osc].setTargetValue (params.position->load());
+        levels[(size_t) osc].setTargetValue (params.level->load());
+    }
 
     for (int f = 0; f < numFilters; ++f)
     {
         const auto& params = filterParams[(size_t) f];
-        controls.filters[(size_t) f] = { params.on->load() >= 0.5f,
-                                         (FilterType) juce::jlimit (0, (int) allFilterTypes.size() - 1, juce::roundToInt (params.type->load())),
-                                         { params.sends[0]->load() >= 0.5f, params.sends[1]->load() >= 0.5f } };
+        auto& filter = controls.filters[(size_t) f];
+        filter.on = params.on->load() >= 0.5f;
+        filter.type = (FilterType) juce::jlimit (0, (int) allFilterTypes.size() - 1, juce::roundToInt (params.type->load()));
+        for (int osc = 0; osc < numOscillators; ++osc)
+            filter.sends[(size_t) osc] = params.sends[(size_t) osc]->load() >= 0.5f;
     }
-    position1.setTargetValue (position1Param->load());
-    position2.setTargetValue (position2Param->load());
-    level1.setTargetValue (level1Param->load());
-    level2.setTargetValue (level2Param->load());
+
     volume.setTargetValue (volumeParam->load());
 
     // Where each of the notes' own controls is set (the positions by the pad, say), and how far an LFO or MIDI
     // controller moves it: they add, so moving across the pad with an LFO speeds the wavefront up, and against it
     // slows it, or turns it back. An envelope or velocity on one is left to each note to work out, on top.
     // The filters' controls, as places along their travels, aren't smoothed here, as each note's filters glide.
-    std::array<juce::SmoothedValue<float>*, 5> setValues { &position1, &position2, &level1, &level2, &volume };
+    std::array<juce::SmoothedValue<float>*, Modulation::volume + 1> setValues {};
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        setValues[(size_t) positionTarget (osc)] = &positions[(size_t) osc];
+        setValues[(size_t) levelTarget (osc)] = &levels[(size_t) osc];
+    }
+    setValues[(size_t) Modulation::volume] = &volume;
 
     for (int t = 0; t < numVoiceTargets; ++t)
     {
@@ -603,11 +652,11 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         controls.envelopes[(size_t) e] = modulation.getEnvelopeSteps (e);
 
     // Each oscillator fades out over the longest release of the envelopes on its level and the volume.
-    for (int osc = 0; osc < 2; ++osc)
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
         auto release = 0.0f;
 
-        for (const auto target : { osc == 0 ? (int) Target::level1 : (int) Target::level2, (int) Target::volume })
+        for (const auto target : { levelTarget (osc), (int) Target::volume })
             if (const auto envelope = modulation.getEnvelopeOf (target); envelope >= 0)
                 release = juce::jmax (release, modulation.getReleaseSeconds (envelope));
 
@@ -616,10 +665,10 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     // The voices play each oscillator in stereo for the effects, whatever the output's channels.
     if (effectsBuffer.getNumSamples() < numSamples)
-        effectsBuffer.setSize (4, numSamples, false, false, true);
+        effectsBuffer.setSize (2 * numOscillators, numSamples, false, false, true);
 
     effectsBuffer.clear (0, numSamples);
-    juce::AudioBuffer<float> voices (effectsBuffer.getArrayOfWritePointers(), 4, numSamples);
+    juce::AudioBuffer<float> voices (effectsBuffer.getArrayOfWritePointers(), 2 * numOscillators, numSamples);
     synth.renderNextBlock (voices, midi, 0, numSamples);
 
     // Then each oscillator through its own chain of effects: chorus, delay, reverb. The effects' settings are shared,
@@ -631,23 +680,26 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     const auto delayTime = getDelayTime();
 
-    for (int osc = 0; osc < 2; ++osc)
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
         auto* left = voices.getWritePointer (osc * 2);
         auto* right = voices.getWritePointer (osc * 2 + 1);
         const Chorus::Pair pair { left, right };
 
         chorus[(size_t) osc].process (&pair, 1, numSamples, { valueOf (chorusRate), valueOf (chorusDepth), valueOf (chorusDelay),
-                                                              valueOf (chorusFeedback), mixOf (fx.chorusOn, osc == 0 ? chorusMix1 : chorusMix2) });
+                                                              valueOf (chorusFeedback), mixOf (fx.chorusOn, chorusMixTarget (osc)) });
         delay[(size_t) osc].process (left, right, numSamples, { delayTime, valueOf (delayFeedback),
-                                                                mixOf (fx.delayOn, osc == 0 ? delayMix1 : delayMix2) });
+                                                                mixOf (fx.delayOn, delayMixTarget (osc)) });
         reverb[(size_t) osc].process (left, right, numSamples, { valueOf (reverbDelay), valueOf (reverbSize), valueOf (reverbDecay),
-                                                                 mixOf (fx.reverbOn, osc == 0 ? reverbMix1 : reverbMix2) });
+                                                                 mixOf (fx.reverbOn, reverbMixTarget (osc)) });
     }
 
-    // The two oscillators together, after their effects.
-    voices.addFrom (0, 0, voices, 2, 0, numSamples);
-    voices.addFrom (1, 0, voices, 3, 0, numSamples);
+    // The oscillators together, after their effects.
+    for (int osc = 1; osc < numOscillators; ++osc)
+    {
+        voices.addFrom (0, 0, voices, osc * 2, 0, numSamples);
+        voices.addFrom (1, 0, voices, osc * 2 + 1, 0, numSamples);
+    }
 
     if (buffer.getNumChannels() == 1)
     {
@@ -690,17 +742,19 @@ FilterStage::Settings WavefrontsProcessor::getShownFilter (int f) const
     return filterSettings (filter, [this] (int target) { return getMovedPosition (target); }, f);
 }
 
-std::array<bool, 2> WavefrontsProcessor::getFilterSends (int f) const
+std::array<bool, numOscillators> WavefrontsProcessor::getFilterSends (int f) const
 {
-    const auto& params = filterParams[(size_t) f];
-    return { params.sends[0]->load() >= 0.5f, params.sends[1]->load() >= 0.5f };
+    std::array<bool, numOscillators> sends {};
+    for (int osc = 0; osc < numOscillators; ++osc)
+        sends[(size_t) osc] = filterParams[(size_t) f].sends[(size_t) osc]->load() >= 0.5f;
+    return sends;
 }
 
 void WavefrontsProcessor::resetPositions()
 {
-    for (const auto* id : { ParamIDs::position1, ParamIDs::position2 })
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
-        auto* parameter = parameters.getParameter (id);
+        auto* parameter = parameters.getParameter (ParamIDs::position (osc));
         parameter->beginChangeGesture();
         parameter->setValueNotifyingHost (parameter->getDefaultValue());
         parameter->endChangeGesture();
@@ -711,8 +765,8 @@ void WavefrontsProcessor::resetPositions()
 
 float WavefrontsProcessor::getPlayedPosition (int osc) const
 {
-    return Granularity::snap (getMovedPosition (osc == 0 ? Modulation::position1 : Modulation::position2),
-                              (int) granularityParam[osc]->load());
+    return Granularity::snap (getMovedPosition (Modulation::positionTarget (osc)),
+                              (int) oscParams[(size_t) osc].granularity->load());
 }
 
 float WavefrontsProcessor::getMovedPosition (int target) const
@@ -804,9 +858,9 @@ juce::ValueTree WavefrontsProcessor::createSoundState()
     state.removeChild (state.getChildWithName (drawnTablesType), nullptr);
     juce::ValueTree drawn (drawnTablesType);
 
-    for (const auto* param : { shape1Param, shape2Param })
+    for (const auto& params : oscParams)
     {
-        const auto index = (int) param->load();
+        const auto index = (int) params.shape->load();
         if (Wavetables::isDrawn (index) && ! drawn.getChildWithProperty ("index", index).isValid())
             drawn.appendChild (juce::ValueTree ("Table", { { "index", index },
                                                            { "curves", Wavetables::curvesToText (Wavetables::curvesOf (index)) } }),
@@ -820,9 +874,9 @@ juce::ValueTree WavefrontsProcessor::createSoundState()
     state.removeChild (state.getChildWithName (sampledTablesType), nullptr);
     juce::ValueTree sampledTables (sampledTablesType);
 
-    for (const auto* param : { shape1Param, shape2Param })
+    for (const auto& params : oscParams)
     {
-        const auto index = (int) param->load();
+        const auto index = (int) params.shape->load();
 
         if (Wavetables::isLoaded (index) && ! sampledTables.getChildWithProperty ("index", index).isValid())
         {
@@ -868,9 +922,9 @@ void WavefrontsProcessor::loadSoundState (juce::ValueTree state)
         const auto now = Wavetables::restoreCustom (saved, Wavetables::curvesFromText (table.getProperty ("curves").toString()));
 
         if (now >= 0 && now != saved)
-            for (const auto* id : { ParamIDs::shape1, ParamIDs::shape2 })
-                if ((int) parameters.getRawParameterValue (id)->load() == saved)
-                    setParameterValue (id, (float) now);
+            for (int osc = 0; osc < numOscillators; ++osc)
+                if ((int) oscParams[(size_t) osc].shape->load() == saved)
+                    setParameterValue (ParamIDs::shape (osc), (float) now);
     }
 
     // So do the tables made from samples.
@@ -881,9 +935,9 @@ void WavefrontsProcessor::loadSoundState (juce::ValueTree state)
         const auto now = xml != nullptr ? Wavetables::restoreSampled (saved, Wavetables::sampledFromXml (*xml)) : -1;
 
         if (now >= 0 && now != saved)
-            for (const auto* id : { ParamIDs::shape1, ParamIDs::shape2 })
-                if ((int) parameters.getRawParameterValue (id)->load() == saved)
-                    setParameterValue (id, (float) now);
+            for (int osc = 0; osc < numOscillators; ++osc)
+                if ((int) oscParams[(size_t) osc].shape->load() == saved)
+                    setParameterValue (ParamIDs::shape (osc), (float) now);
     }
 
     modulationAsLoaded = modulation.toValueTree();

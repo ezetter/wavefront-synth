@@ -13,7 +13,9 @@ namespace
     // In the order of the Target enum.
     constexpr std::array<TargetInfo, numTargets> targetInfo { {
         { "position1", "Osc 1 Position" }, { "position2", "Osc 2 Position" },
-        { "level1", "Osc 1 Level" }, { "level2", "Osc 2 Level" }, { "volume", "Volume" },
+        { "position3", "Osc 3 Position" }, { "position4", "Osc 4 Position" },
+        { "level1", "Osc 1 Level" }, { "level2", "Osc 2 Level" }, { "level3", "Osc 3 Level" }, { "level4", "Osc 4 Level" },
+        { "volume", "Volume" },
         { "filter1Cutoff", "Filter 1 Cutoff" }, { "filter1Resonance", "Filter 1 Resonance" }, { "filter1Width", "Filter 1 Width" },
         { "filter1Q", "Filter 1 Q" }, { "filter1Depth", "Filter 1 Depth" },
         { "filter2Cutoff", "Filter 2 Cutoff" }, { "filter2Resonance", "Filter 2 Resonance" }, { "filter2Width", "Filter 2 Width" },
@@ -26,10 +28,11 @@ namespace
         { "filter5Q", "Filter 5 Q" }, { "filter5Depth", "Filter 5 Depth" },
         { "chorusRate", "Chorus Rate" }, { "chorusDepth", "Chorus Depth" }, { "chorusDelay", "Chorus Delay" },
         { "chorusFeedback", "Chorus Feedback" }, { "chorusMix1", "Chorus Osc 1 Mix" }, { "chorusMix2", "Chorus Osc 2 Mix" },
+        { "chorusMix3", "Chorus Osc 3 Mix" }, { "chorusMix4", "Chorus Osc 4 Mix" },
         { "delayTime", "Delay Time" }, { "delayDivision", "Delay Note" }, { "delayFeedback", "Delay Feedback" },
-        { "delayMix1", "Delay Osc 1 Mix" }, { "delayMix2", "Delay Osc 2 Mix" },
+        { "delayMix1", "Delay Osc 1 Mix" }, { "delayMix2", "Delay Osc 2 Mix" }, { "delayMix3", "Delay Osc 3 Mix" }, { "delayMix4", "Delay Osc 4 Mix" },
         { "reverbDelay", "Reverb Pre-delay" }, { "reverbSize", "Reverb Size" }, { "reverbDecay", "Reverb Decay" },
-        { "reverbMix1", "Reverb Osc 1 Mix" }, { "reverbMix2", "Reverb Osc 2 Mix" },
+        { "reverbMix1", "Reverb Osc 1 Mix" }, { "reverbMix2", "Reverb Osc 2 Mix" }, { "reverbMix3", "Reverb Osc 3 Mix" }, { "reverbMix4", "Reverb Osc 4 Mix" },
     } };
 
     // Each LFO and envelope starts out different, so they're ready to use as they are.
@@ -188,6 +191,9 @@ Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
         envelope.sustain = parameters.getRawParameterValue (envelopeSustainID (i));
         envelope.release = parameters.getRawParameterValue (envelopeReleaseID (i));
     }
+
+    for (int osc = 0; osc < numOscillators; ++osc)
+        setPointerAssignment (osc, PointerAssignment::startingFor (osc));
 }
 
 void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout& layout)
@@ -582,9 +588,9 @@ juce::Array<int> Engine::getTargetsOf (int source) const
 
     if (source == pointerSource)
     {
-        for (int osc = 0; osc < 2; ++osc)
+        for (int osc = 0; osc < numOscillators; ++osc)
             if (pointerAssignments[(size_t) osc].on.load())
-                result.add (osc == 0 ? position1 : position2);
+                result.add (positionTarget (osc));
 
         return result;
     }
@@ -622,15 +628,15 @@ juce::ValueTree Engine::toValueTree() const
 
     // The pointer, only where it's been changed from how it starts, so a sound saved before it could be changed
     // reads back the same.
-    for (int osc = 0; osc < 2; ++osc)
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
         const auto pointer = getPointerAssignment (osc);
 
-        if (pointer == PointerAssignment {})
+        if (pointer == PointerAssignment::startingFor (osc))
             continue;
 
         juce::ValueTree child ("Pointer");
-        child.setProperty ("target", getParameterID (osc == 0 ? position1 : position2), nullptr);
+        child.setProperty ("target", getParameterID (positionTarget (osc)), nullptr);
         child.setProperty ("on", pointer.on, nullptr);
         child.setProperty ("range", pointer.range, nullptr);
         child.setProperty ("inverted", pointer.inverted, nullptr);
@@ -646,8 +652,8 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
         for (int slot = 0; slot < numSlots; ++slot)
             clearAssignment (t, slot);
 
-    for (int osc = 0; osc < 2; ++osc)
-        setPointerAssignment (osc, {});
+    for (int osc = 0; osc < numOscillators; ++osc)
+        setPointerAssignment (osc, PointerAssignment::startingFor (osc));
 
     for (const auto& child : tree)
     {
@@ -657,11 +663,12 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
 
             if (target.has_value() && isPosition (*target))
             {
-                PointerAssignment pointer;
-                pointer.on = child.getProperty ("on", true);
-                pointer.range = child.getProperty ("range", 0.5f);
-                pointer.inverted = child.getProperty ("inverted", false);
-                setPointerAssignment (*target == position1 ? 0 : 1, pointer);
+                const auto osc = oscillatorOf (*target);
+                auto pointer = PointerAssignment::startingFor (osc);
+                pointer.on = child.getProperty ("on", pointer.on);
+                pointer.range = child.getProperty ("range", pointer.range);
+                pointer.inverted = child.getProperty ("inverted", pointer.inverted);
+                setPointerAssignment (osc, pointer);
             }
 
             continue;

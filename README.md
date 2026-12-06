@@ -1,6 +1,6 @@
 # Wavefronts
 
-A two-oscillator wavetable synthesizer, built with [JUCE](https://juce.com), that you play by moving across your trackpad. It comes as a standalone Mac app and a VST3 instrument.
+A four-oscillator wavetable synthesizer, built with [JUCE](https://juce.com), that you play by moving across your trackpad. It comes as a standalone Mac app and a VST3 instrument.
 
 ## Playing it
 
@@ -8,16 +8,20 @@ Wavefronts has five screens, switched with the **Play**, **Oscillators**, **Filt
 
 ### Play
 
-The pad fills the window above an on-screen keyboard. Both oscillators' wavetables are drawn on it, crossing each other:
+The pad fills the window above an on-screen keyboard. The wavetables of the oscillators that are switched on are drawn on it, crossing each other:
 
 - **Oscillator 1** lies along the screen. Moving **up and down** on the pad moves it through its table.
 - **Oscillator 2** stands upright. Moving **left and right** moves it through its table.
+- **Oscillator 3** lies along the screen too, leaning the other way from oscillator 1, and moves **up and down**.
+- **Oscillator 4** stands upright too, leaning the other way from oscillator 2, and moves **left and right**.
 
-You don't need to click: each wavefront follows the pointer while it's over the pad, so you can take it right out to the pad's edges. The pointer is one of the things that can move each position: right-click a table on the Oscillators screen (or use **Pointer** on the Modulation screen) to set its **Pointer** section, which can turn it off for that wavefront, make it move faster or slower, or run the other way. As it starts, it works as described here. Oscillator 1's wavefront runs from the bottom edge to the top, and oscillator 2's from the left edge to the right. To move the pointer without moving them, hold the mouse button down while you move it; they follow the pointer again once you let go and move it. Moving off the pad (onto the keyboard, say) also holds them where they are.
+Oscillators 1 and 2 are on to begin with, 3 and 4 off (switch them on on the Oscillators screen). Oscillators 3 and 4 start at the other end of their tables from 1 and 2, and their pointer starts inverted, so as you move, 3 runs opposite 1 and 4 opposite 2.
 
-**Reset**, at the pad's top right, puts both wavefronts back where they start (the beginning of each table), as if nothing had moved them, and starts every LFO over from the beginning of its wave, whatever it moves, so a sweep (and any LFO on the effects or levels) starts over from the same place each time. The pad takes the wavefronts again as soon as the pointer moves over it, so hold the mouse button down while moving back onto the pad to leave them where Reset put them.
+You don't need to click: each wavefront follows the pointer while it's over the pad, so you can take it right out to the pad's edges. The pointer is one of the things that can move each position: right-click a table on the Oscillators screen (or use **Pointer** on the Modulation screen) to set its **Pointer** section, which can turn it off for that wavefront, make it move faster or slower, or run the other way. As it starts, it works as described here. Oscillators 1 and 3's wavefronts run between the bottom edge and the top, and 2 and 4's between the left edge and the right. To move the pointer without moving them, hold the mouse button down while you move it; they follow the pointer again once you let go and move it. Moving off the pad (onto the keyboard, say) also holds them where they are.
 
-Each oscillator's current wave, its *wavefront*, glows, and the glow brightens while notes sound. As a wavefront moves through its table, it leaves the waves it passes behind it as ripples, which keep the colour the wavefront had when it passed and fade away over a couple of seconds, at the same pace whatever the wavefront does next (sweeping on, turning back or standing still). A wavefront that jumps rather than sweeps (a note starting an LFO or envelope over, a saw wrapping round, a square or S&H stepping, a fast attack) leaves a wake as if it had swept smoothly from where it was to where it is over the last half second: brightest at its new position and fading back towards the old, each ripple in the colour the wavefront would have had there. So a stepping LFO leaves a wake behind each step. Ripples dim with the level too, though less steeply than the wavefront (as the square root of the level), so they still show behind a quiet wavefront. A ripple goes by the level when the wavefront crossed it or the level now, whichever is lower, so an LFO moving a silent oscillator leaves nothing to flash up when a note starts. Each oscillator's colour drifts smoothly as its position changes: oscillator 1 from cyan through violet to pink, oscillator 2 from ember through gold to green. Each wavefront, with its ripples and the line and edge mark showing its position, is as bright as its oscillator's level: full at full level, dimmer as the level comes down, and gone at 0, so an oscillator you can't hear doesn't show. An LFO or envelope on a level brightens and dims its wavefront with it.
+**Reset**, at the pad's top right, puts every wavefront back where it starts (the beginning of the table for oscillators 1 and 2, the end for 3 and 4), as if nothing had moved them, and starts every LFO over from the beginning of its wave, whatever it moves, so a sweep (and any LFO on the effects or levels) starts over from the same place each time. The pad takes the wavefronts again as soon as the pointer moves over it, so hold the mouse button down while moving back onto the pad to leave them where Reset put them.
+
+Each oscillator's current wave, its *wavefront*, glows, and the glow brightens while notes sound. As a wavefront moves through its table, it leaves the waves it passes behind it as ripples, which keep the colour the wavefront had when it passed and fade away over a couple of seconds, at the same pace whatever the wavefront does next (sweeping on, turning back or standing still). A wavefront that jumps rather than sweeps (a note starting an LFO or envelope over, a saw wrapping round, a square or S&H stepping, a fast attack) leaves a wake as if it had swept smoothly from where it was to where it is over the last half second: brightest at its new position and fading back towards the old, each ripple in the colour the wavefront would have had there. So a stepping LFO leaves a wake behind each step. Ripples dim with the level too, though less steeply than the wavefront (as the square root of the level), so they still show behind a quiet wavefront. A ripple goes by the level when the wavefront crossed it or the level now, whichever is lower, so an LFO moving a silent oscillator leaves nothing to flash up when a note starts. Each oscillator's colour drifts smoothly as its position changes: oscillator 1 from cyan through violet to pink, oscillator 2 from ember through gold to green, and oscillators 3 and 4, softer, from where they start at the end of their tables: oscillator 3 from lime through sea green to aqua, oscillator 4 from blue through lavender to rose. Each wavefront, with its ripples and the line and edge mark showing its position, is as bright as its oscillator's level: full at full level, dimmer as the level comes down, and gone at 0, so an oscillator you can't hear doesn't show. An LFO or envelope on a level brightens and dims its wavefront with it.
 
 Play notes with:
 
@@ -27,6 +31,9 @@ Play notes with:
 
 ### Oscillators
 
+The four oscillators sit in a grid, 1 and 2 above, 3 and 4 below, each with its tables on the left and its **On** switch, level and granularity on the right. The volume is at the far right.
+
+- **On:** switches the oscillator on or off. Oscillators 1 and 2 start on, 3 and 4 off. An oscillator that's off shows faintly but can still be set up, makes no sound and doesn't show on the Play screen. Switching one on or off while notes play fades it in or out over 10 ms.
 - **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital, Custom, Sample) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
 - **Drawing a wavetable:** the Custom tab holds the tables you've drawn, and ends with a **Draw a table** tile. Click it to open the drawer over the screen:
   - The table is drawn as a few **curves**, each one cycle of a wave, spread evenly through the table: the first at its start, the last at its end. **Curves** sets how many, from 2 to 32 (4 to begin with).
@@ -54,8 +61,8 @@ Play notes with:
   - **Make table** adds it to Sample by that name and chooses it for the oscillator. **Cancel** (or Escape) leaves everything as it was.
 
   A sample table's tile shows **Edit**, **Copy** and **Delete** while the pointer's over it. Edit opens the loader on the same file, stretch and number of waveforms to change them; Make table changes it in its place. Its name stays unless you change it, even if you choose another file. If the file has moved, it says so: choosing it (or another) makes the table afresh, or you can just type a new name and Make table renames it. Copy opens the drawer with curves taken through it, as for any table. There's room for 16 sample tables, kept (the waveforms themselves, not the file) in `~/Library/Application Support/Wavefronts/SampleTables.xml`, and a sound or preset playing one saves its waveforms too, so it brings the table with it as it does a drawn one. That makes such a sound up to about 350 KB.
-- **Osc 1 Level, Osc 2 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
-- **Osc 1 Granularity, Osc 2 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
+- **Osc 1–4 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
+- **Osc 1–4 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
 - **Volume:** sets the output level.
 
 ### Filters
@@ -68,7 +75,7 @@ Five filters, of the kinds EZ Synth has, sit along the bottom of the screen. Eac
   - **Mid pass** lets a band through around its **Cutoff**. **Width** sets how wide the band is, in octaves.
   - **High pass** lets the highs through and cuts below its **Cutoff**, with **Resonance** as for a low pass.
   - **Notch** cuts a band around its **Cutoff** and lets everything else through. **Q** sets how narrow the band is, and **Depth** how deeply it cuts, up to 60 dB.
-- **Osc 1** and **Osc 2**, under *Through it*, choose which oscillators go through the filter. Turn one off to keep that oscillator out of the filter.
+- **Osc 1** to **Osc 4**, under *Through it*, choose which oscillators go through the filter. Turn one off to keep that oscillator out of the filter.
 
 Only the dials a filter's type uses show. Each filter cuts at 12 dB an octave.
 
@@ -76,7 +83,7 @@ The graph above the filters shows what they do together: how loud each frequency
 
 - Each filter's own response shows faintly in its colour, with its number on the curve at its cutoff.
 - Where the curve falls 3 dB below the unfiltered level (the filters' cutoff, all together), it's marked with a dashed line and the frequency.
-- If the two oscillators go through different filters, each gets its own curve, in that oscillator's colour.
+- If the oscillators that are on go through different filters, each gets its own curve, in that oscillator's colour.
 - When an LFO, envelope, velocity or MIDI controller moves a filter's dials, the curve moves with them. It follows the newest note, or the controls alone between notes.
 
 The filters' dials can be moved from the Modulation screen like any others: right-click a filter's dial to open its editor, or use **Add a modulation** at the foot of a panel's list, which has a **Filters** section with a submenu for each filter.
@@ -89,7 +96,7 @@ The sound goes through three effects in turn: chorus, then delay, then reverb. E
 - **Delay** repeats the sound, each repeat quieter than the last. **Time** sets the gap in milliseconds; with **Sync to tempo** on, **Note** sets it as a note length at the tempo instead (the host's, or 120 BPM in the standalone app). **Feedback** sets how slowly the repeats die away.
 - **Reverb** puts a room around the sound. **Pre-delay** sets the gap before the room answers, **Size** the room's size, and **Decay** how long it rings. The **Room** menu sets all three at once to one of six rooms, from Metal Tank to Cathedral; it shows *Custom* once you turn them away from every room.
 
-Each effect has two mix dials, **Osc 1 Mix** and **Osc 2 Mix**, at its panel's right, in the oscillators' colours. Each sets how much of the effected sound you hear from that oscillator. The other dials are shared by both oscillators.
+Each effect has four mix dials, **Osc 1 Mix** to **Osc 4 Mix**, at its panel's right, in the oscillators' colours. Each sets how much of the effected sound you hear from that oscillator. The other dials are shared by all the oscillators.
 
 Drag a dial up and down to turn it, and double-click it to reset it.
 
@@ -107,7 +114,7 @@ The screen has a card for each across the top, LFO 1 to 5, Env 1 to 5, then Velo
 - **An envelope** runs separately for every note. It moves what it moves one way from where it's set: up over its **Attack** (1 ms to 10 s), down over its **Decay** (5 ms to 10 s) to its **Sustain** level while the note's key is held, and back over its **Release** (5 ms to 10 s) once it's let go.
 - **Velocity** leaves what it moves where it's set for the hardest notes, and moves it further (down, or up when inverted) the softer a note's played: at 100% range, a note played at nothing would move it the control's whole travel. Its panel shows the newest note's velocity. This is on top of the way softer notes already play more quietly.
 - **MIDI** moves what it moves from where it's set as a controller (a knob, slider, pedal or the mod wheel) is turned up: at 100% range, the controller at the top moves it the control's whole travel. Each control chooses its own controller, so different knobs can move different controls. The controller's moves are smoothed over about 20 ms so they don't click. Its panel shows a bar for each controller in use.
-- **Pointer** is the pointer moving across the Play screen's pad, which moves only the oscillators' positions: up and down Osc 1's, left and right Osc 2's. Its panel shows the pad with where the pointer was last, and lists the positions it moves with their range and polarity. Click one to open that position's editor (its **Pointer** section; see below), take it out with its cross to have the pointer leave it alone, or put it back with **Add a modulation**.
+- **Pointer** is the pointer moving across the Play screen's pad, which moves only the oscillators' positions: up and down Osc 1's and Osc 3's, left and right Osc 2's and Osc 4's. Its panel shows the pad with where the pointer was last, and lists the positions it moves with their range and polarity. Click one to open that position's editor (its **Pointer** section; see below), take it out with its cross to have the pointer leave it alone, or put it back with **Add a modulation**.
 
 The LFOs run once for the whole synth, so every note moves together with them. The envelopes run per note:
 
@@ -126,7 +133,7 @@ The editor has a section for each kind of source, as EZ Synth's does, and they c
 - **LFO / Env** chooses one LFO or envelope (or None): a control has one of these at a time, and choosing another takes its place. An LFO at 100% swings it half its travel either side of where it's set; an envelope at 100% moves it the whole way at its peak. **Phase** (for an LFO) shifts its wave for this control alone, so two controls on one LFO can move out of step.
 - **Velocity**, turned **On**, moves it by how hard each note's played (see above), on top of any LFO or envelope.
 - **MIDI**, turned **On**, moves it by a MIDI controller, chosen by number. Or press **Learn** and move a knob, slider or pedal on your MIDI controller: the first one moved is chosen and turned on, leaving the LFO or envelope and velocity as they are. Press Learn again, or close the editor, to stop waiting.
-- **Pointer** (only for an oscillator's position): moving across the Play screen's pad, up and down for Osc 1, left and right for Osc 2. It's on at 50% to start with. It sets where the position is set (as moving it by hand always has), and the LFO or envelope moves it from there. Across the pad it sweeps the position through twice its range about the middle of the table: at **50%** the wavefront follows the pointer from edge to edge; at **100%** it moves twice as fast and bounces off the table's ends; below 50% it covers less of the table about the middle (at 0, it stays in the middle). **Inverted** runs it the other way, and turning it off leaves the position alone, to its own control and whatever else moves it. These settings are saved with the sound.
+- **Pointer** (only for an oscillator's position): moving across the Play screen's pad, up and down for Osc 1 and 3, left and right for Osc 2 and 4. It's on at 50% to start with, inverted for Osc 3 and 4. It sets where the position is set (as moving it by hand always has), and the LFO or envelope moves it from there. Across the pad it sweeps the position through twice its range about the middle of the table: at **50%** the wavefront follows the pointer from edge to edge; at **100%** it moves twice as fast and bounces off the table's ends; below 50% it covers less of the table about the middle (at 0, it stays in the middle). **Inverted** runs it the other way, and turning it off leaves the position alone, to its own control and whatever else moves it. These settings are saved with the sound.
 
 On the Modulation screen, **Add a modulation** adds a control to the chosen card's list in the same way: an LFO or envelope takes the place of any other on that control, while Velocity and MIDI are added alongside what's already there.
 
@@ -138,7 +145,7 @@ A dial that's being moved shows a ring, in the colour of what moves it (blue for
 
 Presets work as they do in EZ Synth. Their controls are at the top right of the window, in the header beside the tabs.
 
-- **Save as Preset** saves the whole sound as a preset: both oscillators' tables, positions, levels and granularity, the filters, the effects, the volume, the LFOs' and envelopes' settings, and what the LFOs, envelopes, velocity and MIDI controllers move. A sound playing a drawn table saves that table's curves too, so it brings them with it, as a sound saved in a host's project does. It asks for the preset's name, its category and a label of your own, suggesting the current preset's, so saving again over it is quick. The label is shown after the name in the menu, **Custom** if you leave it out. It asks first before replacing a different preset of yours with the same name.
+- **Save as Preset** saves the whole sound as a preset: each oscillator's table, position, level, granularity and whether it's on, the filters, the effects, the volume, the LFOs' and envelopes' settings, and what the LFOs, envelopes, velocity and MIDI controllers move. A sound playing a drawn table saves that table's curves too, so it brings them with it, as a sound saved in a host's project does. It asks for the preset's name, its category and a label of your own, suggesting the current preset's, so saving again over it is quick. The label is shown after the name in the menu, **Custom** if you leave it out. It asks first before replacing a different preset of yours with the same name.
 - **The preset's name** opens a menu of the presets, to load one: **Init**, the sound Wavefronts starts with, then a submenu for each category, **Bass**, **Keys**, **Leads**, **Pads**, **Plucks**, **Sweeps**, **Textures** and **Other**, holding its factory presets and your own, together by name. Each has its label after its name, as in *Glass Keys (Factory)*. The category of the preset loaded is ticked. The menu can also open a preset file from anywhere, and show the presets folder in Finder.
 - **Categories.** Every factory preset is in one. Your own go in **Other** unless you choose another when saving, except that a copy of a factory preset is saved in its category. To move a preset of yours to another category, save it again and choose one. The category is kept in the preset's file, as its `presetCategory`.
 - **Find a preset** with the magnifying glass, just after the left arrow. A panel drops down over the window, listing every preset, factory and your own, with its name, category and label. Type in the search box and the list narrows as you type, to the presets with every word you've typed somewhere in their name, category or label, whatever its case. Under it, click a category's chip, or a label's, to list only presets with it; choose several and a preset with any of the categories chosen, and any of the labels chosen, is listed. **Favorites**, beside the search box, lists only your favorites, which have a yellow star before their names. **Clear** lets go of them all, and of what's typed. Click a column's heading, **Name**, **Category** or **Label**, to sort the list by it, and again to turn it round. Click a preset, or step to it with the arrow keys, to load it; the panel stays open so you can play it and try another. Return in the search box loads the first preset listed. Escape, the cross, or the magnifying glass again closes it.
@@ -211,7 +218,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/PresetBar.*`, `Source/PresetSearch.*`, `Source/Favorites.*` | The presets' controls, the panel for finding one, and the favorites, from EZ Synth |
 | `Source/FactoryPresets.*` | The factory presets' recipes |
 | `Source/WaveViewport.*` | The Play screen's pad: drawing, wavefront trails, pointer control |
-| `Source/OscillatorsPage.*` | The Oscillators screen: the category tabs, table tiles, level dials and granularity sliders |
+| `Source/OscillatorsPage.*` | The Oscillators screen: the four oscillators' category tabs, table tiles, On switches, level dials and granularity sliders |
 | `Source/TableDrawer.*` | The drawer for drawing a new table, drawing one again, or drawing on a copy of any table |
 | `Source/SampleAnalysis.*` | Reading a sound file, finding its pitch, and taking evenly spaced single cycles from it |
 | `Source/SampleLoader.*` | The loader for making a table from a sample: the sample with its markers, start, end, how many waveforms, and the table they make |
@@ -222,7 +229,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity, MIDI controllers and the pointer, what each control is moved by (several at once), learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens: a section for each kind of source moving a control, the pointer's for a position |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own, oscillators 3 and 4 off at the far ends of their tables as they start, and sounding once switched on, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -231,12 +238,13 @@ All of these can be automated from a host:
 
 | Parameter | Range |
 | --- | --- |
-| Osc 1 Shape, Osc 2 Shape | one of the 83 built-in tables, Custom 1–16 or Sample 1–16 (a host shows a sample table by its name) |
-| Osc 1 Position, Osc 2 Position | 0 – 1, through the table |
-| Osc 1 Level, Osc 2 Level | 0 – 100% |
+| Osc 1–4 On | on or off (1 and 2 on, 3 and 4 off, to begin with) |
+| Osc 1–4 Shape | one of the 83 built-in tables, Custom 1–16 or Sample 1–16 (a host shows a sample table by its name) |
+| Osc 1–4 Position | 0 – 1, through the table |
+| Osc 1–4 Level | 0 – 100% |
 | Volume | 0 – 100% |
-| Osc 1 Granularity, Osc 2 Granularity | 8 – 128 steps, or Smooth |
-| Filter 1–5 On, Osc 1, Osc 2 | on or off |
+| Osc 1–4 Granularity | 8 – 128 steps, or Smooth |
+| Filter 1–5 On, Osc 1–4 | on or off |
 | Filter 1–5 Type | Low pass, Mid pass, High pass, Notch |
 | Filter 1–5 Cutoff | 20 Hz – 20 kHz |
 | Filter 1–5 Resonance | 0 – 100% |
@@ -256,7 +264,7 @@ All of these can be automated from a host:
 | Reverb Pre-delay | 0 – 1000 ms |
 | Reverb Size | 1 – 100 |
 | Reverb Decay | 0.1 – 20 s |
-| Chorus, Delay and Reverb Osc 1 Mix and Osc 2 Mix | 0 – 100% |
+| Chorus, Delay and Reverb Osc 1–4 Mix | 0 – 100% |
 | LFO 1–5 Shape | Sine, Triangle, Saw, Ramp, Square, S&H, Random |
 | LFO 1–5 Rate | 0.02 – 30 Hz |
 | LFO 1–5 Retrigger, Unipolar | on or off |

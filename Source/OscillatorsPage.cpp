@@ -238,7 +238,7 @@ private:
 ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
     : processor (p),
       osc (oscIndex),
-      parameterID (oscIndex == 0 ? ParamIDs::shape1 : ParamIDs::shape2),
+      parameterID (ParamIDs::shape (oscIndex)),
       attachment (*p.parameters.getParameter (parameterID),
                   [this] (float value)
                   {
@@ -328,7 +328,7 @@ void ShapeGrid::paint (juce::Graphics& g)
     // What moves its position: the pointer, as it's set for it, and anything else.
     juce::StringArray movedBy;
     if (shownPointer.on)
-        movedBy.add (juce::String (osc == 0 ? "up/down" : "left/right") + " on the pad");
+        movedBy.add (juce::String (Modulation::movesUpAndDown (osc) ? "up/down" : "left/right") + " on the pad");
     if (shownMovers.any())
         movedBy.add (shownMovers.getShortName());
 
@@ -384,7 +384,7 @@ void ShapeGrid::resized()
 }
 
 GranularitySlider::GranularitySlider (WavefrontsProcessor& p, int oscIndex)
-    : attachment (p.parameters, oscIndex == 0 ? ParamIDs::granularity1 : ParamIDs::granularity2, slider),
+    : attachment (p.parameters, ParamIDs::granularity (oscIndex), slider),
       osc (oscIndex)
 {
     const auto colour = Look::oscColour (osc, 0.5f);
@@ -423,20 +423,23 @@ void GranularitySlider::resized()
 }
 
 OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
-    : grid1 (p, 0),
-      grid2 (p, 1),
-      level1 (p.parameters, ParamIDs::level1, "Osc 1 Level", Look::oscColour (0, 0.5f)),
-      level2 (p.parameters, ParamIDs::level2, "Osc 2 Level", Look::oscColour (1, 0.5f)),
-      volume (p.parameters, ParamIDs::volume, "Volume", Look::text),
-      granularity1 (p, 0),
-      granularity2 (p, 1)
+    : processor (p),
+      volume (p.parameters, ParamIDs::volume, "Volume", Look::text)
 {
-    for (auto* child : std::initializer_list<juce::Component*> { &grid1, &grid2, &level1, &level2, &volume, &granularity1, &granularity2 })
-        addAndMakeVisible (child);
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        const auto colour = Look::oscColour (osc, 0.5f);
+        addAndMakeVisible (grids.add (new ShapeGrid (p, osc)));
+        addAndMakeVisible (ons.add (new Switch (p.parameters, ParamIDs::oscOn (osc), "On", colour)));
+        addAndMakeVisible (levels.add (new Dial (p.parameters, ParamIDs::level (osc), "Osc " + juce::String (osc + 1) + " Level", colour)));
+        addAndMakeVisible (granularities.add (new GranularitySlider (p, osc)));
+        levels.getLast()->setModulation (p, Modulation::levelTarget (osc));
+    }
+    addAndMakeVisible (volume);
 
     // Drawing a table: the drawer covers the screen, and Done keeps the table and chooses it for the oscillator.
     addChildComponent (drawer);
-    for (auto* grid : { &grid1, &grid2 })
+    for (auto* grid : grids)
         grid->onDraw = [this] (int osc)
         {
             drawer.start (osc);
@@ -453,14 +456,14 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
             const auto index = editing >= 0 ? (Wavetables::replaceCustom (editing, curves) ? editing : -1)
                                             : Wavetables::addCustom (curves);
             if (index >= 0)
-                (drawer.getOscillator() == 0 ? grid1 : grid2).select (index);
+                grids[drawer.getOscillator()]->select (index);
         }
 
         drawer.setVisible (false);
     };
 
     // Any table copied: the drawer opens with curves taken through it, to draw on and keep as a new table.
-    for (auto* grid : { &grid1, &grid2 })
+    for (auto* grid : grids)
         grid->onCopy = [this] (int osc, int table)
         {
             drawer.copy (osc, table);
@@ -471,7 +474,7 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
 
     // A table made from a sample: the loader covers the screen, and Make table keeps it and chooses it.
     addChildComponent (loader);
-    for (auto* grid : { &grid1, &grid2 })
+    for (auto* grid : grids)
         grid->onLoadSample = [this] (int osc)
         {
             loader.setVisible (true);
@@ -488,10 +491,10 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
             const auto index = editing >= 0 ? (Wavetables::replaceSampled (editing, sampled) ? editing : -1)
                                             : Wavetables::addSampled (sampled);
             if (index >= 0)
-                (loader.getOscillator() == 0 ? grid1 : grid2).select (index);
+                grids[loader.getOscillator()]->select (index);
 
             // Made again in place, it may only have been renamed, which choosing it again doesn't show.
-            for (auto* grid : { &grid1, &grid2 })
+            for (auto* grid : grids)
                 grid->repaint();
         }
 
@@ -499,7 +502,7 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     };
 
     // A drawn table drawn again: the drawer opens with its curves. One made from a sample opens in the loader.
-    for (auto* grid : { &grid1, &grid2 })
+    for (auto* grid : grids)
         grid->onEdit = [this] (int osc, int table)
         {
             if (Wavetables::isSampled (table))
@@ -518,7 +521,7 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
         };
 
     // A drawn table (or one made from a sample) deleted, once that's confirmed: an oscillator playing it changes to Basic Shapes.
-    for (auto* grid : { &grid1, &grid2 })
+    for (auto* grid : grids)
         grid->onDelete = [this] (int table)
         {
             const auto options = juce::MessageBoxOptions()
@@ -539,24 +542,39 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
                 else
                     Wavetables::deleteCustom (table);
 
-                for (auto* g : { &safe->grid1, &safe->grid2 })
+                for (auto* g : safe->grids)
                     if (g->getSelected() == table)
                         g->select (Wavetables::indexOf ("Basic Shapes"));
             });
         };
 
-    level1.setModulation (p, Modulation::level1);
-    level2.setModulation (p, Modulation::level2);
     volume.setModulation (p, Modulation::volume);
+
+    timerCallback();
+    startTimerHz (10);
+}
+
+void OscillatorsPage::timerCallback()
+{
+    // An oscillator that's off shows faintly, though it can still be set up.
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        const auto on = processor.parameters.getRawParameterValue (ParamIDs::oscOn (osc))->load() >= 0.5f;
+        const auto alpha = on ? 1.0f : 0.4f;
+        grids[osc]->setAlpha (alpha);
+        levels[osc]->setAlpha (alpha);
+        granularities[osc]->setAlpha (alpha);
+    }
 }
 
 void OscillatorsPage::paint (juce::Graphics& g)
 {
     g.fillAll (Look::background);
 
-    // A rule between the tables and the levels.
+    // Rules between the oscillators.
     g.setColour (Look::outline);
-    g.drawHorizontalLine (dividerY, 20.0f, (float) getWidth() - 20.0f);
+    g.drawHorizontalLine (dividerY, 20.0f, (float) volume.getX() - 20.0f);
+    g.drawVerticalLine (dividerX, 12.0f, (float) getHeight() - 12.0f);
 }
 
 void OscillatorsPage::resized()
@@ -566,26 +584,31 @@ void OscillatorsPage::resized()
 
     auto area = getLocalBounds().reduced (20, 12);
 
-    // Each oscillator's level under its tables, and the volume at the far right.
-    auto bottom = area.removeFromBottom (Dial::preferredHeight);
-    area.removeFromBottom (10);
-    dividerY = area.getBottom() + 4;
-    area.removeFromBottom (8);
+    // The volume at the far right, halfway down.
+    auto volumeColumn = area.removeFromRight (Dial::preferredWidth);
+    volume.setBounds (volumeColumn.withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
+    area.removeFromRight (20);
 
-    auto left = area.removeFromLeft ((area.getWidth() - 30) / 2);
-    area.removeFromLeft (30);
-    grid1.setBounds (left);
-    grid2.setBounds (area);
+    // The oscillators in two rows of two: 1 and 2 above, 3 and 4 below.
+    constexpr int gap = 24;
+    const auto cellWidth = (area.getWidth() - gap) / 2, cellHeight = (area.getHeight() - gap) / 2;
+    dividerX = area.getX() + cellWidth + gap / 2;
+    dividerY = area.getY() + cellHeight + gap / 2;
 
-    level1.setBounds (bottom.getX(), bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
-    level2.setBounds (area.getX(), bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
-    volume.setBounds (bottom.getRight() - Dial::preferredWidth, bottom.getY(), Dial::preferredWidth, Dial::preferredHeight);
-
-    // Each oscillator's granularity beside its level, centred on the dial.
-    const auto sliderArea = [&] (int fromX, int toX)
+    for (int osc = 0; osc < numOscillators; ++osc)
     {
-        return juce::Rectangle<int> (fromX, bottom.getCentreY() - 34, juce::jmin (320, toX - fromX), 68);
-    };
-    granularity1.setBounds (sliderArea (level1.getRight() + 20, left.getRight()));
-    granularity2.setBounds (sliderArea (level2.getRight() + 20, volume.getX() - 30));
+        juce::Rectangle<int> cell (area.getX() + (osc % 2) * (cellWidth + gap), area.getY() + (osc / 2) * (cellHeight + gap),
+                                   cellWidth, cellHeight);
+
+        // Its tables on the left; on the right, whether it's on, its level, then its granularity.
+        auto column = cell.removeFromRight (150);
+        cell.removeFromRight (12);
+        grids[osc]->setBounds (cell);
+
+        ons[osc]->setBounds (column.removeFromTop (26).withSizeKeepingCentre (70, 22));
+        column.removeFromTop (6);
+        levels[osc]->setBounds (column.removeFromTop (Dial::preferredHeight).withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
+        column.removeFromTop (8);
+        granularities[osc]->setBounds (column.removeFromTop (68));
+    }
 }

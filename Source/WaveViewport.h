@@ -53,8 +53,9 @@ namespace Look
                     const Trail* trail = nullptr, float opacity = 1.0f);
 }
 
-/** The play screen's display: both tables drawn across each other, one lying along the screen and one standing up.
-    Moving across it (no click needed) sets the positions: up and down for oscillator 1, left and right for 2, as the
+/** The play screen's display: the tables of the oscillators that are on, drawn across each other, 1 and 3 lying along
+    the screen and 2 and 4 standing up. Moving across it (no click needed) sets the positions: up and down for
+    oscillators 1 and 3, left and right for 2 and 4, as the
     Pointer section of each position's editor has it (each can be turned off, or given another range or polarity). Moving with
     the mouse button held down leaves them where they are.
 */
@@ -70,30 +71,30 @@ public:
 
 private:
     void timerCallback() override;
-    /** Where both tables sit on the pad. Each wavefront runs right out to the pad's edges: oscillator 1's from the
-        bottom to the top, oscillator 2's from the left to the right, each kept just far enough in that its wave
-        stays on the pad. */
+    /** Where the tables sit on the pad. Each wavefront runs right out to the pad's edges: oscillators 1 and 3 from the
+        bottom to the top, 2 and 4 from the left to the right, each kept just far enough in that its wave stays on the
+        pad. */
     struct Layout
     {
-        Look::Projection lying, standing;
-        float bottom, top;      // where oscillator 1's wavefront is at positions 0 and 1
-        float left, right;      // where oscillator 2's wavefront is at positions 0 and 1
+        std::array<Look::Projection, numOscillators> projections;
+        float bottom, top;      // where an up-and-down wavefront is at positions 0 and 1
+        float left, right;      // where a left-and-right one is at positions 0 and 1
     };
 
     Layout layout() const;
     void moveTo (juce::Point<float>);
-    void drawPositionGuides (juce::Graphics&, const Layout&, float position1, float position2, float level1, float level2);
-    void drawLabels (juce::Graphics&, float position1, float position2);
+    int shapeOf (int osc) const;
+    float opacityOf (int osc) const;
+    void drawPositionGuides (juce::Graphics&, const Layout&, const std::array<float, numOscillators>& positions,
+                             const std::array<float, numOscillators>& opacities);
+    void drawLabels (juce::Graphics&, const std::array<float, numOscillators>& positions);
 
     WavefrontsProcessor& processor;
-    juce::RangedAudioParameter* shape1;
-    juce::RangedAudioParameter* shape2;
-    juce::RangedAudioParameter* position1;
-    juce::RangedAudioParameter* position2;
-    const Wavetables::Table* shown1;
-    const Wavetables::Table* shown2;
+    std::array<juce::RangedAudioParameter*, numOscillators> shapes {};
+    std::array<std::atomic<float>*, numOscillators> ons {};
+    std::array<const Wavetables::Table*, numOscillators> shown {};
     std::optional<juce::Point<float>> pointer;
     float glow = 0.0f;
-    Look::Trail trail1, trail2;
+    std::array<Look::Trail, numOscillators> trails;
     double lastTick = 0.0;
 };

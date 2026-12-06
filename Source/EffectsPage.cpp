@@ -47,13 +47,13 @@ EffectsPage::EffectsPage (WavefrontsProcessor& p) : processor (p)
     addDial (chorus, ParamIDs::chorusDepth, "Depth");
     addDial (chorus, ParamIDs::chorusDelay, "Delay");
     addDial (chorus, ParamIDs::chorusFeedback, "Feedback");
-    addMixes (chorus, ParamIDs::chorusMix1, ParamIDs::chorusMix2);
+    addMixes (chorus, ParamIDs::chorusMix);
 
     auto& delay = addSection ("Delay", "Repeats, each quieter than the last", effectColour (0.76f), ParamIDs::delayOn);
     delayTime = &addDial (delay, ParamIDs::delayTime, "Time");
     delayNote = &addDial (delay, ParamIDs::delayDivision, "Note");
     addDial (delay, ParamIDs::delayFeedback, "Feedback");
-    addMixes (delay, ParamIDs::delayMix1, ParamIDs::delayMix2);
+    addMixes (delay, ParamIDs::delayMix);
 
     delaySync = std::make_unique<Switch> (processor.parameters, ParamIDs::delaySync, "Sync to tempo", delay.colour);
     addAndMakeVisible (*delaySync);
@@ -65,7 +65,7 @@ EffectsPage::EffectsPage (WavefrontsProcessor& p) : processor (p)
     addDial (reverb, ParamIDs::reverbDelay, "Pre-delay");
     addDial (reverb, ParamIDs::reverbSize, "Size");
     addDial (reverb, ParamIDs::reverbDecay, "Decay");
-    addMixes (reverb, ParamIDs::reverbMix1, ParamIDs::reverbMix2);
+    addMixes (reverb, ParamIDs::reverbMix);
 
     roomButton.onClick = [this] { showRoomMenu(); };
     addAndMakeVisible (roomButton);
@@ -106,17 +106,17 @@ Dial& EffectsPage::addDial (Section& section, const char* parameterID, const juc
     return *section.dials.back();
 }
 
-void EffectsPage::addMixes (Section& section, const char* mix1ID, const char* mix2ID)
+void EffectsPage::addMixes (Section& section, std::function<juce::String (int osc)> mixID)
 {
     // In each oscillator's own colour, as it is on the pad and the Oscillators screen.
-    section.mixes[0] = std::make_unique<Dial> (processor.parameters, mix1ID, "Osc 1 Mix", Look::oscColour (0, 0.5f));
-    section.mixes[1] = std::make_unique<Dial> (processor.parameters, mix2ID, "Osc 2 Mix", Look::oscColour (1, 0.5f));
-
-    for (auto& mix : section.mixes)
+    for (int osc = 0; osc < numOscillators; ++osc)
+    {
+        const auto id = mixID (osc);
+        auto& mix = section.mixes[(size_t) osc];
+        mix = std::make_unique<Dial> (processor.parameters, id, "Osc " + juce::String (osc + 1) + " Mix", Look::oscColour (osc, 0.5f));
+        mix->setModulation (processor, *Modulation::findTarget (id));
         addAndMakeVisible (*mix);
-
-    section.mixes[0]->setModulation (processor, *Modulation::findTarget (mix1ID));
-    section.mixes[1]->setModulation (processor, *Modulation::findTarget (mix2ID));
+    }
 }
 
 void EffectsPage::showOnOff (Section& section)
@@ -259,7 +259,7 @@ void EffectsPage::resized()
         else if (i == reverbSection)
             roomButton.setBounds (left.removeFromTop (28).withWidth (170));
 
-        // The settings' dials in a row from the left, and the two mix dials together at the right, all centred on
+        // The settings' dials in a row from the left, and the mix dials together at the right, all centred on
         // the panel's height. When the window is too narrow to keep them apart, they close up into one row.
         std::vector<Dial*> settings;
         for (auto& dial : section.dials)
@@ -270,12 +270,12 @@ void EffectsPage::resized()
         const auto rowWidth = [] (size_t count, int gapBetween) { return (int) count * Dial::preferredWidth + ((int) count - 1) * gapBetween; };
         inside.removeFromLeft (10);
 
-        const auto mixesWidth = rowWidth (2, dialGap);
+        const auto mixesWidth = rowWidth (section.mixes.size(), dialGap);
         const auto mixesX = inside.getRight() - mixesWidth;
         const auto apart = inside.getX() + rowWidth (settings.size(), dialGap) + mixGap <= mixesX;
 
         // Closed up: the gaps shrink to fit everything in, but never below nothing.
-        const auto count = settings.size() + 2;
+        const auto count = settings.size() + section.mixes.size();
         const auto squeezedGap = juce::jlimit (0, dialGap, (inside.getWidth() - (int) count * Dial::preferredWidth) / ((int) count - 1));
         const auto gapBetween = apart ? dialGap : squeezedGap;
 
