@@ -540,14 +540,14 @@ namespace
 
             // The trail: frames swept in silence, then a jump, then a sweep while it sounds.
             Look::Trail trail;
-            trail.update (0, 0, 0.4f, 0, 0.0f);
-            trail.update (0, 0, 0.3f, 0, 0.0f);
+            trail.update (0, 0, 0.4f, 0, 0.0f, 0.016f);
+            trail.update (0, 0, 0.3f, 0, 0.0f, 0.016f);
             check (juce::exactlyEqual (trail.level[(size_t) (0.35f * (Wavetables::numFrames - 1))], 0.0f), "a ripple crossed in silence shows");
 
-            trail.update (0, 0, 0.9f, 1, 0.8f);
+            trail.update (0, 0, 0.9f, 1, 0.8f, 0.016f);
             check (trail.strength[(size_t) (0.6f * (Wavetables::numFrames - 1))] < 0.5f, "a jump left ripples over what it skipped");
 
-            trail.update (0, 0, 0.85f, 1, 0.8f);
+            trail.update (0, 0, 0.85f, 1, 0.8f, 0.016f);
             const auto swept = (size_t) (0.87f * (Wavetables::numFrames - 1));
             check (trail.strength[swept] > 0.9f && std::abs (trail.level[swept] - 0.8f) < 1.0e-5f, "a sweep left no ripples behind it");
 
@@ -556,15 +556,20 @@ namespace
             const auto frameAt = [] (float p) { return (size_t) std::lround (p * (Wavetables::numFrames - 1)); };
             Look::Trail slow;
             for (int i = 0; i <= 500; ++i)
-                slow.update (0, 0, 0.1f + 0.5f * (float) i / 500.0f, 0, 1.0f);
+                slow.update (0, 0, 0.1f + 0.5f * (float) i / 500.0f, 0, 1.0f, 0.016f);
             check (slow.strength[frameAt (0.5f)] > 0.5f, "a slow sweep's ripples faded too near the wavefront");
             check (slow.strength[frameAt (0.4f)] > 0.1f, "a slow sweep left nothing a fifth of the table behind it");
             check (slow.strength[frameAt (0.3f)] <= 0.0f, "a ripple lasted past a quarter of the table behind the wavefront");
 
-            // Turning back, it puts out the ripples now ahead of it.
-            slow.update (0, 0, 0.55f, 0, 1.0f);
-            check (slow.strength[frameAt (0.5f)] <= 0.0f, "a ripple showed ahead of a wavefront that turned back");
+            // Turning back, it leaves the ripples now ahead of it to fade over time rather than all at once, and keeps
+            // those behind it.
+            const auto before = slow.strength[frameAt (0.5f)];
+            slow.update (0, 0, 0.55f, 0, 1.0f, 0.016f);
+            check (slow.strength[frameAt (0.5f)] > 0.8f * before, "turning back put out the ripples ahead of it at once");
             check (slow.strength[frameAt (0.58f)] > 0.5f, "turning back put out the ripples behind it");
+            for (int i = 0; i < 60; ++i)
+                slow.update (0, 0, 0.55f, 0, 1.0f, 0.016f);
+            check (slow.strength[frameAt (0.5f)] < 0.05f, "the ripples a wavefront turned away from didn't fade");
         }
 
         // Reset puts both positions back at the start and starts every LFO over, on a position or not.

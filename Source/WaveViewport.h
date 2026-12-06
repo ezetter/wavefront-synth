@@ -35,15 +35,16 @@ namespace Look
     {
         std::array<float, Wavetables::numFrames> strength {};
         std::array<bool, Wavetables::numFrames> lit {};         // crossed, and not yet left too far behind
+        std::array<float, Wavetables::numFrames> left {};       // turned away from: how strongly each still shows
         std::array<float, Wavetables::numFrames> level {};      // how loud the oscillator was as it crossed each frame
         std::array<juce::Colour, Wavetables::numFrames> colour {};
         float lastPosition = -1.0f;
         int shape = -1, lastJumps = 0;
 
         /** Lights every frame the wavefront crossed since last time, as bright as the oscillator's level, and fades
-            each by how far behind the wavefront it is, putting out any ahead of it. Jumps counts the times its position's been jumped rather than swept: one since last time leaves
+            each by how far behind the wavefront it is. Those it turns back from fade away over time instead. Jumps counts the times its position's been jumped rather than swept: one since last time leaves
             no ripples, since what it skipped is still to come. */
-        void update (int osc, int newShape, float position, int jumps, float oscLevel);
+        void update (int osc, int newShape, float position, int jumps, float oscLevel, float secondsElapsed);
     };
 
     /** Draws a table in perspective, with the frame at position (the wavefront) picked out in a glow. With a trail,
@@ -95,4 +96,5 @@ private:
     std::optional<juce::Point<float>> pointer;
     float glow = 0.0f;
     Look::Trail trail1, trail2;
+    double lastTick = 0.0;
 };
