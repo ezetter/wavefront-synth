@@ -506,6 +506,52 @@ namespace
             check (std::abs (atNote) < 1.0e-4f && after > 0.0f, "a retriggered sine didn't start again from 0 at the note");
         }
 
+        // A sweep isn't a jump, but a note starting a saw over is, and so is the saw wrapping round, so the Play
+        // screen leaves no ripples over what a jump skips. A ripple's no brighter than the oscillator was as it was
+        // crossed, so one crossed in silence stays unseen when a note sounds.
+        {
+            WavefrontsProcessor processor;
+            processor.setParameterValue (ParamIDs::position1, 1.0f);
+            processor.setParameterValue (Engine::lfoShapeID (0), 2.0f);         // a saw
+            processor.setParameterValue (Engine::lfoRateID (0), 0.5f);
+            processor.setParameterValue (Engine::lfoRetriggerID (0), 1.0f);
+            processor.setParameterValue (Engine::lfoUnipolarID (0), 1.0f);
+            processor.setParameterValue (Engine::lfoShapeID (1), 0.0f);         // a 30 Hz sine, as fast as they go
+            processor.setParameterValue (Engine::lfoRateID (1), 30.0f);
+            processor.prepareToPlay (48000.0, 512);
+            processor.modulation.setAssignment (position1, { 0, 1.0f, 0.0f, false });
+            processor.modulation.setAssignment (position2, { 1, 1.0f, 0.0f, false });
+
+            run (processor, 2);
+            const auto jumpsBefore = processor.modulation.getJumps (position1);
+            const auto fastBefore = processor.modulation.getJumps (position2);
+            run (processor, 50);         // about half a second, sweeping
+            check (processor.modulation.getJumps (position1) == jumpsBefore, "a saw sweeping counted as a jump");
+            check (processor.modulation.getJumps (position2) == fastBefore, "the fastest sine sweeping counted as a jump");
+
+            juce::MidiBuffer on;
+            on.addEvent (juce::MidiMessage::noteOn (1, 38, 0.8f), 0);
+            run (processor, 1, on);
+            check (processor.modulation.getJumps (position1) > jumpsBefore, "a note starting a saw over wasn't a jump");
+
+            const auto atNote = processor.modulation.getJumps (position1);
+            run (processor, 200);        // past the saw's wrap, 2 seconds in
+            check (processor.modulation.getJumps (position1) > atNote, "a saw wrapping round wasn't a jump");
+
+            // The trail: frames swept in silence, then a jump, then a sweep while it sounds.
+            Look::Trail trail;
+            trail.update (0, 0, 0.4f, 0, 0.0f, 0.016f);
+            trail.update (0, 0, 0.3f, 0, 0.0f, 0.016f);
+            check (juce::exactlyEqual (trail.level[(size_t) (0.35f * (Wavetables::numFrames - 1))], 0.0f), "a ripple crossed in silence shows");
+
+            trail.update (0, 0, 0.9f, 1, 0.8f, 0.016f);
+            check (trail.strength[(size_t) (0.6f * (Wavetables::numFrames - 1))] < 0.5f, "a jump left ripples over what it skipped");
+
+            trail.update (0, 0, 0.85f, 1, 0.8f, 0.016f);
+            const auto swept = (size_t) (0.87f * (Wavetables::numFrames - 1));
+            check (trail.strength[swept] > 0.9f && std::abs (trail.level[swept] - 0.8f) < 1.0e-5f, "a sweep left no ripples behind it");
+        }
+
         // Reset puts both positions back at the start and starts every LFO over, on a position or not.
         {
             WavefrontsProcessor processor;

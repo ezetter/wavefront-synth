@@ -407,8 +407,15 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         blockByVelocity[(size_t) t] = assignment.source == velocitySource;
         blockScales[(size_t) t] = (assignment.inverted ? -1.0f : 1.0f) * assignment.range;
 
+        constexpr float jumpSize = 0.01f;
+        auto& lastOffset = lastOffsets[(size_t) t];
+
         if (! moved[(size_t) t])
         {
+            if (std::abs (lastOffset) > jumpSize)
+                jumps[(size_t) t].fetch_add (1, std::memory_order_relaxed);
+
+            lastOffset = 0.0f;
             endOffsets[(size_t) t].store (0.0f, std::memory_order_relaxed);
             continue;
         }
@@ -445,6 +452,19 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
                 out[i] = scale * lfoOutput (assignment.source, i, assignment.phase);
         }
 
+        // A jump anywhere in the block, from the block before's last sample on.
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (std::abs (out[i] - lastOffset) > jumpSize)
+            {
+                jumps[(size_t) t].fetch_add (1, std::memory_order_relaxed);
+                break;
+            }
+
+            lastOffset = out[i];
+        }
+
+        lastOffset = out[numSamples - 1];
         endOffsets[(size_t) t].store (out[numSamples - 1], std::memory_order_relaxed);
     }
 

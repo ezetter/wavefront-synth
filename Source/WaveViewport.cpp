@@ -29,7 +29,7 @@ namespace
     }
 }
 
-void Trail::update (int osc, int newShape, float position, float secondsElapsed)
+void Trail::update (int osc, int newShape, float position, int jumps, float oscLevel, float secondsElapsed)
 {
     constexpr float fadeSeconds = 0.2f;   // the time it takes a ripple to fade to about a third
     const auto last = Wavetables::numFrames - 1;
@@ -49,14 +49,15 @@ void Trail::update (int osc, int newShape, float position, float secondsElapsed)
     if (lastPosition < 0.0f)
         lastPosition = position;
 
-    // Every frame the wavefront crossed since last time lights up, in the colour the wavefront has now. But a jump
-    // (a note restarting an LFO or envelope, a saw wrapping round, a square or S&H stepping) isn't a sweep: lighting
-    // everything it skipped would put ripples ahead of the wavefront at once, so it leaves none. Anything crossing
-    // the table faster than about 20 times a second, over at least one screen frame, counts as a jump.
-    constexpr float fastestSweep = 20.0f;   // tables a second
+    // Every frame the wavefront crossed since last time lights up, in the colour the wavefront has now, as bright as
+    // the oscillator is loud: crossed while it's silent, it stays unseen. But a jump (a note starting an LFO or
+    // envelope over, a saw wrapping round, a square or S&H stepping) isn't a sweep: lighting everything it skipped
+    // would put ripples where the wavefront's about to go, so it leaves none.
+    const auto jumped = jumps != lastJumps;
+    lastJumps = jumps;
+
     const auto from = juce::jmin (lastPosition, position) * last;
     const auto to = juce::jmax (lastPosition, position) * last;
-    const auto jumped = std::abs (position - lastPosition) > fastestSweep * juce::jmax (secondsElapsed, 1.0f / 60.0f);
 
     if (to > from && ! jumped)
     {
@@ -66,6 +67,7 @@ void Trail::update (int osc, int newShape, float position, float secondsElapsed)
         {
             strength[(size_t) f] = 1.0f;
             colour[(size_t) f] = colourNow;
+            level[(size_t) f] = juce::jlimit (0.0f, 1.0f, oscLevel);
         }
     }
 
@@ -94,7 +96,8 @@ void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projec
 
             if (strength > 0.01f)
             {
-                g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength * opacity));
+                // A ripple's never brighter than the oscillator was as it was crossed, or than it is now.
+                g.setColour (trail->colour[(size_t) f].withAlpha (0.75f * strength * juce::jmin (opacity, trail->level[(size_t) f])));
                 g.strokePath (framePath (table.frame (f), projection, (float) f / span, stride), thin);
             }
 
@@ -168,8 +171,10 @@ void WaveViewport::timerCallback()
     lastTick = now;
 
     // Where each wavefront is playing: where the pointer put it, moved by any LFO or envelope on it.
-    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), processor.getPlayedPosition (0), elapsed);
-    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), processor.getPlayedPosition (1), elapsed);
+    trail1.update (0, (int) shape1->convertFrom0to1 (shape1->getValue()), processor.getPlayedPosition (0),
+                   processor.modulation.getJumps (Modulation::position1), processor.getMovedPosition (Modulation::level1), elapsed);
+    trail2.update (1, (int) shape2->convertFrom0to1 (shape2->getValue()), processor.getPlayedPosition (1),
+                   processor.modulation.getJumps (Modulation::position2), processor.getMovedPosition (Modulation::level2), elapsed);
 
     if (isShowing())
         repaint();

@@ -34,12 +34,15 @@ namespace Look
     struct Trail
     {
         std::array<float, Wavetables::numFrames> strength {};
+        std::array<float, Wavetables::numFrames> level {};      // how loud the oscillator was as it crossed each frame
         std::array<juce::Colour, Wavetables::numFrames> colour {};
         float lastPosition = -1.0f;
-        int shape = -1;
+        int shape = -1, lastJumps = 0;
 
-        /** Lights every frame the wavefront crossed since last time, and fades the rest. */
-        void update (int osc, int newShape, float position, float secondsElapsed);
+        /** Lights every frame the wavefront crossed since last time, as bright as the oscillator's level, and fades
+            the rest. Jumps counts the times its position's been jumped rather than swept: one since last time leaves
+            no ripples, since what it skipped is still to come. */
+        void update (int osc, int newShape, float position, int jumps, float oscLevel, float secondsElapsed);
     };
 
     /** Draws a table in perspective, with the frame at position (the wavefront) picked out in a glow. With a trail,

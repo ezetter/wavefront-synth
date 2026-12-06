@@ -236,6 +236,11 @@ namespace Modulation
             envelope moves). */
         float getOffsetAtEnd (int target) const noexcept       { return endOffsets[(size_t) target].load (std::memory_order_relaxed); }
 
+        /** Counts the times a target's been jumped rather than swept: moved more than 1% of its travel from one
+            sample to the next, as when a note starts an LFO or envelope over, a saw wraps round, a square or S&H
+            steps, or a fast attack leaps. Even a 30 Hz LFO over the whole travel moves about a tenth of that. */
+        int getJumps (int target) const noexcept                { return jumps[(size_t) target].load (std::memory_order_relaxed); }
+
         Assignment getAssignment (int target) const noexcept;
         void setAssignment (int target, const Assignment&);
 
@@ -337,6 +342,8 @@ namespace Modulation
         std::array<std::vector<float>, numTargets> offsets;
         std::array<bool, numTargets> moved {};
         std::array<std::atomic<float>, numTargets> endOffsets {};
+        std::array<std::atomic<int>, numTargets> jumps {};
+        std::array<float, numTargets> lastOffsets {};       // each target's offset at the end of the block before
 
         std::array<std::atomic<float>, numLfos> lfoPhaseShown {};
         std::array<std::atomic<float>, numSources> sourceShown {};
