@@ -26,6 +26,104 @@ namespace
 }
 
 //======================================================================================================================
+float PointLines::valueAt (const Wavetables::Curve& curve, float x)
+{
+    const auto wrapped = x - std::floor (x / (float) points) * (float) points;
+    const auto i = juce::jmin ((int) wrapped, points - 1);
+    const auto between = wrapped - (float) i;
+    return curve[(size_t) i] + between * (curve[(size_t) ((i + 1) % points)] - curve[(size_t) i]);
+}
+
+namespace
+{
+    /** Sets every point of a curve between two places along it, joined by a straight line. The far end is point 0. */
+    void setLine (Wavetables::Curve& curve, juce::Point<float> from, juce::Point<float> to)
+    {
+        const auto set = [&] (int x, float value)
+        {
+            if (x >= 0 && x <= points)
+                curve[(size_t) (x % points)] = juce::jlimit (-1.0f, 1.0f, value);
+        };
+
+        if (std::abs (to.x - from.x) < 1.0e-4f)
+        {
+            set (juce::roundToInt (to.x), to.y);
+            return;
+        }
+
+        const auto left = from.x < to.x ? from : to, right = from.x < to.x ? to : from;
+
+        for (auto x = (int) std::ceil (left.x); (float) x <= right.x; ++x)
+            set (x, left.y + (right.y - left.y) * ((float) x - left.x) / (right.x - left.x));
+
+        // Ends falling between points still mark the nearest one.
+        set (juce::roundToInt (to.x), to.y);
+    }
+
+    /** A point along a centripetal Catmull-Rom curve from p1 (at t = 0) to p2 (at t = 1), which passes through each
+        point without looping or overshooting much, however unevenly they're spaced. */
+    juce::Point<float> catmullRom (juce::Point<float> p0, juce::Point<float> p1, juce::Point<float> p2, juce::Point<float> p3,
+                                   float share, float valueScale)
+    {
+        const auto gap = [valueScale] (juce::Point<float> a, juce::Point<float> b)
+        {
+            const auto d = b - a;
+            return juce::jmax (1.0e-3f, std::sqrt (std::hypot (d.x, d.y * valueScale)));
+        };
+
+        const auto t0 = 0.0f, t1 = t0 + gap (p0, p1), t2 = t1 + gap (p1, p2), t3 = t2 + gap (p2, p3);
+        const auto t = t1 + share * (t2 - t1);
+        const auto mix = [] (juce::Point<float> a, juce::Point<float> b, float ta, float tb, float tt)
+        {
+            return a * ((tb - tt) / (tb - ta)) + b * ((tt - ta) / (tb - ta));
+        };
+
+        const auto a1 = mix (p0, p1, t0, t1, t), a2 = mix (p1, p2, t1, t2, t), a3 = mix (p2, p3, t2, t3, t);
+        const auto b1 = mix (a1, a2, t0, t2, t), b2 = mix (a2, a3, t1, t3, t);
+        return mix (b1, b2, t1, t2, t);
+    }
+}
+
+void PointLines::draw (Wavetables::Curve& curve, const Wavetables::Curve& before, const std::vector<juce::Point<float>>& placed,
+                       bool curved, bool begunOnCurve, float valueScale)
+{
+    curve = before;
+
+    if (placed.size() < 2)
+        return;
+
+    if (! curved)
+    {
+        for (size_t i = 1; i < placed.size(); ++i)
+            setLine (curve, placed[i - 1], placed[i]);
+        return;
+    }
+
+    // A curve needs a point before the first and after the last to know which way to head: begun on the curve, one
+    // a little way back along it; otherwise, and at the end, carrying straight on.
+    const auto count = placed.size();
+    const auto first = placed.front(), last = placed.back();
+    const auto beforeFirst = begunOnCurve ? juce::Point<float> (first.x - 4.0f, valueAt (before, first.x - 4.0f))
+                                          : first * 2.0f - placed[1];
+    const auto afterLast = last * 2.0f - placed[count - 2];
+
+    for (size_t i = 0; i + 1 < count; ++i)
+    {
+        const auto p0 = i == 0 ? beforeFirst : placed[i - 1];
+        const auto p3 = i + 2 < count ? placed[i + 2] : afterLast;
+        const auto steps = juce::jmax (16, (int) std::abs (placed[i + 1].x - placed[i].x) * 4);
+        auto previous = placed[i];
+
+        for (int s = 1; s <= steps; ++s)
+        {
+            const auto next = catmullRom (p0, placed[i], placed[i + 1], p3, (float) s / (float) steps, valueScale);
+            setLine (curve, previous, { juce::jlimit (0.0f, (float) points, next.x), next.y });
+            previous = { juce::jlimit (0.0f, (float) points, next.x), next.y };
+        }
+    }
+}
+
+//======================================================================================================================
 /** The frame the curve's drawn in. Dragging sets every point the pointer crosses, joined up in straight lines, so a
     fast stroke leaves no gaps. The right-hand end is point 0 again, so drawing at either end moves both. */
 class TableDrawer::Canvas final : public juce::Component
@@ -84,14 +182,55 @@ public:
             g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ x, endY }));
         }
 
+        if (drawer.pointsMode)
+            paintPoints (g, frame, colour);
+
         g.setColour (Look::dimText);
         g.setFont (juce::FontOptions (12.0f));
-        g.drawText ("Drag to draw. The two ends are one point, so the wave joins up as it cycles.",
-                    getLocalBounds().removeFromBottom (24).reduced (16, 0), juce::Justification::centredLeft);
+        const auto hint = ! drawer.pointsMode ? "Drag to draw. The two ends are one point, so the wave joins up as it cycles."
+                        : placed.empty()      ? "Click to place a point: the line runs to it from the left edge, or click on the curve to start from there."
+                                              : "Click to place the next point. Double-click, or press Return or Escape, to finish the line.";
+        g.drawText (hint, getLocalBounds().removeFromBottom (24).reduced (16, 0), juce::Justification::centredLeft);
+    }
+
+    /** Finishes the line of points being placed: the next click starts a new one. */
+    void endLine()
+    {
+        placed.clear();
+        repaint();
+    }
+
+    bool isPlacingLine() const noexcept     { return ! placed.empty(); }
+
+    /** Draws the line of points again, as Straight or Curved is chosen. */
+    void redrawLine()
+    {
+        if (! placed.empty())
+            PointLines::draw (drawer.curves[(size_t) drawer.shown], before, placed, drawer.curvedLines, begunOnCurve, valueScale());
+        drawer.repaint();
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        hover = e.position;
+        if (drawer.pointsMode)
+            repaint();
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        hover.reset();
+        repaint();
     }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (drawer.pointsMode)
+        {
+            placePoint (e);
+            return;
+        }
+
         last = pointAt (e.position);
         set (last.first, last.second);
         drawer.repaint();
@@ -99,6 +238,9 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (drawer.pointsMode)
+            return;
+
         const auto now = pointAt (e.position);
         const auto from = last.first, to = now.first;
         const auto steps = std::abs (to - from);
@@ -114,6 +256,104 @@ public:
     }
 
 private:
+    static constexpr float snapDistance = 10.0f;    // pixels from the curve that count as clicking on it
+
+    /** In Points mode: the first click starts a line, from the curve where it's clicked if it's on it, otherwise from
+        the curve's left end; each click after it carries the line on to it. */
+    void placePoint (const juce::MouseEvent& e)
+    {
+        // The second click of a double-click finishes the line, the first having placed its last point.
+        if (e.getNumberOfClicks() > 1)
+        {
+            endLine();
+            return;
+        }
+
+        const auto point = pointAlong (e.position);
+        auto& curve = drawer.curves[(size_t) drawer.shown];
+
+        if (placed.empty())
+        {
+            before = curve;
+            begunOnCurve = isOnCurve (e.position);
+
+            if (begunOnCurve)
+                placed = { { point.x, PointLines::valueAt (before, point.x) } };
+            else
+                placed = { { 0.0f, before[0] }, point };
+        }
+        else
+        {
+            placed.push_back (point);
+        }
+
+        redrawLine();
+    }
+
+    bool isOnCurve (juce::Point<float> position) const
+    {
+        const auto frame = drawArea();
+        const auto along = pointAlong (position).x;
+        const auto y = frame.getCentreY() - PointLines::valueAt (drawer.curves[(size_t) drawer.shown], along) * frame.getHeight() * 0.5f;
+        return std::abs (y - position.y) <= snapDistance;
+    }
+
+    juce::Point<float> toScreen (juce::Point<float> point, juce::Rectangle<float> frame) const
+    {
+        return { frame.getX() + frame.getWidth() * point.x / (float) points, frame.getCentreY() - point.y * frame.getHeight() * 0.5f };
+    }
+
+    /** How tall a step in value is on screen, against a step along. */
+    float valueScale() const
+    {
+        const auto frame = drawArea();
+        return (frame.getHeight() * 0.5f) / (frame.getWidth() / (float) points);
+    }
+
+    void paintPoints (juce::Graphics& g, juce::Rectangle<float> frame, juce::Colour colour)
+    {
+        // Where the next click would go: on to it from the last point, or a ring where it'd start on the curve.
+        if (hover.has_value() && frame.expanded (4.0f).contains (*hover))
+        {
+            const auto at = toScreen (pointAlong (*hover), frame);
+
+            if (! placed.empty())
+            {
+                juce::Path guide;
+                guide.startNewSubPath (toScreen (placed.back(), frame));
+                guide.lineTo (at);
+                const float dashes[] = { 4.0f, 4.0f };
+                juce::PathStrokeType (1.2f).createDashedStroke (guide, guide, dashes, 2);
+                g.setColour (Look::text.withAlpha (0.5f));
+                g.fillPath (guide);
+            }
+            else if (isOnCurve (*hover))
+            {
+                const auto onCurve = toScreen ({ pointAlong (*hover).x, PointLines::valueAt (drawer.curves[(size_t) drawer.shown], pointAlong (*hover).x) }, frame);
+                g.setColour (Look::text);
+                g.drawEllipse (juce::Rectangle<float> (14.0f, 14.0f).withCentre (onCurve), 1.5f);
+            }
+        }
+
+        for (const auto& point : placed)
+        {
+            const auto at = toScreen (point, frame);
+            g.setColour (colour);
+            g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (at));
+            g.setColour (Look::background);
+            g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (at));
+        }
+    }
+
+    /** The place along (0 to points) and value under the pointer, in between points too. */
+    juce::Point<float> pointAlong (juce::Point<float> position) const
+    {
+        const auto frame = drawArea();
+        const auto along = juce::jlimit (0.0f, 1.0f, (position.x - frame.getX()) / frame.getWidth());
+        const auto value = juce::jlimit (-1.0f, 1.0f, (frame.getCentreY() - position.y) / (frame.getHeight() * 0.5f));
+        return { along * (float) points, value };
+    }
+
     juce::Rectangle<float> drawArea() const
     {
         return getLocalBounds().toFloat().reduced (22.0f, 18.0f).withTrimmedBottom (18.0f);
@@ -136,6 +376,12 @@ private:
 
     TableDrawer& drawer;
     std::pair<int, float> last { 0, 0.0f };
+
+    // The line of points being placed, the curve as it was before it, and whether it was begun on the curve.
+    std::vector<juce::Point<float>> placed;
+    Wavetables::Curve before {};
+    bool begunOnCurve = false;
+    std::optional<juce::Point<float>> hover;
 };
 
 //======================================================================================================================
@@ -152,9 +398,38 @@ TableDrawer::TableDrawer() : canvas (std::make_unique<Canvas> (*this))
         addAndMakeVisible (*button);
     }
 
+    // How to draw: Freeform or Points, and for Points, Straight or Curved lines between them.
+    const auto setUpChoice = [this] (juce::TextButton& button, int group, juce::Button::ConnectedEdgeFlags edges)
+    {
+        button.setRadioGroupId (group);
+        button.setClickingTogglesState (true);
+        button.setWantsKeyboardFocus (false);
+        button.setConnectedEdges (edges);
+        button.setColour (juce::TextButton::buttonColourId, Look::panel);
+        button.setColour (juce::TextButton::textColourOffId, Look::dimText);
+        button.setColour (juce::TextButton::textColourOnId, Look::text.brighter (0.5f));
+        addAndMakeVisible (button);
+    };
+
+    setUpChoice (freeform, 1, juce::Button::ConnectedOnRight);
+    setUpChoice (pointsButton, 1, juce::Button::ConnectedOnLeft);
+    setUpChoice (straight, 2, juce::Button::ConnectedOnRight);
+    setUpChoice (curvedButton, 2, juce::Button::ConnectedOnLeft);
+    freeform.setToggleState (true, juce::dontSendNotification);
+    straight.setToggleState (true, juce::dontSendNotification);
+    straight.setVisible (false);
+    curvedButton.setVisible (false);
+
+    freeform.onClick = pointsButton.onClick = [this] { setPointsMode (pointsButton.getToggleState()); };
+    straight.onClick = curvedButton.onClick = [this]
+    {
+        curvedLines = curvedButton.getToggleState();
+        canvas->redrawLine();
+    };
+
     previous.onClick = [this] { show (shown - 1); };
     next.onClick = [this] { show (shown + 1); };
-    clear.onClick = [this] { curves[(size_t) shown].fill (0.0f); repaint(); };
+    clear.onClick = [this] { canvas->endLine(); curves[(size_t) shown].fill (0.0f); repaint(); };
     cancel.onClick = [this] { if (onFinish) onFinish ({}); };
     done.onClick = [this]
     {
@@ -203,8 +478,19 @@ void TableDrawer::edit (int oscIndex, int table)
     show (0);
 }
 
+void TableDrawer::setPointsMode (bool shouldPlacePoints)
+{
+    pointsMode = shouldPlacePoints;
+    canvas->endLine();
+    straight.setVisible (pointsMode);
+    curvedButton.setVisible (pointsMode);
+    lineCaptionShown = pointsMode;
+    repaint();
+}
+
 void TableDrawer::show (int curve)
 {
+    canvas->endLine();
     shown = juce::jlimit (0, count - 1, curve);
     previous.setEnabled (shown > 0);
     next.setEnabled (shown < count - 1);
@@ -240,6 +526,10 @@ void TableDrawer::paint (juce::Graphics& g)
                              : "for Osc " + juce::String (osc + 1) + ", kept in Custom",
                 titleArea.withTrimmedLeft (titleWidth + 16), juce::Justification::centredLeft);
     g.drawText ("Curves", countCaption, juce::Justification::centredRight);
+    g.drawText ("Draw", modeCaption, juce::Justification::centredRight);
+
+    if (lineCaptionShown)
+        g.drawText ("Lines", lineCaption, juce::Justification::centredRight);
 
     const auto through = juce::roundToInt (100.0f * (float) shown / (float) (count - 1));
     g.setColour (Look::text);
@@ -282,6 +572,12 @@ bool TableDrawer::keyPressed (const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::leftKey)     { show (shown - 1); return true; }
     if (key == juce::KeyPress::rightKey)    { show (shown + 1); return true; }
+    if ((key == juce::KeyPress::escapeKey || key == juce::KeyPress::returnKey) && canvas->isPlacingLine())
+    {
+        canvas->endLine();
+        return true;
+    }
+
     if (key == juce::KeyPress::escapeKey)   { cancel.triggerClick(); return true; }
     return false;
 }
@@ -299,13 +595,23 @@ void TableDrawer::resized()
 
     // The curve's arrows and name in the middle, how many curves at the left, and flattening at the right.
     auto controls = area.removeFromTop (36);
-    auto left = controls.removeFromLeft (200);
-    countCaption = left.removeFromLeft (56);
+    auto left = controls.removeFromLeft (360);
+    countCaption = left.removeFromLeft (46);
     left.removeFromLeft (8);
-    countSlider.setBounds (left.removeFromLeft (110).withSizeKeepingCentre (110, 28));
-    clear.setBounds (controls.removeFromRight (130).withSizeKeepingCentre (130, 28));
+    countSlider.setBounds (left.removeFromLeft (100).withSizeKeepingCentre (100, 28));
+    modeCaption = left.removeFromLeft (46);
+    left.removeFromLeft (8);
+    freeform.setBounds (left.removeFromLeft (76).withSizeKeepingCentre (76, 28));
+    pointsButton.setBounds (left.removeFromLeft (76).withSizeKeepingCentre (76, 28));
 
-    auto middle = controls.withSizeKeepingCentre (340, 36);
+    auto right = controls.removeFromRight (360);
+    clear.setBounds (right.removeFromRight (120).withSizeKeepingCentre (120, 28));
+    right.removeFromRight (16);
+    curvedButton.setBounds (right.removeFromRight (76).withSizeKeepingCentre (76, 28));
+    straight.setBounds (right.removeFromRight (76).withSizeKeepingCentre (76, 28));
+    lineCaption = right.removeFromRight (54).withTrimmedRight (8);
+
+    auto middle = controls.withSizeKeepingCentre (290, 36);
     previous.setBounds (middle.removeFromLeft (44).withSizeKeepingCentre (44, 30));
     next.setBounds (middle.removeFromRight (44).withSizeKeepingCentre (44, 30));
     curveLabelArea = middle;

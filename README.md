@@ -30,9 +30,12 @@ Play notes with:
 - **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital, Custom) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.
 - **Drawing a wavetable:** the Custom tab holds the tables you've drawn, and ends with a **Draw a table** tile. Click it to open the drawer over the screen:
   - The table is drawn as a few **curves**, each one cycle of a wave, spread evenly through the table: the first at its start, the last at its end. **Curves** sets how many, from 2 to 10 (4 to begin with).
-  - Each curve starts as a flat line across the middle of the frame. Drag across the frame to draw it; a fast stroke is joined up in straight lines. The two ends of a curve are one point, so the wave joins up as it cycles: drawing at either end moves the other with it.
+  - Each curve starts as a flat line across the middle of the frame. The two ends of a curve are one point, so the wave joins up as it cycles: drawing at either end moves the other with it.
+  - **Draw** chooses how:
+    - **Freeform:** drag across the frame to draw. A fast stroke is joined up in straight lines.
+    - **Points:** click to place points, and each one is joined to the last. The first click of a line starts it from the curve's left end, unless it's on the curve (within 10 pixels of it; a ring shows when it is), in which case the line starts there and the curve before it stays as it is. A dashed line shows where the next click would join. Double-click, or press Return or Escape, to finish the line; the next click starts a new one. **Lines** (shown in Points mode) chooses **Straight** lines between the points, or **Curved**: a smooth curve through every point, which carries on the way the curve was heading when the line's begun on it. Switching between them redraws the line being placed.
   - The arrows (or the left and right arrow keys) step from curve to curve, and the strip at the bottom shows every curve; click one to draw it. The curves either side of the one you're drawing show faintly behind it. **Flatten curve** puts the one shown back to a flat line.
-  - **Done** makes the table, crossfading from each curve to the next through the frames between them, adds it to Custom as Custom 1, Custom 2 and so on, and chooses it for the oscillator whose Draw tile you clicked. **Cancel** (or Escape) throws the drawing away.
+  - **Done** makes the table, crossfading from each curve to the next through the frames between them, adds it to Custom as Custom 1, Custom 2 and so on, and chooses it for the oscillator whose Draw tile you clicked. **Cancel** (or Escape, when no line of points is being placed) throws the drawing away.
 
   - **Editing and deleting:** a drawn table's tile shows **Edit** and **Delete** while the pointer's over it. Edit opens the drawer with its curves (and how many there are) to draw them again; Done changes the table in its place, for every sound that uses it, and notes playing it change as soon as it's done. Delete asks first, then frees the slot for the next table drawn. An oscillator playing a deleted table changes to Basic Shapes.
 
@@ -145,7 +148,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity and MIDI controllers, what they move, learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens, for what moves a control |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), the synth's output with and without effects, that each oscillator's effect mixes are its own, granularity's steps, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters

@@ -4,10 +4,29 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+/** Drawing a line of points onto a curve. Points are (x, value): x from 0 to curvePoints along the cycle (the far end
+    being point 0 again), value from -1 to 1. */
+namespace PointLines
+{
+    /** Puts a curve back to how it was before the line was begun, then draws the line through the points: straight
+        from each to the next, or curved, as a smooth curve passing through each in turn. A curved line begun on the
+        curve leaves it heading the way the curve was. valueScale says how tall a value step is against a step
+        along, on screen, so the curve bends evenly as it's seen. */
+    void draw (Wavetables::Curve& curve, const Wavetables::Curve& before, const std::vector<juce::Point<float>>& points,
+               bool curved, bool begunOnCurve, float valueScale = 1.0f);
+
+    /** The curve's value at a point along it (0 to curvePoints, wrapping round), read between its points. */
+    float valueAt (const Wavetables::Curve& curve, float x);
+}
+
 /** Draws a new wavetable by hand, over the Oscillators screen. It has a few curves (2 to 10), each one cycle of a wave,
     spread evenly through the table from its first frame to its last. Each starts as a flat line across the middle of
     the frame; drag across the frame to draw it. The two ends of a curve are one point, so the wave joins up as it
-    cycles: drawing at either end moves the other with it. The arrows (or the strip of curves at the bottom) switch
+    cycles: drawing at either end moves the other with it.
+
+    Points mode draws lines of points instead: each click carries the line on from the last point to it, straight or
+    curved smoothly through the points. A line begun on the curve starts there, leaving the curve before it as it was;
+    begun anywhere else, it starts from the curve's left end. Double-click, Return or Escape finishes it. The arrows (or the strip of curves at the bottom) switch
     between the curves, and the neighbouring curves show faintly behind the one being drawn.
 
     Done makes the table from the curves, crossfading from one to the next through it, and keeps it in the Custom
@@ -42,16 +61,19 @@ private:
 
     void show (int curve);
     void setCount (int count);
+    void setPointsMode (bool);
     juce::Rectangle<float> thumbnailArea (int curve) const;
     juce::Colour colourOf (int curve) const;
 
     int osc = 0, editing = -1;
     int count = 4, shown = 0;
+    bool pointsMode = false, curvedLines = false, lineCaptionShown = false;
     std::array<Wavetables::Curve, Wavetables::mostCurves> curves {};
 
     std::unique_ptr<Canvas> canvas;
     juce::TextButton previous { juce::CharPointer_UTF8 ("\xe2\x97\x80") }, next { juce::CharPointer_UTF8 ("\xe2\x96\xb6") };
     juce::TextButton clear { "Flatten curve" }, cancel { "Cancel" }, done { "Done" };
+    juce::TextButton freeform { "Freeform" }, pointsButton { "Points" }, straight { "Straight" }, curvedButton { "Curved" };
     juce::Slider countSlider;
-    juce::Rectangle<int> titleArea, curveLabelArea, countCaption, stripArea;
+    juce::Rectangle<int> titleArea, curveLabelArea, countCaption, modeCaption, lineCaption, stripArea;
 };

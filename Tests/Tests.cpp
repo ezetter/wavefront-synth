@@ -2,6 +2,7 @@
 //     build/WavefrontsTests
 
 #include "../Source/PluginProcessor.h"
+#include "../Source/TableDrawer.h"
 #include "../Source/Wavetables.h"
 
 #include <iostream>
@@ -181,6 +182,44 @@ namespace
 
         useCustomFile (file);
         check (curvesOf (index).size() == 3 && isDrawn (third), "drawing again and deleting weren't saved");
+    }
+
+    void checkPointLines()
+    {
+        using Wavetables::Curve;
+        Curve before {}, curve {};
+        before.fill (0.3f);
+
+        // Straight: joined in straight lines, and nothing past the last point changes.
+        PointLines::draw (curve, before, { { 0.0f, 0.0f }, { 64.0f, 1.0f }, { 128.0f, -1.0f } }, false, false);
+        check (std::abs (curve[32] - 0.5f) < 1.0e-5f && std::abs (curve[64] - 1.0f) < 1.0e-5f && std::abs (curve[96]) < 1.0e-5f
+                   && std::abs (curve[128] + 1.0f) < 1.0e-5f, "straight lines don't run between the points");
+        check (juce::exactlyEqual (curve[200], 0.3f), "a straight line changed the curve past its last point");
+
+        // Begun on the curve: what's before the first point stays as it was.
+        Curve sine {};
+        for (int i = 0; i < Wavetables::curvePoints; ++i)
+            sine[(size_t) i] = (float) std::sin (juce::MathConstants<double>::twoPi * i / Wavetables::curvePoints);
+        PointLines::draw (curve, sine, { { 64.0f, PointLines::valueAt (sine, 64.0f) }, { 128.0f, 0.5f } }, true, true);
+        check (std::equal (curve.begin(), curve.begin() + 64, sine.begin()), "a line begun on the curve changed what's before it");
+        check (std::abs (curve[128] - 0.5f) < 1.0e-3f, "a curved line didn't reach its last point");
+
+        // Curved: through every point, bowing out between them, never past -1 to 1, and without jumps.
+        PointLines::draw (curve, before, { { 0.0f, 0.0f }, { 64.0f, 0.8f }, { 128.0f, 0.0f }, { 192.0f, -0.8f }, { 256.0f, 0.0f } }, true, false);
+        check (std::abs (curve[64] - 0.8f) < 1.0e-3f && std::abs (curve[192] + 0.8f) < 1.0e-3f, "a curved line misses its points");
+        check (curve[32] > 0.45f && curve[160] < -0.45f, "a curved line is no rounder than a straight one: " + juce::String (curve[32]));
+
+        float biggestStep = 0.0f, mostOut = 0.0f;
+        for (int i = 0; i < Wavetables::curvePoints; ++i)
+        {
+            biggestStep = juce::jmax (biggestStep, std::abs (curve[(size_t) ((i + 1) % Wavetables::curvePoints)] - curve[(size_t) i]));
+            mostOut = juce::jmax (mostOut, std::abs (curve[(size_t) i]));
+        }
+        check (biggestStep < 0.05f && mostOut <= 1.0f, "a curved line jumps, by " + juce::String (biggestStep));
+
+        // A line to the far end moves the near end with it.
+        PointLines::draw (curve, before, { { 128.0f, 0.0f }, { 256.0f, 0.7f } }, false, false);
+        check (std::abs (curve[0] - 0.7f) < 1.0e-5f, "a line to the far end didn't move the near end");
     }
 
     /** The synth plays a note from a newly chosen table once it has been made, without the audio waiting for it. */
@@ -667,6 +706,7 @@ int main()
     checkModulation();
     checkTables();
     checkCustom (customFile.getFile());
+    checkPointLines();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");
     return failures == 0 ? 0 : 1;
