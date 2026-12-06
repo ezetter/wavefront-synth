@@ -12,7 +12,8 @@
     along with the pitch the cycles were found at (or, for a sound with no steady pitch, that it's cut into slices).
 
     Make table keeps it in the Sample category (or, when a table made from a sample is being made again, in its
-    place) and chooses it for the oscillator; Cancel leaves everything as it was. The analysis runs in the background
+    place) by the name typed for it, the file's own unless another's typed, and chooses it for the oscillator; Cancel
+    leaves everything as it was. A table whose sample can't be found can still be renamed. The analysis runs in the background
     as things change, so dragging stays smooth even with a long sample. */
 class SampleLoader final : public juce::Component,
                            public juce::FileDragAndDropTarget,
@@ -55,6 +56,8 @@ private:
     void analyseSoon();
     void timerCallback() override;
     void finish (bool keep);
+    void nameFrom (const juce::File&);
+    bool canMake() const;
 
     int osc = 0, editing = -1;
     juce::ThreadPool pool { 1 };                    // loads and analyses in the background
@@ -65,11 +68,14 @@ private:
     double rangeStart = 0.0, rangeEnd = 0.0;    // the stretch cycles are taken from, in seconds
     bool loading = false, analysing = false, resultIsCurrent = false;
     juce::String problem;
+    Wavetables::Sampled original;                   // the table being made again, as it was
+    bool nameIsTyped = false;                       // once it is, choosing another file leaves the name alone
 
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<Overview> overview;
     juce::TextButton chooseButton { "Choose file..." }, cancel { "Cancel" }, make { "Make table" };
     juce::Label startBox, endBox;
+    juce::TextEditor nameBox;
     juce::Slider waveforms;
-    juce::Rectangle<int> titleArea, startCaption, endCaption, waveformsCaption, pitchArea, tableArea, tableCaption;
+    juce::Rectangle<int> titleArea, nameCaption, sourceArea, startCaption, endCaption, waveformsCaption, pitchArea, tableArea, tableCaption;
 };

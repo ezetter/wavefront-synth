@@ -10,7 +10,7 @@ public:
     Tile (ShapeGrid& g, int i) : grid (g), index (i)
     {
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        setTitle (Wavetables::names()[i]);
+        setTitle (Wavetables::nameOf (i));
     }
 
     void paint (juce::Graphics& g) override
@@ -35,7 +35,7 @@ public:
 
         g.setColour (isSelected ? Look::text.brighter (0.3f) : Look::dimText);
         g.setFont (juce::FontOptions (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
-        g.drawFittedText (Wavetables::names()[index], nameArea.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+        g.drawFittedText (Wavetables::nameOf (index), nameArea.toNearestInt(), juce::Justification::centred, 1, 0.8f);
 
         // Any table can be copied to draw on, and a drawn one drawn again or deleted, from buttons that show while the
         // pointer's over it.
@@ -296,9 +296,13 @@ void ShapeGrid::showCategory (int category)
     shownCategory = category;
 
     for (int i = 0; i < tiles.size(); ++i)
+    {
         tiles[i]->setVisible (Wavetables::categoryOf (i) == category
                               && (! Wavetables::isCustom (i) || Wavetables::isDrawn (i))
                               && (! Wavetables::isSampled (i) || Wavetables::isLoaded (i)));
+        if (tiles[i]->isVisible())
+            tiles[i]->setTitle (Wavetables::nameOf (i));
+    }
 
     drawTile->setVisible (Wavetables::categories()[category] == "Custom");
     sampleTile->setVisible (Wavetables::categories()[category] == "Sample");
@@ -319,7 +323,7 @@ void ShapeGrid::paint (juce::Graphics& g)
     g.setColour (Look::oscColour (osc, 0.5f));
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     g.drawText ("OSC " + juce::String (osc + 1), header.removeFromLeft (70), juce::Justification::centredLeft);
-    auto text = Wavetables::names()[selected] + juce::String ("  -  moved by ") + (osc == 0 ? "up/down" : "left/right") + " on the pad";
+    auto text = Wavetables::nameOf (selected) + juce::String ("  -  moved by ") + (osc == 0 ? "up/down" : "left/right") + " on the pad";
 
     if (shownAssignment.isActive())
         text << " and " << shownAssignment.getShortName();
@@ -478,6 +482,10 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
                                             : Wavetables::addSampled (sampled);
             if (index >= 0)
                 (loader.getOscillator() == 0 ? grid1 : grid2).select (index);
+
+            // Made again in place, it may only have been renamed, which choosing it again doesn't show.
+            for (auto* grid : { &grid1, &grid2 })
+                grid->repaint();
         }
 
         loader.setVisible (false);
@@ -508,7 +516,7 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
         {
             const auto options = juce::MessageBoxOptions()
                                      .withIconType (juce::MessageBoxIconType::WarningIcon)
-                                     .withTitle ("Delete " + Wavetables::names()[table] + "?")
+                                     .withTitle ("Delete " + Wavetables::nameOf (table) + "?")
                                      .withMessage ("It goes for good, and any sound that uses it will need another table.")
                                      .withButton ("Delete")
                                      .withButton ("Cancel")

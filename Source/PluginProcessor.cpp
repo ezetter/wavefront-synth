@@ -337,9 +337,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape1, 1 }, "Osc 1 Shape", Wavetables::names(), Wavetables::indexOf ("Basic Shapes")));
+    // A table made from a sample shows by the name it was given.
+    const auto shapeText = AudioParameterChoiceAttributes().withStringFromValueFunction ([] (int index, int maximumLength)
+    {
+        const auto name = Wavetables::nameOf (index);
+        return maximumLength > 0 ? name.substring (0, maximumLength) : name;
+    });
+
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape1, 1 }, "Osc 1 Shape", Wavetables::names(),
+                                                        Wavetables::indexOf ("Basic Shapes"), shapeText));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape2, 1 }, "Osc 2 Shape", Wavetables::names(),
-                                                        Wavetables::indexOf (juce::CharPointer_UTF8 ("Sine \u2192 Saw"))));
+                                                        Wavetables::indexOf (juce::CharPointer_UTF8 ("Sine \u2192 Saw")), shapeText));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position1, 1 }, "Osc 1 Position", 0.0f, 1.0f, 0.0f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position2, 1 }, "Osc 2 Position", 0.0f, 1.0f, 0.0f));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level1, 1 }, "Osc 1 Level", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));

@@ -565,8 +565,8 @@ void TableDrawer::paint (juce::Graphics& g)
 
     g.setColour (Look::oscColour (osc, 0.5f));
     g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
-    const auto title = editing >= 0    ? "Edit " + Wavetables::names()[editing]
-                     : copiedFrom >= 0 ? "Copy of " + Wavetables::names()[copiedFrom]
+    const auto title = editing >= 0    ? "Edit " + Wavetables::nameOf (editing)
+                     : copiedFrom >= 0 ? "Copy of " + Wavetables::nameOf (copiedFrom)
                                        : juce::String ("Draw a wavetable");
     g.drawText (title, titleArea, juce::Justification::centredLeft);
 

@@ -198,7 +198,7 @@ SampleLoader::SampleLoader() : overview (std::make_unique<Overview> (*this))
     cancel.onClick = [this] { finish (false); };
     make.onClick = [this] { finish (true); };
 
-    // Start and rangeEnd, in seconds, typed in.
+    // Start and end, in seconds, typed in.
     for (auto* box : { &startBox, &endBox })
     {
         box->setEditable (true);
@@ -221,6 +221,25 @@ SampleLoader::SampleLoader() : overview (std::make_unique<Overview> (*this))
         };
         addAndMakeVisible (*box);
     }
+
+    // The table's name: the file's, until another's typed.
+    nameBox.setInputRestrictions (Wavetables::longestName);
+    nameBox.setTextToShowWhenEmpty ("The file's name", Look::dimText);
+    nameBox.setJustification (juce::Justification::centredLeft);
+    nameBox.setIndents (8, 0);
+    nameBox.setColour (juce::TextEditor::backgroundColourId, Look::panel);
+    nameBox.setColour (juce::TextEditor::textColourId, Look::text);
+    nameBox.setColour (juce::TextEditor::outlineColourId, Look::outline);
+    nameBox.setColour (juce::TextEditor::focusedOutlineColourId, Look::accent);
+    nameBox.setColour (juce::TextEditor::highlightColourId, Look::accent.withAlpha (0.4f));
+    nameBox.onTextChange = [this]
+    {
+        nameIsTyped = nameBox.getText().trim().isNotEmpty();
+        make.setEnabled (canMake());
+    };
+    nameBox.onReturnKey = [this] { if (canMake()) finish (true); };
+    nameBox.onEscapeKey = [this] { finish (false); };
+    addAndMakeVisible (nameBox);
 
     waveforms.setSliderStyle (juce::Slider::LinearHorizontal);
     waveforms.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 24);
@@ -260,6 +279,9 @@ void SampleLoader::reset (int oscillator)
     loading = analysing = resultIsCurrent = false;
     rangeStart = rangeEnd = 0.0;
     waveforms.setValue (32.0, juce::dontSendNotification);
+    original = {};
+    nameIsTyped = false;
+    nameBox.clear();
 
     const auto colour = Look::oscColour (osc, 0.5f);
     waveforms.setColour (juce::Slider::trackColourId, colour.withAlpha (0.7f));
@@ -273,6 +295,11 @@ void SampleLoader::edit (int oscillator, int table)
     const auto sampled = Wavetables::sampledOf (table);
     reset (oscillator);
     editing = table;
+    original = sampled;
+
+    // Its name stays unless it's changed, whatever file it's made from now.
+    nameBox.setText (sampled.name, juce::dontSendNotification);
+    nameIsTyped = sampled.name.isNotEmpty();
 
     // What it was made from, to make it again; with the file gone, it shows as it is until another's chosen.
     const juce::File file (sampled.source);
@@ -291,7 +318,8 @@ void SampleLoader::edit (int oscillator, int table)
     waveforms.setValue ((double) sampled.cycles.size(), juce::dontSendNotification);
     problem = "Can't find " + (sampled.source.isEmpty() ? juce::String ("the sample it was made from")
                                                          : file.getFileName())
-            + ". Choose it (or another) to make the table again.";
+            + ". Choose it (or another) to make the table again, or just rename it.";
+    showRange();
     repaint();
 }
 
@@ -318,6 +346,7 @@ void SampleLoader::chooseFile (bool closeIfCancelled)
 void SampleLoader::loadFile (const juce::File& file, double from, double to, int count)
 {
     lastFolder() = file.getParentDirectory();
+    nameFrom (file);
     loading = true;
     problem.clear();
     const auto wanted = ++loadWanted;
@@ -388,7 +417,7 @@ void SampleLoader::showRange()
     startBox.setEnabled (audio != nullptr);
     endBox.setEnabled (audio != nullptr);
     waveforms.setEnabled (audio != nullptr);
-    make.setEnabled (audio != nullptr && resultIsCurrent && ! result.cycles.empty());
+    make.setEnabled (canMake());
     overview->repaint();
 }
 
@@ -447,11 +476,35 @@ void SampleLoader::finish (bool keep)
     chooser.reset();
 
     Wavetables::Sampled sampled;
+    const auto name = nameBox.getText().trim().substring (0, Wavetables::longestName);
+
     if (keep && audio != nullptr && resultIsCurrent)
-        sampled = { result.cycles, audio->file.getFullPathName(), rangeStart, rangeEnd };
+        sampled = { result.cycles, audio->file.getFullPathName(), rangeStart, rangeEnd, name };
+    else if (keep && canMake())
+    {
+        // Its sample's gone: it's only renamed.
+        sampled = original;
+        sampled.name = name;
+    }
 
     if (onFinish)
         onFinish (sampled);
+}
+
+void SampleLoader::nameFrom (const juce::File& file)
+{
+    if (! nameIsTyped)
+        nameBox.setText (file.getFileNameWithoutExtension().trim().substring (0, Wavetables::longestName), juce::dontSendNotification);
+}
+
+bool SampleLoader::canMake() const
+{
+    if (audio != nullptr)
+        return resultIsCurrent && ! result.cycles.empty();
+
+    // A table whose sample can't be found can still be renamed.
+    return editing >= 0 && ! loading && ! original.cycles.empty()
+        && nameBox.getText().trim() != original.name.trim();
 }
 
 bool SampleLoader::keyPressed (const juce::KeyPress& key)
@@ -488,7 +541,7 @@ void SampleLoader::paint (juce::Graphics& g)
 
     const auto colour = Look::oscColour (osc, 0.5f);
     const juce::FontOptions titleFont (18.0f, juce::Font::bold);
-    const auto title = editing >= 0 ? "Make " + Wavetables::names()[editing] + " again" : juce::String ("Make a wavetable from a sample");
+    const auto title = editing >= 0 ? "Make " + Wavetables::nameOf (editing) + " again" : juce::String ("Make a wavetable from a sample");
     g.setColour (colour);
     g.setFont (titleFont);
     g.drawText (title, titleArea, juce::Justification::centredLeft);
@@ -496,12 +549,12 @@ void SampleLoader::paint (juce::Graphics& g)
     // Which file, and where the table goes.
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (13.0f));
-    const auto titleWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (titleFont), title);
     const auto source = audio != nullptr ? audio->file.getFileName() + "  -  " : juce::String();
     g.drawFittedText (source + (editing >= 0 ? juce::String ("Make table changes it for every sound that uses it")
                                              : "for Osc " + juce::String (osc + 1) + ", kept in Sample"),
-                      titleArea.withTrimmedLeft (titleWidth + 16), juce::Justification::centredLeft, 1, 0.8f);
+                      sourceArea, juce::Justification::centredLeft, 1, 0.8f);
 
+    g.drawText ("Name", nameCaption, juce::Justification::centredLeft);
     g.drawText ("Start", startCaption, juce::Justification::centredRight);
     g.drawText ("End", endCaption, juce::Justification::centredRight);
     g.drawText ("Waveforms", waveformsCaption, juce::Justification::centredRight);
@@ -569,7 +622,15 @@ void SampleLoader::resized()
     chooseButton.setBounds (top.removeFromRight (120));
     top.removeFromRight (12);
     titleArea = top;
-    area.removeFromTop (12);
+    area.removeFromTop (10);
+
+    // Its name, then which file it's from and where it goes.
+    auto naming = area.removeFromTop (30);
+    nameCaption = naming.removeFromLeft (48);
+    nameBox.setBounds (naming.removeFromLeft (280).withSizeKeepingCentre (280, 26));
+    naming.removeFromLeft (16);
+    sourceArea = naming;
+    area.removeFromTop (8);
 
     // Start, end and how many waveforms at the left, and the pitch found at the right.
     auto controls = area.removeFromTop (34);

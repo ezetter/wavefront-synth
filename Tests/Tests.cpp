@@ -1077,8 +1077,9 @@ namespace
         const juce::TemporaryFile sampledFile (".xml");
         Wavetables::useSampledFile (sampledFile.getFile());
 
-        Wavetables::Sampled sampled { result.cycles, wavFile.getFile().getFullPathName(), 0.0, audio->getLength() };
+        Wavetables::Sampled sampled { result.cycles, wavFile.getFile().getFullPathName(), 0.0, audio->getLength(), "Bright Pad" };
         const auto index = Wavetables::addSampled (sampled);
+        check (Wavetables::nameOf (index) == "Bright Pad", "a sample table isn't shown by its name");
         check (index == Wavetables::firstSampled() && Wavetables::isLoaded (index), "a table made from a sample didn't go in Sample 1");
         check (Wavetables::tablesIn (Wavetables::categories().indexOf ("Sample")).size() == 1, "the Sample category doesn't show it alone");
         check (! Wavetables::isCustom (index) && Wavetables::isSampled (index), "a sample table counts as drawn");
@@ -1111,6 +1112,24 @@ namespace
             loaded.setStateInformation (state.getData(), (int) state.getSize());
             check (Wavetables::isLoaded (index) && (int) loaded.parameters.getRawParameterValue (ParamIDs::shape2)->load() == index,
                    "a sound didn't bring back its sample table");
+        }
+
+        // Renamed, it keeps its slot and cycles; with no name, it goes by its slot's.
+        {
+            auto renamed = Wavetables::sampledOf (index);
+            renamed.name = "Dark Pad";
+            check (Wavetables::replaceSampled (index, renamed) && Wavetables::nameOf (index) == "Dark Pad"
+                       && Wavetables::sampledOf (index).cycles.size() == result.cycles.size(),
+                   "a sample table wasn't renamed");
+
+            WavefrontsProcessor host;
+            auto* shape = host.parameters.getParameter (ParamIDs::shape1);
+            check (shape->getText (shape->convertTo0to1 ((float) index), 100) == "Dark Pad",
+                   "a host shows a sample table by its slot, not its name");
+
+            renamed.name = {};
+            Wavetables::replaceSampled (index, renamed);
+            check (Wavetables::nameOf (index) == "Sample 1", "a sample table with no name isn't called Sample 1");
         }
 
         Wavetables::deleteSampled (index);

@@ -1441,6 +1441,22 @@ bool isSampled (int index)                      { return index >= firstSampled()
 bool isLoaded (int index)                       { return isSampled (index) && ! storedSampled (index - firstSampled()).cycles.empty(); }
 Sampled sampledOf (int index)                   { return isSampled (index) ? storedSampled (index - firstSampled()) : Sampled(); }
 
+juce::String nameOf (int index)
+{
+    if (isSampled (index))
+    {
+        auto& store = sampledStore();
+        const std::lock_guard guard (store.lock);
+        store.loadIfNeeded();
+        const auto& table = store.tables[(size_t) (index - firstSampled())];
+
+        if (! table.cycles.empty() && table.name.trim().isNotEmpty())
+            return table.name.trim();
+    }
+
+    return names()[index];
+}
+
 namespace
 {
     void storeSampled (int index, const Sampled& sampled)
@@ -1522,6 +1538,8 @@ std::unique_ptr<juce::XmlElement> sampledToXml (const Sampled& sampled, const ju
     xml->setAttribute ("start", sampled.start);
     xml->setAttribute ("end", sampled.end);
     xml->setAttribute ("cycles", (int) sampled.cycles.size());
+    if (sampled.name.isNotEmpty())
+        xml->setAttribute ("name", sampled.name);
     xml->setAttribute ("data", cyclesToText (sampled.cycles));
     return xml;
 }
@@ -1533,6 +1551,7 @@ Sampled sampledFromXml (const juce::XmlElement& xml)
     sampled.source = xml.getStringAttribute ("source");
     sampled.start = xml.getDoubleAttribute ("start");
     sampled.end = xml.getDoubleAttribute ("end");
+    sampled.name = xml.getStringAttribute ("name").trim().substring (0, longestName);
     return sampled;
 }
 

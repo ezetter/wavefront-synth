@@ -139,6 +139,7 @@ namespace Wavetables
         std::vector<Cycle> cycles;
         juce::String source;                        // the sample's file
         double start = 0.0, end = 0.0;              // the stretch of it the cycles were taken from, in seconds
+        juce::String name;                          // what it's called, or empty to go by its slot's name
 
         bool operator== (const Sampled& other) const   { return cycles == other.cycles; }
     };
@@ -148,6 +149,13 @@ namespace Wavetables
 
     /** Whether a sample slot holds a table. */
     bool isLoaded (int index);
+
+    /** A table's name as it's shown: one made from a sample by the name it was given, if it was, and every other by
+        its place in names(). */
+    juce::String nameOf (int index);
+
+    /** The longest name a table made from a sample can have. */
+    constexpr int longestName = 40;
 
     /** A sample slot's table, or one with no cycles if it hasn't been loaded. */
     Sampled sampledOf (int index);

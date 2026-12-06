@@ -50,9 +50,10 @@ Play notes with:
   - The table they make shows below, as it will play: its frames crossfade from each waveform to the next, so 128 waveforms fill the table frame for frame, and fewer morph between them.
   - To find a cycle it needs the sound's pitch, which shows at the right (named as the keyboard names notes, middle C being C3, with its frequency). It's found where the sound repeats best, first over the whole stretch, which settles the octave, then at each waveform's own place, so a pitch that drifts or wavers is followed. Each cycle is resampled to the same length, keeping up to 511 harmonics, and turned so its fundamental starts at the same point as every other's, so neighbouring cycles crossfade without cancelling out. A sound with no steady pitch (noise, a drum) says so, and is cut into slices about 23 ms long instead.
   - Each waveform is scaled to the same peak, as every table's frames are, so a sample fading in or out plays at one level through the table; shape the loudness with an envelope.
-  - **Make table** adds it to Sample as Sample 1, Sample 2 and so on, and chooses it for the oscillator. **Cancel** (or Escape) leaves everything as it was.
+  - **Name** is what the table's called on its tile and wherever it's shown. It starts as the file's name; type another (up to 40 characters) to change it. Left empty, the table goes by its slot, Sample 1, Sample 2 and so on.
+  - **Make table** adds it to Sample by that name and chooses it for the oscillator. **Cancel** (or Escape) leaves everything as it was.
 
-  A sample table's tile shows **Edit**, **Copy** and **Delete** while the pointer's over it. Edit opens the loader on the same file, stretch and number of waveforms to change them; Make table changes it in its place. If the file has moved, it says so, and choosing it (or another) makes the table afresh. Copy opens the drawer with curves taken through it, as for any table. There's room for 16 sample tables, kept (the waveforms themselves, not the file) in `~/Library/Application Support/Wavefronts/SampleTables.xml`, and a sound or preset playing one saves its waveforms too, so it brings the table with it as it does a drawn one. That makes such a sound up to about 350 KB.
+  A sample table's tile shows **Edit**, **Copy** and **Delete** while the pointer's over it. Edit opens the loader on the same file, stretch and number of waveforms to change them; Make table changes it in its place. Its name stays unless you change it, even if you choose another file. If the file has moved, it says so: choosing it (or another) makes the table afresh, or you can just type a new name and Make table renames it. Copy opens the drawer with curves taken through it, as for any table. There's room for 16 sample tables, kept (the waveforms themselves, not the file) in `~/Library/Application Support/Wavefronts/SampleTables.xml`, and a sound or preset playing one saves its waveforms too, so it brings the table with it as it does a drawn one. That makes such a sound up to about 350 KB.
 - **Osc 1 Level, Osc 2 Level:** set how loud each oscillator is, independently. Turn one down to hear the other alone.
 - **Osc 1 Granularity, Osc 2 Granularity:** set how each oscillator moves through its table. At the slider's far right, **Smooth** crossfades between neighbouring frames, so a sweep morphs smoothly. Anywhere from **8** to **128**, the table is split into that many even steps, each playing one frame alone with no crossfade, so a sweep jumps from wave to wave as it reaches each step. The steps are spread from the table's first frame to its last, so 8 steps play 8 of its 128 frames and 128 plays every one. The jumps happen the moment the position reaches a step, so fast sweeps over few steps can click, which is part of the sound. The Play screen's wavefronts jump with them. Double-click the slider to put it back to Smooth.
 - **Volume:** sets the output level.
@@ -226,7 +227,7 @@ All of these can be automated from a host:
 
 | Parameter | Range |
 | --- | --- |
-| Osc 1 Shape, Osc 2 Shape | one of the 83 built-in tables, Custom 1–16 or Sample 1–16 |
+| Osc 1 Shape, Osc 2 Shape | one of the 83 built-in tables, Custom 1–16 or Sample 1–16 (a host shows a sample table by its name) |
 | Osc 1 Position, Osc 2 Position | 0 – 1, through the table |
 | Osc 1 Level, Osc 2 Level | 0 – 100% |
 | Volume | 0 – 100% |
