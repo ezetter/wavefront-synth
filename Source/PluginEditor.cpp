@@ -18,6 +18,24 @@ ShimmerKeyboard::ShimmerKeyboard (juce::MidiKeyboardState& state, Orientation or
                       repaint();
               })
 {
+    keys.addListener (&pressTimes);
+}
+
+ShimmerKeyboard::~ShimmerKeyboard()
+{
+    keys.removeListener (&pressTimes);
+}
+
+ShimmerKeyboard::PressTimes::PressTimes()
+{
+    for (auto& time : pressedAt)
+        time = 0.0;
+}
+
+void ShimmerKeyboard::PressTimes::handleNoteOn (juce::MidiKeyboardState*, int, int midiNoteNumber, float)
+{
+    if (juce::isPositiveAndBelow (midiNoteNumber, (int) pressedAt.size()))
+        pressedAt[(size_t) midiNoteNumber] = juce::Time::getMillisecondCounterHiRes();
 }
 
 bool ShimmerKeyboard::anyKeyDown() const
@@ -31,9 +49,10 @@ bool ShimmerKeyboard::anyKeyDown() const
 
 juce::Colour ShimmerKeyboard::shimmerOf (int midiNoteNumber) const
 {
-    // Round the colours one and a half times a second, each key a little further round than the one below. Each
-    // colour gets the same share of the cycle, blending into the next. (Stepping evenly round the hue wheel would spend
-    // most of the time in green and in blue to purple, and flash past yellow, cyan and red.)
+    // Each key starts round the colours 5 times a second as it's pressed, slowing steadily until, held for 4 seconds,
+    // it goes round once every 2 seconds, and stays at that. Each key is a little further round than the one below.
+    // Each colour gets the same share of the cycle, blending into the next. (Stepping evenly round the hue wheel would
+    // spend most of the time in green and in blue to purple, and flash past yellow, cyan and red.)
     static const std::array<float, 8> hues { 0.0f,      // red
                                              0.07f,     // orange
                                              0.15f,     // yellow
@@ -42,8 +61,15 @@ juce::Colour ShimmerKeyboard::shimmerOf (int midiNoteNumber) const
                                              0.62f,     // blue
                                              0.75f,     // violet
                                              0.87f };   // magenta
-    const auto seconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    const auto along = std::fmod (seconds * 1.5 + midiNoteNumber * 0.07, 1.0) * (double) hues.size();
+    constexpr double startRate = 5.0, endRate = 0.5, slowingSeconds = 4.0;
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto held = juce::jmax (0.0, (now - pressTimes.pressedAt[(size_t) juce::jlimit (0, 127, midiNoteNumber)].load()) * 0.001);
+
+    // How far round it's gone since it was pressed: the rate, falling linearly, added up over the time it's been held.
+    const auto slowing = juce::jmin (held, slowingSeconds);
+    const auto turns = startRate * slowing - (startRate - endRate) * slowing * slowing / (2.0 * slowingSeconds)
+                     + endRate * (held - slowing);
+    const auto along = std::fmod (turns + midiNoteNumber * 0.07, 1.0) * (double) hues.size();
     const auto index = (size_t) along;
     const auto colourOf = [] (float hue) { return juce::Colour::fromHSV (hue, 0.75f, 0.95f, 0.85f); };
     return colourOf (hues[index % hues.size()]).interpolatedWith (colourOf (hues[(index + 1) % hues.size()]),

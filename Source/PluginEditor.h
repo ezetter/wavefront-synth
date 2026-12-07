@@ -10,12 +10,14 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
-/** The on-screen keyboard. A key that's held down, whether played here or over MIDI, shimmers, cycling rapidly through
-    the colours, each key a little ahead of the one below it. */
+/** The on-screen keyboard. A key that's held down, whether played here or over MIDI, shimmers, cycling through the
+    colours, each key a little ahead of the one below it. Each key starts fast as it's pressed and slows the longer
+    it's held, starting fast again when it's played again. */
 class ShimmerKeyboard final : public juce::MidiKeyboardComponent
 {
 public:
     ShimmerKeyboard (juce::MidiKeyboardState&, Orientation);
+    ~ShimmerKeyboard() override;
 
     void drawWhiteNote (int midiNoteNumber, juce::Graphics&, juce::Rectangle<float> area,
                         bool isDown, bool isOver, juce::Colour lineColour, juce::Colour textColour) override;
@@ -26,7 +28,18 @@ private:
     juce::Colour shimmerOf (int midiNoteNumber) const;
     bool anyKeyDown() const;
 
+    /** Notes when each key was pressed. Called on whichever thread plays the note, the audio thread for MIDI. */
+    struct PressTimes final : public juce::MidiKeyboardState::Listener
+    {
+        PressTimes();
+        void handleNoteOn (juce::MidiKeyboardState*, int midiChannel, int midiNoteNumber, float velocity) override;
+        void handleNoteOff (juce::MidiKeyboardState*, int, int, float) override {}
+
+        std::array<std::atomic<double>, 128> pressedAt;     // in milliseconds, as Time::getMillisecondCounterHiRes()
+    };
+
     juce::MidiKeyboardState& keys;
+    PressTimes pressTimes;
     juce::VBlankAttachment vblank;
 };
 
