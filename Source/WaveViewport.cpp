@@ -390,8 +390,6 @@ void WaveViewport::drawLabels (juce::Graphics& g, const std::array<float, numOsc
         hint = "Move up and down the pad" + dash + upAndDown.joinIntoString (", ");
     else if (! leftAndRight.isEmpty())
         hint = "Move across the pad" + dash + leftAndRight.joinIntoString (", ");
-    else
-        hint = "The pointer moves no wavefront: right-click a table on the Oscillators screen to turn it on";
 
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (12.5f));
