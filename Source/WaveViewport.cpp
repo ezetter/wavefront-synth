@@ -4,13 +4,14 @@ namespace Look
 {
 juce::Colour oscColour (int osc, float position, float brightness)
 {
-    // Oscillator 1 runs cyan, through violet, to pink; oscillator 2 from ember, through gold, to green. Oscillators 3
-    // and 4, softer, start at the other end of their tables, so their spans run backwards, to start (at position 1)
-    // well apart from 1 and 2: oscillator 3 lime at the top, through sea green to aqua at the bottom, and oscillator 4
-    // blue at the top, through lavender to rose at the bottom.
+    // Each runs most of the way round the colour wheel through its table. Oscillator 1 runs from cyan, through violet,
+    // pink and orange, to yellow-green; oscillator 2 from ember, through gold, green and cyan, to violet. Oscillators
+    // 3 and 4, softer, start at the other end of their tables, so their spans run backwards, to start (at position 1)
+    // well apart from 1 and 2: oscillator 3 lime at the top, through green, aqua and blue, to violet at the bottom,
+    // and oscillator 4 blue at the top, through violet, rose and orange, to yellow-green at the bottom.
     struct Span { float from, across, saturation; };
-    static constexpr std::array<Span, Modulation::numOscillators> spans { { { 0.52f, 0.40f, 0.72f }, { 0.02f, 0.36f, 0.72f },
-                                                                             { 0.48f, -0.26f, 0.55f }, { 0.96f, -0.36f, 0.50f } } };
+    static constexpr std::array<Span, Modulation::numOscillators> spans { { { 0.52f, 0.80f, 0.72f }, { 0.02f, 0.72f, 0.72f },
+                                                                             { 0.74f, -0.52f, 0.55f }, { 1.32f, -0.72f, 0.50f } } };
     const auto& span = spans[(size_t) juce::jlimit (0, Modulation::numOscillators - 1, osc)];
     const auto hue = span.from + span.across * position;
     return juce::Colour::fromHSV (hue - std::floor (hue), span.saturation, juce::jlimit (0.0f, 1.0f, 0.95f * brightness), 1.0f);
