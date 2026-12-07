@@ -31,9 +31,9 @@ bool ShimmerKeyboard::anyKeyDown() const
 
 juce::Colour ShimmerKeyboard::shimmerOf (int midiNoteNumber) const
 {
-    // Round the colour wheel five times a second, each key a little further round than the one below.
+    // Round the colour wheel four times a second, each key a little further round than the one below.
     const auto seconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    const auto hue = std::fmod (seconds * 5.0 + midiNoteNumber * 0.07, 1.0);
+    const auto hue = std::fmod (seconds * 4.0 + midiNoteNumber * 0.07, 1.0);
     return juce::Colour::fromHSV ((float) hue, 0.75f, 0.95f, 0.85f);
 }
 
