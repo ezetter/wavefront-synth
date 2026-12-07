@@ -10,6 +10,26 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+/** The on-screen keyboard. A key that's held down, whether played here or over MIDI, shimmers, cycling rapidly through
+    the colours, each key a little ahead of the one below it. */
+class ShimmerKeyboard final : public juce::MidiKeyboardComponent
+{
+public:
+    ShimmerKeyboard (juce::MidiKeyboardState&, Orientation);
+
+    void drawWhiteNote (int midiNoteNumber, juce::Graphics&, juce::Rectangle<float> area,
+                        bool isDown, bool isOver, juce::Colour lineColour, juce::Colour textColour) override;
+    void drawBlackNote (int midiNoteNumber, juce::Graphics&, juce::Rectangle<float> area,
+                        bool isDown, bool isOver, juce::Colour noteFillColour) override;
+
+private:
+    juce::Colour shimmerOf (int midiNoteNumber) const;
+    bool anyKeyDown() const;
+
+    juce::MidiKeyboardState& keys;
+    juce::VBlankAttachment vblank;
+};
+
 /** The play screen: the wavetable pad filling the window, over a keyboard, with a Reset button at its top right that
     puts both wavefronts back where they start and starts every LFO over. */
 class PlayPage final : public juce::Component
@@ -22,7 +42,7 @@ public:
 
 private:
     WaveViewport viewport;
-    juce::MidiKeyboardComponent keyboard;
+    ShimmerKeyboard keyboard;
     juce::TextButton reset { "Reset" };
 };
 

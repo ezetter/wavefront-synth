@@ -8,13 +8,73 @@ namespace
     constexpr int lowestKey = 36, highestKey = 96;   // C2 to C7
 }
 
+ShimmerKeyboard::ShimmerKeyboard (juce::MidiKeyboardState& state, Orientation orientation)
+    : MidiKeyboardComponent (state, orientation),
+      keys (state),
+      vblank (this, [this]
+              {
+                  // Redrawn every frame while a key's held, so it shimmers.
+                  if (anyKeyDown())
+                      repaint();
+              })
+{
+}
+
+bool ShimmerKeyboard::anyKeyDown() const
+{
+    for (int note = getRangeStart(); note <= getRangeEnd(); ++note)
+        if (keys.isNoteOnForChannels (0xffff, note))
+            return true;
+
+    return false;
+}
+
+juce::Colour ShimmerKeyboard::shimmerOf (int midiNoteNumber) const
+{
+    // Round the colour wheel about two and a half times a second, each key a little further round than the one below.
+    const auto seconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const auto hue = std::fmod (seconds * 2.5 + midiNoteNumber * 0.07, 1.0);
+    return juce::Colour::fromHSV ((float) hue, 0.75f, 0.95f, 0.85f);
+}
+
+void ShimmerKeyboard::drawWhiteNote (int midiNoteNumber, juce::Graphics& g, juce::Rectangle<float> area,
+                                     bool isDown, bool isOver, juce::Colour lineColour, juce::Colour textColour)
+{
+    if (isDown)
+    {
+        g.setColour (shimmerOf (midiNoteNumber));
+        g.fillRect (area);
+    }
+
+    // The key's label and the pointer's highlight drawn over it, as usual.
+    MidiKeyboardComponent::drawWhiteNote (midiNoteNumber, g, area, false, isOver, lineColour, textColour);
+}
+
+void ShimmerKeyboard::drawBlackNote (int midiNoteNumber, juce::Graphics& g, juce::Rectangle<float> area,
+                                     bool isDown, bool isOver, juce::Colour noteFillColour)
+{
+    if (! isDown)
+    {
+        MidiKeyboardComponent::drawBlackNote (midiNoteNumber, g, area, false, isOver, noteFillColour);
+        return;
+    }
+
+    auto c = noteFillColour.overlaidWith (shimmerOf (midiNoteNumber));
+    if (isOver)
+        c = c.overlaidWith (findColour (mouseOverKeyOverlayColourId));
+
+    g.setColour (c);
+    g.fillRect (area);
+    g.setColour (noteFillColour);
+    g.drawRect (area);
+}
+
 PlayPage::PlayPage (WavefrontsProcessor& p)
     : viewport (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     keyboard.setAvailableRange (lowestKey, highestKey);
     keyboard.setKeyPressBaseOctave (5);
-    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, Look::oscColour (0, 0.3f).withAlpha (0.8f));
     keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, Look::oscColour (1, 0.4f).withAlpha (0.35f));
     keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
 
