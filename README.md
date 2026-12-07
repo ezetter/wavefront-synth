@@ -29,7 +29,7 @@ Play notes with:
 - the **on-screen keyboard**, by clicking its keys.
 - your **computer keyboard** (A, W, S, E, D, F, T, G …) while the on-screen keyboard has focus.
 
-However a note's played, its key on the on-screen keyboard shimmers while it's held, cycling rapidly through the colours, each key a little ahead of the one below it.
+However a note's played, its key on the on-screen keyboard shimmers while it's held, cycling rapidly through the colours (red, orange, yellow, green, cyan, blue, violet and magenta, each for the same time), each key a little ahead of the one below it.
 
 ### Oscillators
 

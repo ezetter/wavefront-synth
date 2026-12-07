@@ -31,10 +31,23 @@ bool ShimmerKeyboard::anyKeyDown() const
 
 juce::Colour ShimmerKeyboard::shimmerOf (int midiNoteNumber) const
 {
-    // Round the colour wheel about two and a half times a second, each key a little further round than the one below.
+    // Round the colours about two and a half times a second, each key a little further round than the one below. Each
+    // colour gets the same share of the cycle, blending into the next. (Stepping evenly round the hue wheel would spend
+    // most of the time in green and in blue to purple, and flash past yellow, cyan and red.)
+    static const std::array<float, 8> hues { 0.0f,      // red
+                                             0.07f,     // orange
+                                             0.15f,     // yellow
+                                             0.33f,     // green
+                                             0.5f,      // cyan
+                                             0.62f,     // blue
+                                             0.75f,     // violet
+                                             0.87f };   // magenta
     const auto seconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    const auto hue = std::fmod (seconds * 2.5 + midiNoteNumber * 0.07, 1.0);
-    return juce::Colour::fromHSV ((float) hue, 0.75f, 0.95f, 0.85f);
+    const auto along = std::fmod (seconds * 2.5 + midiNoteNumber * 0.07, 1.0) * (double) hues.size();
+    const auto index = (size_t) along;
+    const auto colourOf = [] (float hue) { return juce::Colour::fromHSV (hue, 0.75f, 0.95f, 0.85f); };
+    return colourOf (hues[index % hues.size()]).interpolatedWith (colourOf (hues[(index + 1) % hues.size()]),
+                                                                (float) (along - (double) index));
 }
 
 void ShimmerKeyboard::drawWhiteNote (int midiNoteNumber, juce::Graphics& g, juce::Rectangle<float> area,
