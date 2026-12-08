@@ -4,7 +4,7 @@ A four-oscillator wavetable synthesizer, built with [JUCE](https://juce.com), th
 
 ## Playing it
 
-Wavefronts has five screens, switched with the **Play**, **Oscillators**, **Filters**, **Effects** and **Modulation** tabs at the top. The presets are at the top right (see Presets below).
+Wavefronts has five screens, switched with the **Play**, **Oscillators**, **Filters**, **Modulation** and **Effects** tabs at the top. The presets are at the top right (see Presets below).
 
 ### Play
 

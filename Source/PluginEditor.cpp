@@ -159,7 +159,7 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
     lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
     setLookAndFeel (&lookAndFeel);
 
-    for (auto* tab : { &playTab, &oscillatorsTab, &filtersTab, &effectsTab, &modulationTab })
+    for (auto* tab : { &playTab, &oscillatorsTab, &filtersTab, &modulationTab, &effectsTab })
     {
         tab->setClickingTogglesState (false);
         tab->setColour (juce::TextButton::buttonColourId, Look::panel);
@@ -174,8 +174,8 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
     playTab.setConnectedEdges (juce::Button::ConnectedOnRight);
     oscillatorsTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     filtersTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    effectsTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    modulationTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    modulationTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    effectsTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
     playTab.onClick = [this] { showPage (play); };
     oscillatorsTab.onClick = [this] { showPage (oscillators); };
     filtersTab.onClick = [this] { showPage (filters); };
@@ -276,11 +276,11 @@ void WavefrontsEditor::resized()
     playTab.setBounds (tabs.removeFromLeft (tabWidth));
     oscillatorsTab.setBounds (tabs.removeFromLeft (tabWidth));
     filtersTab.setBounds (tabs.removeFromLeft (tabWidth));
-    effectsTab.setBounds (tabs.removeFromLeft (tabWidth));
-    modulationTab.setBounds (tabs);
+    modulationTab.setBounds (tabs.removeFromLeft (tabWidth));
+    effectsTab.setBounds (tabs);
 
-    auto presets = header.withTrimmedLeft (modulationTab.getRight() + 18).withTrimmedRight (12).withSizeKeepingCentre (
-        header.getWidth() - modulationTab.getRight() - 30, 30);
+    auto presets = header.withTrimmedLeft (effectsTab.getRight() + 18).withTrimmedRight (12).withSizeKeepingCentre (
+        header.getWidth() - effectsTab.getRight() - 30, 30);
     presetBar.setBounds (presets.removeFromRight (juce::jmin (presets.getWidth(), 560)));
 
     const auto searchWidth = juce::jmin (720, getWidth() - 24);
