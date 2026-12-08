@@ -229,7 +229,11 @@ void WaveViewport::timerCallback()
 
 WaveViewport::Layout WaveViewport::layout() const
 {
-    const auto bounds = getLocalBounds().toFloat();
+    return layoutFor (getLocalBounds().toFloat());
+}
+
+WaveViewport::Layout WaveViewport::layoutFor (juce::Rectangle<float> bounds)
+{
     const auto w = bounds.getWidth(), h = bounds.getHeight();
 
     // Each wave's peaks reach a little past 1 where its band limit rings, so each margin allows for that.
@@ -394,4 +398,39 @@ void WaveViewport::drawLabels (juce::Graphics& g, const std::array<float, numOsc
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (12.5f));
     g.drawText (hint, getLocalBounds().reduced (18, 14), juce::Justification::topRight);
+}
+
+void WaveViewport::paintIcon (juce::Graphics& g, juce::Rectangle<float> area)
+{
+    const auto w = area.getWidth(), h = area.getHeight();
+    juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (area.toNearestInt());
+    g.addTransform (juce::AffineTransform::translation (area.getX(), area.getY()));
+
+    g.setGradientFill (juce::ColourGradient (Look::background.brighter (0.06f), w * 0.5f, h * 0.45f,
+                                             Look::background.darker (0.4f), 0.0f, 0.0f, true));
+    g.fillAll();
+
+    // Each oscillator's starting table, swept over a second to where it's drawn, so it leaves ripples behind
+    // it: 1 and 2 sweeping up their tables, 3 and 4 down theirs, as they would with the pointer moving.
+    struct Sweep { const char* table; float from, to; };
+    constexpr std::array<Sweep, numOscillators> sweeps { { { "Basic Shapes", 0.10f, 0.32f }, { "Sine \xe2\x86\x92 Saw", 0.02f, 0.20f },
+                                                          { "PWM", 0.65f, 0.40f }, { "Sine \xe2\x86\x92 Square", 0.80f, 0.55f } } };
+    const auto l = layoutFor ({ 0.0f, 0.0f, w, h });
+    const auto scale = w / 320.0f;
+    std::array<Look::Trail, numOscillators> trails;
+
+    for (const int osc : { 3, 1, 2, 0 })
+    {
+        const auto& sweep = sweeps[(size_t) osc];
+        const auto table = Wavetables::indexOf (juce::String (juce::CharPointer_UTF8 (sweep.table)));
+        auto& trail = trails[(size_t) osc];
+        constexpr int steps = 90;
+
+        for (int step = 0; step <= steps; ++step)
+            trail.update (osc, table, juce::jmap ((float) step / (float) steps, sweep.from, sweep.to), 0, 1.0f, 1.0f / (float) steps);
+
+        Look::drawTable (g, Wavetables::get (table).frames(), l.projections[(size_t) osc], osc, sweep.to, 0.6f, scale, 2,
+                         &trail, 1.0f);
+    }
 }

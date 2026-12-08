@@ -230,6 +230,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/ModulationEditor.*` | The editor a right-click opens: a section for each kind of source moving a control, the pointer's for a position |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
 | `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own, oscillators 3 and 4 off at the far ends of their tables as they start, and sounding once switched on, granularity's steps, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tools/MakeIcon.cpp`, `Resources/Icon.png` | The app's icon, the four wavefronts as the Play screen draws them, and the tool that makes it (run `build/WavefrontsIcon` from the project's folder, then build again) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
 ### Parameters
@@ -279,3 +280,4 @@ What the LFOs, envelopes, velocity and MIDI controllers move (and which controll
 - **How long the ripples last:** `fadeSeconds` in `Trail::update` in `Source/WaveViewport.cpp`. It is the time a ripple takes to fade to about a third: bigger means longer ripples.
 - **The note envelope:** fixed for now, in the `Voice` constructor in `Source/PluginProcessor.cpp`, as attack, decay, sustain and release.
 - **The oscillators' colours:** `Look::oscColour` in `Source/WaveViewport.cpp`.
+- **The icon:** `WaveViewport::paintIcon` in `Source/WaveViewport.cpp` (which tables, positions and sweeps it shows), then run `build/WavefrontsIcon` and build again.

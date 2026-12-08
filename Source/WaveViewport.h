@@ -69,6 +69,10 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 
+    /** Paints the app's icon picture into a square: the pad with all four oscillators' wavefronts sweeping through
+        their starting tables, each with the ripples it leaves, and no labels. */
+    static void paintIcon (juce::Graphics&, juce::Rectangle<float> area);
+
 private:
     void timerCallback() override;
     /** Where the tables sit on the pad. Each wavefront runs right out to the pad's edges: oscillators 1 and 3 from the
@@ -82,6 +86,7 @@ private:
     };
 
     Layout layout() const;
+    static Layout layoutFor (juce::Rectangle<float> bounds);
     void moveTo (juce::Point<float>);
     int shapeOf (int osc) const;
     float opacityOf (int osc) const;

@@ -19,6 +19,7 @@ juce_add_plugin(Wavefronts
     PRODUCT_NAME "Wavefronts"
     COMPANY_NAME "EZ Synth"
     BUNDLE_ID "com.ez-synth.wavefronts"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icon.png"   # made by WavefrontsIcon, below
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -84,3 +85,8 @@ add_custom_command(TARGET Wavefronts_Standalone POST_BUILD
 add_executable(WavefrontsTests Tests/Tests.cpp)
 target_include_directories(WavefrontsTests PRIVATE $<TARGET_PROPERTY:Wavefronts,INCLUDE_DIRECTORIES>)
 target_link_libraries(WavefrontsTests PRIVATE Wavefronts)
+
+# Makes Resources/Icon.png from the Play screen's wavefronts. Run build/WavefrontsIcon from the project's folder.
+add_executable(WavefrontsIcon Tools/MakeIcon.cpp)
+target_include_directories(WavefrontsIcon PRIVATE $<TARGET_PROPERTY:Wavefronts,INCLUDE_DIRECTORIES>)
+target_link_libraries(WavefrontsIcon PRIVATE Wavefronts)
