@@ -81,7 +81,7 @@ private:
 };
 
 /** The Oscillators screen: the four oscillators in a grid, each with its table, whether it's on, its level and its
-    granularity, and the volume at the right. An oscillator that's off shows faintly. Drawing a new table opens the
+    granularity, the volume at the right, and Randomize at the bottom left, which gives every oscillator a table chosen at random. An oscillator that's off shows faintly. Drawing a new table opens the
     drawer over all of it, and making one from a sample the sample loader. */
 class OscillatorsPage final : public juce::Component, private juce::Timer
 {
@@ -93,6 +93,7 @@ public:
 
 private:
     void timerCallback() override;
+    void randomize();
 
     WavefrontsProcessor& processor;
     juce::OwnedArray<ShapeGrid> grids;
@@ -100,7 +101,8 @@ private:
     juce::OwnedArray<Dial> levels;
     juce::OwnedArray<GranularitySlider> granularities;
     Dial volume;
+    juce::TextButton randomizeButton { "Randomize" };
     TableDrawer drawer;
     SampleLoader loader;
-    int dividerX = 0, dividerY = 0;
+    int dividerX = 0, dividerY = 0, gridBottom = 0;
 };

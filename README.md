@@ -33,7 +33,7 @@ However a note's played, its key on the on-screen keyboard shimmers while it's h
 
 ### Oscillators
 
-The four oscillators sit in a grid, 1 and 2 above, 3 and 4 below, each with its tables on the left and its **On** switch, level and granularity on the right. The volume is at the far right.
+The four oscillators sit in a grid, 1 and 2 above, 3 and 4 below, each with its tables on the left and its **On** switch, level and granularity on the right. The volume is at the far right, and **Randomize** at the bottom left gives all four oscillators (on or off) a table chosen at random from every table there is: the built-in ones, and your drawn and sample tables.
 
 - **On:** switches the oscillator on or off. Oscillators 1 and 2 start on, 3 and 4 off. An oscillator that's off shows faintly but can still be set up, makes no sound and doesn't show on the Play screen. Switching one on or off while notes play fades it in or out over 10 ms.
 - **Wavetables:** each oscillator has a row of category tabs (Classic, Sync, Shaper, FM, Additive, Filtered, Vocal, Digital, Custom, Sample) over a grid of tiles, one for each table in the category shown. Click a tab to see its tables, and a tile to choose that table. A dot marks the tab holding the chosen table.

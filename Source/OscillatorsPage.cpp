@@ -437,6 +437,13 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     }
     addAndMakeVisible (volume);
 
+    randomizeButton.setWantsKeyboardFocus (false);
+    randomizeButton.setTooltip ("Give every oscillator a table chosen at random from all of them, your own included");
+    randomizeButton.setColour (juce::TextButton::buttonColourId, Look::panel);
+    randomizeButton.setColour (juce::TextButton::textColourOffId, Look::text);
+    randomizeButton.onClick = [this] { randomize(); };
+    addAndMakeVisible (randomizeButton);
+
     // Drawing a table: the drawer covers the screen, and Done keeps the table and chooses it for the oscillator.
     addChildComponent (drawer);
     for (auto* grid : grids)
@@ -554,6 +561,19 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     startTimerHz (10);
 }
 
+void OscillatorsPage::randomize()
+{
+    // Every table there is: the built-in ones, and the drawn and sample slots that hold one.
+    juce::Array<int> available;
+    for (int i = 0; i < Wavetables::numTables(); ++i)
+        if ((! Wavetables::isCustom (i) || Wavetables::isDrawn (i)) && (! Wavetables::isSampled (i) || Wavetables::isLoaded (i)))
+            available.add (i);
+
+    auto& random = juce::Random::getSystemRandom();
+    for (int osc = 0; osc < numOscillators; ++osc)
+        processor.setParameterValue (ParamIDs::shape (osc), (float) available[random.nextInt (available.size())]);
+}
+
 void OscillatorsPage::timerCallback()
 {
     // An oscillator that's off shows faintly, though it can still be set up.
@@ -574,7 +594,7 @@ void OscillatorsPage::paint (juce::Graphics& g)
     // Rules between the oscillators.
     g.setColour (Look::outline);
     g.drawHorizontalLine (dividerY, 20.0f, (float) volume.getX() - 20.0f);
-    g.drawVerticalLine (dividerX, 12.0f, (float) getHeight() - 12.0f);
+    g.drawVerticalLine (dividerX, 12.0f, (float) gridBottom);
 }
 
 void OscillatorsPage::resized()
@@ -588,6 +608,11 @@ void OscillatorsPage::resized()
     auto volumeColumn = area.removeFromRight (Dial::preferredWidth);
     volume.setBounds (volumeColumn.withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
     area.removeFromRight (20);
+
+    // Randomize at the bottom left, under the oscillators.
+    randomizeButton.setBounds (area.removeFromBottom (28).withWidth (110));
+    area.removeFromBottom (10);
+    gridBottom = area.getBottom();
 
     // The oscillators in two rows of two: 1 and 2 above, 3 and 4 below.
     constexpr int gap = 24;
