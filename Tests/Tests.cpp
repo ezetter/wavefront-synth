@@ -632,27 +632,6 @@ namespace
             check (trail.strength[swept] < 0.05f, "a stopped wavefront's ripples never faded");
         }
 
-        // Reset puts both positions back at the start and starts every LFO over, on a position or not.
-        {
-            WavefrontsProcessor processor;
-            processor.setParameterValue (ParamIDs::position1, 0.6f);
-            processor.setParameterValue (ParamIDs::position2, 0.3f);
-            processor.prepareToPlay (48000.0, 512);
-            processor.modulation.setAssignment (position1, { 0, 1.0f, 0.0f, false });
-            processor.modulation.setAssignment (volume, { 1, 1.0f, 0.0f, false });
-
-            run (processor, 37);
-            processor.resetPositions();
-            run (processor, 1);
-
-            const auto atStart = processor.modulation.getOffset (position1, 0);
-            const auto set1 = processor.parameters.getRawParameterValue (ParamIDs::position1)->load();
-            const auto set2 = processor.parameters.getRawParameterValue (ParamIDs::position2)->load();
-            check (juce::exactlyEqual (set1, 0.0f) && juce::exactlyEqual (set2, 0.0f), "Reset didn't put the positions back to the start");
-            check (std::abs (atStart) < 1.0e-4f, "Reset didn't start the position's LFO over: " + juce::String (atStart));
-            check (std::abs (processor.modulation.getOffset (volume, 0)) < 1.0e-4f, "Reset didn't start the volume's LFO over");
-        }
-
         // What the LFOs and envelopes move is saved and loaded with the sound.
         {
             WavefrontsProcessor saved;

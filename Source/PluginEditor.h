@@ -43,8 +43,7 @@ private:
     juce::VBlankAttachment vblank;
 };
 
-/** The play screen: the wavetable pad filling the window, over a keyboard, with a Reset button at its top right that
-    puts both wavefronts back where they start and starts every LFO over. */
+/** The play screen: the wavetable pad filling the window, over a keyboard. */
 class PlayPage final : public juce::Component
 {
 public:
@@ -56,7 +55,6 @@ public:
 private:
     WaveViewport viewport;
     ShimmerKeyboard keyboard;
-    juce::TextButton reset { "Reset" };
 };
 
 class WavefrontsEditor final : public juce::AudioProcessorEditor,

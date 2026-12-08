@@ -117,15 +117,8 @@ PlayPage::PlayPage (WavefrontsProcessor& p)
     keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, Look::oscColour (1, 0.4f).withAlpha (0.35f));
     keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
 
-    reset.setWantsKeyboardFocus (false);
-    reset.setTooltip ("Put both wavefronts back where they start, and start every LFO over");
-    reset.setColour (juce::TextButton::buttonColourId, Look::panel);
-    reset.setColour (juce::TextButton::textColourOffId, Look::text);
-    reset.onClick = [&p] { p.resetPositions(); };
-
     addAndMakeVisible (viewport);
     addAndMakeVisible (keyboard);
-    addAndMakeVisible (reset);
 }
 
 void PlayPage::resized()
@@ -133,9 +126,6 @@ void PlayPage::resized()
     auto area = getLocalBounds();
     keyboard.setBounds (area.removeFromBottom (keyboardHeight));
     viewport.setBounds (area);
-
-    // Under the pad's hint, at its top right.
-    reset.setBounds (area.getRight() - 18 - 76, area.getY() + 36, 76, 26);
 
     // The keys stretch to fill the width.
     int whiteKeys = 0;

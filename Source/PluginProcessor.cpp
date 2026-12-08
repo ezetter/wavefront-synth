@@ -750,19 +750,6 @@ std::array<bool, numOscillators> WavefrontsProcessor::getFilterSends (int f) con
     return sends;
 }
 
-void WavefrontsProcessor::resetPositions()
-{
-    for (int osc = 0; osc < numOscillators; ++osc)
-    {
-        auto* parameter = parameters.getParameter (ParamIDs::position (osc));
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost (parameter->getDefaultValue());
-        parameter->endChangeGesture();
-    }
-
-    modulation.restartLfos();
-}
-
 float WavefrontsProcessor::getPlayedPosition (int osc) const
 {
     return Granularity::snap (getMovedPosition (Modulation::positionTarget (osc)),

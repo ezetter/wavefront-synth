@@ -360,16 +360,6 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         steps.sustain = envelope.sustain->load();
     }
 
-    // Reset on the Play screen: every LFO starts over.
-    if (restartRequested.exchange (false))
-    {
-        for (auto& lfo : lfos)
-        {
-            lfo.phase = 0.0f;
-            ++lfo.cycle;
-        }
-    }
-
     int done = 0;
 
     for (const auto metadata : midi)

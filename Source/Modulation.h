@@ -358,10 +358,6 @@ namespace Modulation
         float getPointerUp() const noexcept                     { return pointerUp.load (std::memory_order_relaxed); }
         float getPointerAcross() const noexcept                 { return pointerAcross.load (std::memory_order_relaxed); }
 
-        /** Starts every LFO over from the beginning of its wave, at the start of the next block. Safe to call from
-            any thread. */
-        void restartLfos() noexcept                     { restartRequested.store (true); }
-
         /** Counts changes to the assignments, so a screen showing them can tell when to look again. */
         int getVersion() const noexcept                         { return version.load(); }
 
@@ -444,7 +440,6 @@ namespace Modulation
         std::array<SharedPointerAssignment, numOscillators> pointerAssignments;
         std::atomic<float> pointerUp { -1.0f }, pointerAcross { -1.0f };
         std::atomic<int> version { 0 };
-        std::atomic<bool> restartRequested { false };
 
         int newestKey = -1;     // the newest note still held, as channel * 128 + note, or -1
         std::atomic<float> newestVelocity { 1.0f };

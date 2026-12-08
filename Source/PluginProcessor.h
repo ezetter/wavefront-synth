@@ -181,9 +181,6 @@ public:
 
     double getPreparedSampleRate() const noexcept           { return preparedSampleRate; }
 
-    /** Puts every position back where it starts, as if nothing had moved it, and starts every LFO over from the
-        beginning of its wave. */
-    void resetPositions();
 
     /** How loud the output is, smoothed, for the visuals: 0 is silent. */
     float getOutputLevel() const noexcept                   { return outputLevel.load (std::memory_order_relaxed); }
