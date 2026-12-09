@@ -1137,6 +1137,10 @@ namespace
             check (category != WavefrontsProcessor::otherCategory && WavefrontsProcessor::getPresetCategories().contains (category),
                    name + " has no category of its own");
 
+            const auto byVelocity = processor.modulation.getAssignment (Modulation::volume, Modulation::velocitySlot);
+            check (byVelocity.isActive() && byVelocity.source == Modulation::velocitySource && ! byVelocity.inverted,
+                   name + " doesn't have velocity turn softer notes down");
+
             juce::AudioBuffer<float> buffer (2, 512);
             juce::MidiBuffer midi;
             midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 0);

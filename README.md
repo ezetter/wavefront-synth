@@ -163,7 +163,7 @@ A host's project, and the standalone app between runs, keep which preset the sou
 
 #### Factory presets
 
-Wavefronts comes with 21 presets, built into the app and the plugin, three in each category. Each is a recipe of changes to Init, in `Source/FactoryPresets.cpp`:
+Wavefronts comes with 21 presets, built into the app and the plugin, three in each category. Each is a recipe of changes to Init, in `Source/FactoryPresets.cpp`. In every one, velocity moves the volume at half range, so softer notes play more quietly:
 
 - **Bass:** Acid Wave, FM Growl, Sub Drive
 - **Keys:** Bell Tines, Drawbar Organ, Glass Keys

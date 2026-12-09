@@ -66,6 +66,10 @@ namespace FactoryPresets
     {
         set (ParamIDs::volume, 0.0f);
         move (Modulation::volume, envelopeSource (index), peak);
+
+        // Softer notes play more quietly: half a range takes a quarter off the peak for a note at half velocity, so
+        // it's about half as loud, as hard and soft notes were before velocity only moved what it was given.
+        move (Modulation::volume, velocitySource, 0.5f);
     }
 
     void Sound::filter (int index, int type, float cutoff, float resonance)

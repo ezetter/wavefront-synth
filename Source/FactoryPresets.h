@@ -26,7 +26,8 @@ namespace FactoryPresets
         /** Has a source (an LFO, an envelope, velocity or MIDI) move a control (Modulation's target). */
         void move (int target, int source, float range, float phase = 0.0f, bool inverted = false);
 
-        /** Shapes each note's loudness with an envelope on the volume, peaking at a level. */
+        /** Shapes each note's loudness with an envelope on the volume, peaking at a level, and has velocity turn softer
+            notes down. */
         void loudness (int envelope, float peak = 0.75f);
 
         /** Switches a filter on as a type (0 low pass, 1 mid pass, 2 high pass, 3 notch) at a cutoff. */
