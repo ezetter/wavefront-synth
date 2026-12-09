@@ -422,6 +422,330 @@ void GranularitySlider::resized()
     slider.setBounds (area);
 }
 
+//==============================================================================
+namespace
+{
+    const juce::String dot (juce::CharPointer_UTF8 ("\xc2\xb7"));
+
+    /** How near a whole semitone, on screen, dragging the tune snaps to it, however far it's zoomed in. */
+    constexpr double snapPixels = 3.0;
+}
+
+/** Draws the tune slider's track: a dim line, lit in the oscillator's colour from the note itself (or the end of the
+    part shown nearest it) to the tune, and a round thumb; and the zoom slider as a thin line and a small thumb. */
+class TuneControl::Look final : public juce::LookAndFeel_V4
+{
+public:
+    explicit Look (TuneControl& c) : control (c) {}
+
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float, float,
+                           juce::Slider::SliderStyle, juce::Slider& drawn) override
+    {
+        const auto isTune = &drawn != &control.zoomSlider;
+        const auto midY = (float) y + (float) height * 0.5f;
+        const auto left = (float) x, right = (float) (x + width);
+
+        g.setColour (::Look::outline.brighter (0.2f));
+        g.fillRoundedRectangle (left, midY - 1.5f, right - left, 3.0f, 1.5f);
+
+        if (isTune)
+        {
+            const auto origin = juce::jlimit (left, right, (float) drawn.getPositionOfValue (0.0) + left - (float) x);
+            g.setColour (control.colour.withAlpha (0.75f));
+            g.fillRoundedRectangle (juce::jmin (origin, sliderPos), midY - 1.5f, std::abs (sliderPos - origin), 3.0f, 1.5f);
+        }
+
+        const auto size = isTune ? 13.0f : 9.0f;
+        g.setColour (isTune ? control.colour : ::Look::dimText);
+        g.fillEllipse (juce::Rectangle<float> (size, size).withCentre ({ sliderPos, midY }));
+        g.setColour (::Look::background.withAlpha (0.6f));
+        g.drawEllipse (juce::Rectangle<float> (size, size).withCentre ({ sliderPos, midY }), 1.0f);
+    }
+
+private:
+    TuneControl& control;
+};
+
+/** The tune's slider: it snaps to whole semitones as it's dragged, unless Option is held; double-clicking puts the
+    tune back to 0 even when that's beyond the part shown; and right-clicking (or Control-clicking) chooses what moves it. */
+class TuneControl::TuneSlider final : public juce::Slider
+{
+public:
+    std::function<double (double)> snap;
+    std::function<void()> onAlternateClick, onDoubleClickReset;
+
+    double snapValue (double attemptedValue, DragMode dragMode) override
+    {
+        if (snap == nullptr || dragMode == notDragging || juce::ModifierKeys::currentModifiers.isAltDown())
+            return attemptedValue;
+
+        return snap (attemptedValue);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        alternateClick = e.mods.isPopupMenu();
+
+        if (alternateClick)
+        {
+            if (onAlternateClick != nullptr)
+                onAlternateClick();
+            return;
+        }
+
+        Slider::mouseDown (e);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! alternateClick)
+            Slider::mouseDrag (e);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! alternateClick)
+            Slider::mouseUp (e);
+
+        alternateClick = false;
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    {
+        if (onDoubleClickReset != nullptr)
+            onDoubleClickReset();
+    }
+
+private:
+    bool alternateClick = false;
+};
+
+TuneControl::TuneControl (WavefrontsProcessor& p, int oscIndex)
+    : processor (p),
+      osc (oscIndex),
+      colour (::Look::oscColour (oscIndex, 0.5f)),
+      look (std::make_unique<Look> (*this)),
+      slider (std::make_unique<TuneSlider>()),
+      attachment (*p.parameters.getParameter (ParamIDs::tune (oscIndex)), [this] (float semitones) { showTune (semitones); }),
+      zoomAttachment (p.parameters, ParamIDs::tuneZoom (oscIndex), zoomSlider)
+{
+    const auto name = "Osc " + juce::String (osc + 1);
+
+    slider->setSliderStyle (juce::Slider::LinearHorizontal);
+    slider->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    slider->setLookAndFeel (look.get());
+    slider->setWantsKeyboardFocus (false);
+    slider->setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    slider->setTitle (name + " tune");
+    slider->snap = [this] (double semitones) { return Tuning::snap (semitones, getSnapDistance()); };
+    slider->onAlternateClick = [this] { ModulationEditor::show (processor, Modulation::tuneTarget (osc), *slider); };
+    slider->onDoubleClickReset = [this] { attachment.setValueAsCompleteGesture (0.0f); };
+
+    // The slider shows only part of the tune's range, so it sets the tune itself, and only when it's moved: showing
+    // the tune never sets it, even if the tune lies beyond the part shown.
+    slider->onDragStart = [this]
+    {
+        dragging = true;
+        attachment.beginGesture();
+    };
+    slider->onDragEnd = [this]
+    {
+        dragging = false;
+        attachment.endGesture();
+    };
+    slider->onValueChange = [this]
+    {
+        if (dragging)
+            attachment.setValueAsPartOfGesture ((float) slider->getValue());
+        else
+            attachment.setValueAsCompleteGesture ((float) slider->getValue());
+    };
+    addAndMakeVisible (*slider);
+
+    zoomSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    zoomSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    zoomSlider.setLookAndFeel (look.get());
+    zoomSlider.setWantsKeyboardFocus (false);
+    zoomSlider.setDoubleClickReturnValue (true, 0.0);
+    zoomSlider.setTitle (name + " tune zoom");
+    zoomSlider.setTooltip ("Zoom in on the tune, to set small tunings. Zooming in also makes what moves the tune move it less.");
+    zoomSlider.onValueChange = [this] { moveWindow(); };
+    addAndMakeVisible (zoomSlider);
+
+    window = Tuning::getWindow (0.0f, Tuning::zoomToReach ((float) zoomSlider.getValue()));
+    attachment.sendInitialUpdate();
+    moveWindow();
+    startTimerHz (30);
+}
+
+TuneControl::~TuneControl()
+{
+    slider->setLookAndFeel (nullptr);
+    zoomSlider.setLookAndFeel (nullptr);
+}
+
+void TuneControl::showTune (float semitones)
+{
+    tune = semitones;
+
+    // A tune set from elsewhere, such as a preset, that lies beyond the part of the scale shown moves it there.
+    if (! dragging && ! window.contains (tune))
+        moveWindow();
+    else
+        slider->setValue (tune, juce::dontSendNotification);
+
+    repaint();
+}
+
+void TuneControl::moveWindow()
+{
+    window = Tuning::getWindow (tune, Tuning::zoomToReach ((float) zoomSlider.getValue()));
+    slider->setRange (window.low, window.high);
+    slider->setValue (tune, juce::dontSendNotification);
+    repaint();
+}
+
+double TuneControl::getSnapDistance() const
+{
+    return snapPixels * (window.high - window.low) / std::max (1, slider->getWidth());
+}
+
+float TuneControl::xOf (float semitones) const
+{
+    return (float) slider->getX() + (float) slider->getPositionOfValue (juce::jlimit (window.low, window.high, semitones));
+}
+
+void TuneControl::timerCallback()
+{
+    if (! isShowing())
+        return;
+
+    const auto target = Modulation::tuneTarget (osc);
+    const auto movers = processor.modulation.getMovers (target);
+    const auto moved = movers.any() ? Tuning::fromPosition (processor.getMovedPosition (target)) : tune;
+
+    if (movers != shownMovers || std::abs (moved - shownMoved) > 0.005f)
+    {
+        shownMovers = movers;
+        shownMoved = moved;
+        repaint();
+    }
+}
+
+void TuneControl::paint (juce::Graphics& g)
+{
+    // The caption, and how far it's tuned (or moved to), naming the interval on a whole semitone.
+    const auto moving = shownMovers.any();
+    const auto shown = moving ? shownMoved : tune;
+    const auto whole = Tuning::toWholeSemitones (shown);
+    auto caption = captionArea;
+
+    g.setColour (::Look::dimText);
+    g.setFont (juce::FontOptions (13.0f));
+    const auto title = "Osc " + juce::String (osc + 1) + " Tune";
+    g.drawText (title, caption.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), title) + 12),
+                juce::Justification::centredLeft);
+
+    const auto figure = Tuning::toText (shown) + (whole.has_value() && *whole != 0 ? "  " + dot + "  " + Tuning::getIntervalName (*whole)
+                                                                                    : juce::String());
+    g.setColour (moving ? ::Look::sourceColour (shownMovers.leadingSource()).brighter (0.3f) : ::Look::text);
+    g.drawFittedText (figure + (moving ? "  (" + shownMovers.getShortName() + ")" : juce::String()), caption,
+                      juce::Justification::centredLeft, 1, 0.8f);
+
+    // How far either side the scale reaches, beside the zoom.
+    g.setColour (::Look::dimText);
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText ("Zoom " + Tuning::reachToText ((window.high - window.low) / 2.0f), zoomCaptionArea, juce::Justification::centredRight);
+
+    const auto ticksTop = (float) tickArea.getY();
+    const auto pixelsPerSemitone = (float) slider->getWidth() / (window.high - window.low);
+
+    // Zoomed in, the finest steps between semitones that fit, as faint ticks.
+    auto step = 0.0f;
+
+    for (const auto candidate : { 0.5f, 0.25f, 0.1f })
+        if (candidate * pixelsPerSemitone >= 7.0f)
+            step = candidate;
+
+    if (step > 0.0f)
+    {
+        g.setColour (::Look::outline.brighter (0.25f));
+
+        for (auto i = (int) std::ceil (window.low / step - 0.001f); (float) i * step <= window.high + 0.001f; ++i)
+            if (! Tuning::toWholeSemitones ((float) i * step).has_value())
+                g.fillRect (juce::Rectangle<float> (1.0f, 2.0f).withPosition (xOf ((float) i * step) - 0.5f, ticksTop));
+    }
+
+    // A tick at each semitone: a longer, bright one at the note itself, and longer, numbered ones at the intervals
+    // marked, above the note and below it. The interval the tune is on is picked out. Zoomed out too far for every
+    // interval's number to fit, only the 5ths and octaves are numbered.
+    g.setFont (juce::FontOptions (10.5f));
+    const auto numberedAll = pixelsPerSemitone >= 14.0f;
+    const auto setWhole = Tuning::toWholeSemitones (tune);
+
+    for (auto semitone = (int) std::ceil (window.low); semitone <= (int) std::floor (window.high); ++semitone)
+    {
+        const auto x = xOf ((float) semitone);
+        const auto marked = std::find_if (Tuning::markedIntervals.begin(), Tuning::markedIntervals.end(),
+                                          [semitone] (const Tuning::Interval& interval) { return interval.semitones == std::abs (semitone); });
+
+        if (semitone == 0)
+        {
+            g.setColour (setWhole == 0 ? colour : ::Look::text.withAlpha (0.8f));
+            g.fillRect (juce::Rectangle<float> (1.5f, 8.0f).withPosition (x - 0.75f, ticksTop));
+        }
+        else if (marked == Tuning::markedIntervals.end())
+        {
+            g.setColour (::Look::outline.brighter (0.45f));
+            g.fillRect (juce::Rectangle<float> (1.0f, 3.0f).withPosition (x - 0.5f, ticksTop));
+        }
+        else
+        {
+            g.setColour (setWhole == semitone ? colour : ::Look::dimText);
+            g.fillRect (juce::Rectangle<float> (1.0f, 5.0f).withPosition (x - 0.5f, ticksTop));
+
+            if (numberedAll || marked->number == 5 || marked->number == 8 || marked->number == 12 || marked->number == 15)
+                g.drawText (juce::String (marked->number), juce::Rectangle<float> (20.0f, 10.0f).withCentre ({ x, ticksTop + 10.0f }),
+                            juce::Justification::centred);
+        }
+    }
+}
+
+void TuneControl::paintOverChildren (juce::Graphics& g)
+{
+    // What moves the tune: a line in its colour from where it's set to where it's been moved to, kept to the part shown.
+    if (! shownMovers.any())
+        return;
+
+    const auto ringColour = ::Look::sourceColour (shownMovers.leadingSource());
+    const auto y = (float) slider->getBounds().getCentreY() + 7.0f;
+    const auto from = xOf (tune), to = xOf (shownMoved);
+
+    g.setColour (ringColour.withAlpha (0.8f));
+    g.fillRoundedRectangle (juce::jmin (from, to), y - 1.0f, std::abs (to - from), 2.0f, 1.0f);
+    g.setColour (ringColour.withAlpha (0.3f));
+    g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ to, y }));
+    g.setColour (ringColour);
+    g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ to, y }));
+}
+
+void TuneControl::resized()
+{
+    auto area = getLocalBounds();
+
+    // The caption, with the zoom at the right; then the slider; then its scale.
+    auto top = area.removeFromTop (20);
+    zoomSlider.setBounds (top.removeFromRight (juce::jmin (110, top.getWidth() / 4)).reduced (0, 2));
+    zoomCaptionArea = top.removeFromRight (84);
+    top.removeFromRight (6);
+    captionArea = top;
+
+    area.removeFromTop (2);
+    slider->setBounds (area.removeFromTop (20));
+    tickArea = area.removeFromTop (16).withX (slider->getX()).withWidth (slider->getWidth());
+    moveWindow();
+}
+
 OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     : processor (p),
       volume (p.parameters, ParamIDs::volume, "Volume", Look::text)
@@ -433,6 +757,7 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
         addAndMakeVisible (ons.add (new Switch (p.parameters, ParamIDs::oscOn (osc), "On", colour)));
         addAndMakeVisible (levels.add (new Dial (p.parameters, ParamIDs::level (osc), "Osc " + juce::String (osc + 1) + " Level", colour)));
         addAndMakeVisible (granularities.add (new GranularitySlider (p, osc)));
+        addAndMakeVisible (tunes.add (new TuneControl (p, osc)));
         levels.getLast()->setModulation (p, Modulation::levelTarget (osc));
     }
     addAndMakeVisible (volume);
@@ -584,6 +909,7 @@ void OscillatorsPage::timerCallback()
         grids[osc]->setAlpha (alpha);
         levels[osc]->setAlpha (alpha);
         granularities[osc]->setAlpha (alpha);
+        tunes[osc]->setAlpha (alpha);
     }
 }
 
@@ -625,9 +951,12 @@ void OscillatorsPage::resized()
         juce::Rectangle<int> cell (area.getX() + (osc % 2) * (cellWidth + gap), area.getY() + (osc / 2) * (cellHeight + gap),
                                    cellWidth, cellHeight);
 
-        // Its tables on the left; on the right, whether it's on, its level, then its granularity.
+        // Its tables on the left, with its tune under them; on the right, whether it's on, its level, then its
+        // granularity.
         auto column = cell.removeFromRight (150);
         cell.removeFromRight (12);
+        tunes[osc]->setBounds (cell.removeFromBottom (TuneControl::preferredHeight));
+        cell.removeFromBottom (6);
         grids[osc]->setBounds (cell);
 
         ons[osc]->setBounds (column.removeFromTop (26).withSizeKeepingCentre (70, 22));

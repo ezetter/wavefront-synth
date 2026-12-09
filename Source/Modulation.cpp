@@ -15,6 +15,7 @@ namespace
         { "position1", "Osc 1 Position" }, { "position2", "Osc 2 Position" },
         { "position3", "Osc 3 Position" }, { "position4", "Osc 4 Position" },
         { "level1", "Osc 1 Level" }, { "level2", "Osc 2 Level" }, { "level3", "Osc 3 Level" }, { "level4", "Osc 4 Level" },
+        { "tune1", "Osc 1 Tune" }, { "tune2", "Osc 2 Tune" }, { "tune3", "Osc 3 Tune" }, { "tune4", "Osc 4 Tune" },
         { "volume", "Volume" },
         { "filter1Cutoff", "Filter 1 Cutoff" }, { "filter1Resonance", "Filter 1 Resonance" }, { "filter1Width", "Filter 1 Width" },
         { "filter1Q", "Filter 1 Q" }, { "filter1Depth", "Filter 1 Depth" },

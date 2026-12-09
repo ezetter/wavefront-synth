@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "SampleLoader.h"
 #include "TableDrawer.h"
+#include "Tuning.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -80,8 +81,62 @@ private:
     const int osc;
 };
 
-/** The Oscillators screen: the four oscillators in a grid, each with its table, whether it's on, its level and its
-    granularity, the volume at the right, and Randomize at the bottom left, which gives every oscillator a table chosen at random. An oscillator that's off shows faintly. Drawing a new table opens the
+/** An oscillator's tune, as EZ Synth has it: a slider from two octaves below the note to two octaves above, with a
+    tick at each semitone and the intervals from the 2nd to the 15th, two octaves, marked and numbered either way.
+    Dragging it snaps to whole semitones (unless Option is held), and on one it names the interval, such as
+    "+7 st · perfect 5th". Double-click it to put it back in tune.
+
+    The Zoom slider beside its caption shows less of the scale, down to a semitone either side, so small tunings are
+    easy to set: zoomed in, it shows the part around the whole semitone nearest the tune, which stays put while the
+    tune's dragged, and follows the tune when it's set from elsewhere, such as by a preset. Each oscillator's zoom is
+    its own, saved with the sound, and sets how far modulation moves the tune: at its full range, across as much of
+    the scale as is shown.
+
+    Right-clicking (or Control-clicking) the tune chooses an LFO, envelope, velocity or MIDI controller to move it, as
+    for a dial. While one does, a line in its colour runs along the track from where the tune's set to where it's
+    been moved to, the figure follows it, and what moves it is named beside the figure. */
+class TuneControl final : public juce::Component, private juce::Timer
+{
+public:
+    TuneControl (WavefrontsProcessor&, int osc);
+    ~TuneControl() override;
+
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+
+    static constexpr int preferredHeight = 58;
+
+private:
+    class Look;
+    class TuneSlider;
+
+    void showTune (float semitones);
+    void moveWindow();
+    double getSnapDistance() const;
+    float xOf (float semitones) const;
+    void timerCallback() override;
+
+    WavefrontsProcessor& processor;
+    const int osc;
+    const juce::Colour colour;
+    std::unique_ptr<Look> look;
+    std::unique_ptr<TuneSlider> slider;
+    juce::Slider zoomSlider;
+    juce::ParameterAttachment attachment;
+    juce::AudioProcessorValueTreeState::SliderAttachment zoomAttachment;
+    Tuning::Window window;
+    float tune = 0.0f;
+    bool dragging = false;
+
+    Modulation::Movers shownMovers;
+    float shownMoved = 0.0f;        // the tune, as it's been moved to, in semitones, as last drawn
+
+    juce::Rectangle<int> captionArea, zoomCaptionArea, tickArea;
+};
+
+/** The Oscillators screen: the four oscillators in a grid, each with its table, its tune under the tables, whether
+    it's on, its level and its granularity, the volume at the right, and Randomize at the bottom left, which gives every oscillator a table chosen at random. An oscillator that's off shows faintly. Drawing a new table opens the
     drawer over all of it, and making one from a sample the sample loader. */
 class OscillatorsPage final : public juce::Component, private juce::Timer
 {
@@ -100,6 +155,7 @@ private:
     juce::OwnedArray<Switch> ons;
     juce::OwnedArray<Dial> levels;
     juce::OwnedArray<GranularitySlider> granularities;
+    juce::OwnedArray<TuneControl> tunes;
     Dial volume;
     juce::TextButton randomizeButton { "Randomize" };
     TableDrawer drawer;

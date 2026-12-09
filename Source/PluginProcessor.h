@@ -30,6 +30,8 @@ namespace ParamIDs
     inline juce::String level (int osc)         { return "level" + juce::String (osc + 1); }
     inline juce::String granularity (int osc)   { return "granularity" + juce::String (osc + 1); }
     inline juce::String oscOn (int osc)         { return "osc" + juce::String (osc + 1) + "On"; }
+    inline juce::String tune (int osc)          { return "tune" + juce::String (osc + 1); }
+    inline juce::String tuneZoom (int osc)      { return "tuneZoom" + juce::String (osc + 1); }
 
     /** A filter's parameters, numbered from 0: what's "On", "Type", "Cutoff", "Resonance", "Width", "Q", "Depth",
         and "Osc1" to "Osc4" (whether each oscillator goes through it; see filterSend()). */
@@ -101,6 +103,7 @@ struct BlockControls
         int envelope = -1;
         bool byVelocity = false;
         float envelopeScale = 0.0f, velocityScale = 0.0f;
+        float offsetScale = 1.0f;       // how much of what moves it counts: less for a tune zoomed in
     };
 
     std::array<VoiceTarget, Modulation::numVoiceTargets> targets;
@@ -294,7 +297,7 @@ private:
 
     juce::Synthesiser synth;
     BlockControls controls;
-    std::array<juce::SmoothedValue<float>, numOscillators> positions, levels;
+    std::array<juce::SmoothedValue<float>, numOscillators> positions, levels, tunes;     // tunes along their travel, 0 to 1
     juce::SmoothedValue<float> volume;
 
     // The effects, a chain for each oscillator, and the buffer the voices play into for them: each oscillator in
@@ -315,6 +318,9 @@ private:
     /** A target's value for the block just begun, in its own range: where it's set, moved by its LFO or envelope as
         it is at the end of the block. */
     float valueOf (int target) const;
+
+    /** How much of what moves a target counts: all of it, but for a tune, less the further its slider's zoomed in. */
+    float offsetScaleOf (int target) const;
     std::array<juce::RangedAudioParameter*, Modulation::numTargets> targetParameters {};
     std::array<std::atomic<float>*, Modulation::numTargets> targetValues {};
     std::atomic<float> outputLevel { 0.0f };
@@ -338,6 +344,7 @@ private:
     struct OscillatorParams
     {
         std::atomic<float>* shape = nullptr, * position = nullptr, * level = nullptr, * granularity = nullptr, * on = nullptr;
+        std::atomic<float>* tune = nullptr, * tuneZoom = nullptr;
     };
 
     std::array<OscillatorParams, numOscillators> oscParams {};

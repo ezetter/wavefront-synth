@@ -56,6 +56,7 @@ target_sources(Wavefronts
         Source/PresetSearch.cpp
         Source/Reverb.cpp
         Source/Modulation.cpp
+        Source/Tuning.cpp
         Source/ModulationEditor.cpp
         Source/ModulationPage.cpp
         Source/TableDrawer.cpp)

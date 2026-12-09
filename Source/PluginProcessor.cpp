@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "Tuning.h"
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
 #include "Wavetables.h"
@@ -72,7 +73,10 @@ namespace
         {
             noteNumber = note;
             gain = velocity;
-            phase = 0.0;
+            phases.fill (0.0);
+
+            // In tune with itself to start with; its tunes, as they're set, follow at its first sample.
+            shownTunes.fill (Tuning::toPosition (0.0f));
             setBend (pitchWheel);
             envelope.setSampleRate (getSampleRate());
             envelope.reset();
@@ -141,7 +145,7 @@ namespace
                         offset += control.envelopeScale * envelopes[(size_t) control.envelope].level;
                     if (control.byVelocity)
                         offset += control.velocityScale * (gain - 1.0f);     // none for the hardest notes
-                    return Modulation::applyOffset (target, control.setTo[(size_t) i], offset);
+                    return Modulation::applyOffset (target, control.setTo[(size_t) i], offset * control.offsetScale);
                 };
 
                 const auto volume = valueOf (Modulation::volume);
@@ -187,9 +191,17 @@ namespace
                     onGain = controls.on[(size_t) osc] ? juce::jmin (1.0f, onGain + onStep) : juce::jmax (0.0f, onGain - onStep);
                     sounding[(size_t) osc] = onGain > 0.0f;
 
-                    if (sounding[(size_t) osc])
-                        raw[(size_t) osc] = read (*controls.tables[(size_t) osc],
-                                                  Granularity::snap (valueOf (Modulation::positionTarget (osc)), controls.granularity[(size_t) osc]));
+                    if (! sounding[(size_t) osc])
+                        continue;
+
+                    // Each oscillator plays at its own pitch, the note's tuned by its tune, as that's moved.
+                    const auto tune = valueOf (Modulation::tuneTarget (osc));
+                    if (! juce::exactlyEqual (tune, shownTunes[(size_t) osc]))
+                        retune (osc, tune);
+
+                    raw[(size_t) osc] = read (*controls.tables[(size_t) osc],
+                                              Granularity::snap (valueOf (Modulation::positionTarget (osc)), controls.granularity[(size_t) osc]),
+                                              phases[(size_t) osc], levels[(size_t) osc]);
                 }
 
                 for (size_t f = 0; f < filters.size(); ++f)
@@ -218,9 +230,12 @@ namespace
                     channels[osc * 2 + 1][i] += out;
                 }
 
-                phase += increment;
-                if (phase >= 1.0)
-                    phase -= 1.0;
+                for (size_t osc = 0; osc < phases.size(); ++osc)
+                {
+                    phases[osc] += increments[osc];
+                    if (phases[osc] >= 1.0)
+                        phases[osc] -= std::floor (phases[osc]);
+                }
 
                 if (releasing && std::all_of (fades.begin(), fades.end(), [] (float fade) { return fade < 0.0003f; }))
                 {
@@ -235,13 +250,23 @@ namespace
         void setBend (int pitchWheel)
         {
             const auto semitones = (pitchWheel - 8192) / 8192.0 * 2.0;
-            const auto frequency = 440.0 * std::pow (2.0, (noteNumber - 69 + semitones) / 12.0);
-            increment = frequency / getSampleRate();
-            level = Wavetables::levelFor (frequency, getSampleRate());
+            noteFrequency = 440.0 * std::pow (2.0, (noteNumber - 69 + semitones) / 12.0);
+
+            for (int osc = 0; osc < numOscillators; ++osc)
+                retune (osc, shownTunes[(size_t) osc]);
+        }
+
+        /** Sets an oscillator's pitch: the note's, tuned by its tune, as a place along the tune's travel. */
+        void retune (int osc, float tune)
+        {
+            shownTunes[(size_t) osc] = tune;
+            const auto frequency = noteFrequency * Tuning::toRatio (Tuning::fromPosition (tune));
+            increments[(size_t) osc] = frequency / getSampleRate();
+            levels[(size_t) osc] = Wavetables::levelFor (frequency, getSampleRate());
         }
 
         // Linear between samples, and between the two frames either side of the position.
-        float read (const Wavetables::Table& table, float position) const noexcept
+        float read (const Wavetables::Table& table, float position, double phase, int level) const noexcept
         {
             const auto framePosition = juce::jlimit (0.0f, 1.0f, position) * (Wavetables::numFrames - 1);
             const auto frame = juce::jmin ((int) framePosition, Wavetables::numFrames - 2);
@@ -274,9 +299,14 @@ namespace
         std::array<float, numOscillators> fades { 1.0f, 1.0f, 1.0f, 1.0f };
         std::array<float, numOscillators> onGains {};     // each oscillator fading in or out as it's switched on or off
         int noteNumber = 60;
-        int level = 0;
         float gain = 0.0f;
-        double phase = 0.0, increment = 0.0;     // through one cycle, 0 to 1
+        double noteFrequency = 440.0;
+
+        // Each oscillator's place through its cycle, from 0 to 1, how far that moves each sample, the level of its
+        // table it reads for its pitch, and its tune as a place along the tune's travel, as last worked out.
+        std::array<double, numOscillators> phases {}, increments {};
+        std::array<int, numOscillators> levels {};
+        std::array<float, numOscillators> shownTunes { 0.5f, 0.5f, 0.5f, 0.5f };
     };
 }
 
@@ -297,7 +327,9 @@ WavefrontsProcessor::WavefrontsProcessor()
                                     parameters.getRawParameterValue (ParamIDs::position (osc)),
                                     parameters.getRawParameterValue (ParamIDs::level (osc)),
                                     parameters.getRawParameterValue (ParamIDs::granularity (osc)),
-                                    parameters.getRawParameterValue (ParamIDs::oscOn (osc)) };
+                                    parameters.getRawParameterValue (ParamIDs::oscOn (osc)),
+                                    parameters.getRawParameterValue (ParamIDs::tune (osc)),
+                                    parameters.getRawParameterValue (ParamIDs::tuneZoom (osc)) };
 
     volumeParam = parameters.getRawParameterValue (ParamIDs::volume);
 
@@ -383,6 +415,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level (osc), 1 }, name + " Level",
                                                            NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::oscOn (osc), 1 }, name + " On", osc < 2));
+
+        // Its tune, from two octaves down to two octaves up, in tune to start with, and how far its slider's zoomed
+        // in, as EZ Synth has them.
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::tune (osc), 1 }, name + " Tune",
+                                                           NormalisableRange<float> (Tuning::lowest, Tuning::highest), 0.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float semitones, int) { return Tuning::toText (semitones); })
+                                                               .withValueFromStringFunction (Tuning::fromText)));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::tuneZoom (osc), 1 }, name + " Tune Zoom",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float zoom, int) { return Tuning::reachToText (Tuning::zoomToReach (zoom)); })));
     }
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::volume, 1 }, "Volume", NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
@@ -545,8 +589,10 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         auto& params = oscParams[(size_t) osc];
         positions[(size_t) osc].reset (sampleRate, 0.03);
         levels[(size_t) osc].reset (sampleRate, 0.03);
+        tunes[(size_t) osc].reset (sampleRate, 0.03);
         positions[(size_t) osc].setCurrentAndTargetValue (params.position->load());
         levels[(size_t) osc].setCurrentAndTargetValue (params.level->load());
+        tunes[(size_t) osc].setCurrentAndTargetValue (Tuning::toPosition (params.tune->load()));
     }
 
     volume.reset (sampleRate, 0.03);
@@ -631,6 +677,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         controls.on[(size_t) osc] = params.on->load() >= 0.5f;
         positions[(size_t) osc].setTargetValue (params.position->load());
         levels[(size_t) osc].setTargetValue (params.level->load());
+        tunes[(size_t) osc].setTargetValue (Tuning::toPosition (params.tune->load()));
     }
 
     for (int f = 0; f < numFilters; ++f)
@@ -654,6 +701,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     {
         setValues[(size_t) positionTarget (osc)] = &positions[(size_t) osc];
         setValues[(size_t) levelTarget (osc)] = &levels[(size_t) osc];
+        setValues[(size_t) tuneTarget (osc)] = &tunes[(size_t) osc];
     }
     setValues[(size_t) Modulation::volume] = &volume;
 
@@ -664,6 +712,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         control.envelopeScale = modulation.getEnvelopeScale (t);
         control.byVelocity = modulation.isMovedByVelocity (t);
         control.velocityScale = modulation.getVelocityScale (t);
+        control.offsetScale = offsetScaleOf (t);
         const auto shared = modulation.isMoved (t);
         const auto place = isFilterTarget (t) ? targetParameters[(size_t) t]->convertTo0to1 (targetValues[(size_t) t]->load()) : 0.0f;
 
@@ -752,7 +801,17 @@ float WavefrontsProcessor::valueOf (int target) const
 
     // Moved along the control's travel, as its dial turns, so a rate or a time moves evenly through its range.
     const auto* parameter = targetParameters[(size_t) target];
-    return parameter->convertFrom0to1 (Modulation::applyOffset (target, parameter->convertTo0to1 (value), modulation.getOffsetAtEnd (target)));
+    return parameter->convertFrom0to1 (Modulation::applyOffset (target, parameter->convertTo0to1 (value),
+                                                                modulation.getOffsetAtEnd (target) * offsetScaleOf (target)));
+}
+
+float WavefrontsProcessor::offsetScaleOf (int target) const
+{
+    if (! Modulation::isTune (target))
+        return 1.0f;
+
+    const auto osc = target - Modulation::tune1;
+    return Tuning::getModulationScale (Tuning::zoomToReach (oscParams[(size_t) osc].tuneZoom->load()));
 }
 
 FilterStage::Settings WavefrontsProcessor::getShownFilter (int f) const
@@ -785,7 +844,7 @@ float WavefrontsProcessor::getMovedPosition (int target) const
     if (! modulation.isModulated (target))
         return position;
 
-    return Modulation::applyOffset (target, position, modulation.getOffsetAtEnd (target));
+    return Modulation::applyOffset (target, position, modulation.getOffsetAtEnd (target) * offsetScaleOf (target));
 }
 
 float WavefrontsProcessor::getDelayTime() const

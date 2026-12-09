@@ -1,6 +1,7 @@
 // Checks the wavetables and the synth's output without opening a window. Run it after building:
 //     build/WavefrontsTests
 
+#include "../Source/Tuning.h"
 #include "../Source/FactoryPresets.h"
 #include "../Source/Favorites.h"
 #include "../Source/FiltersPage.h"
@@ -1362,6 +1363,87 @@ namespace
 
 /** An LFO synced to the tempo runs its cycles a beat at the host's tempo, or at 120 BPM with no host tempo, as in the
     standalone app, and carries on from where it is as the tempo changes. */
+/** An oscillator tuned plays that many semitones from the note, alone among the oscillators, and its zoom sets how far
+    what moves its tune moves it: at its full range, across the part of the scale shown. */
+static void checkTuning()
+{
+    using namespace Modulation;
+
+    // How many times a second oscillator 1 alone, a sine, crosses upwards through 0, playing A3 (220 Hz).
+    const auto pitchOf = [] (float tune1, float tune2)
+    {
+        const auto sine = Wavetables::indexOf (juce::CharPointer_UTF8 ("Sine \u2192 Saw"));
+        Wavetables::get (sine);
+
+        WavefrontsProcessor processor;
+        processor.setParameterValue (ParamIDs::shape1, (float) sine);
+        processor.setParameterValue (ParamIDs::position1, 0.0f);
+        processor.setParameterValue (ParamIDs::oscOn (1), 0.0f);
+        processor.setParameterValue (ParamIDs::tune (0), tune1);
+        processor.setParameterValue (ParamIDs::tune (1), tune2);
+        processor.prepareToPlay (48000.0, 512);
+
+        juce::MidiBuffer on;
+        on.addEvent (juce::MidiMessage::noteOn (1, 57, 1.0f), 0);
+        juce::AudioBuffer<float> buffer (2, 512);
+        processor.processBlock (buffer, on);
+
+        auto crossings = 0;
+        auto last = buffer.getSample (0, 511);
+
+        for (int block = 0; block < 375; ++block)       // 4 seconds
+        {
+            juce::MidiBuffer none;
+            processor.processBlock (buffer, none);
+
+            for (int i = 0; i < 512; ++i)
+            {
+                const auto sample = buffer.getSample (0, i);
+                if (last < 0.0f && sample >= 0.0f)
+                    ++crossings;
+                last = sample;
+            }
+        }
+
+        return crossings / 4.0;
+    };
+
+    const auto inTune = pitchOf (0.0f, 0.0f);
+    check (std::abs (inTune - 220.0) < 1.0, "A3 in tune played at " + juce::String (inTune) + " Hz");
+    const auto octaveUp = pitchOf (12.0f, 0.0f);
+    check (std::abs (octaveUp - 440.0) < 1.0, "an octave up played at " + juce::String (octaveUp) + " Hz");
+    const auto fifthDown = pitchOf (-7.0f, 0.0f);
+    check (std::abs (fifthDown - 220.0 * std::pow (2.0, -7.0 / 12.0)) < 1.0, "a 5th down played at " + juce::String (fifthDown) + " Hz");
+    const auto otherTuned = pitchOf (0.0f, 12.0f);
+    check (std::abs (otherTuned - 220.0) < 1.0, "tuning oscillator 2 retuned oscillator 1, to " + juce::String (otherTuned) + " Hz");
+
+    // An LFO at 100% swings the tune two octaves either side zoomed right out, and a semitone either side zoomed right in.
+    for (const auto [zoom, reach] : { std::pair (0.0f, 24.0f), std::pair (1.0f, 1.0f) })
+    {
+        WavefrontsProcessor processor;
+        processor.setParameterValue (Engine::lfoShapeID (0), 4.0f);         // a square, at its extremes
+        processor.setParameterValue (Engine::lfoRateID (0), 0.5f);
+        processor.setParameterValue (ParamIDs::tuneZoom (0), zoom);
+        processor.prepareToPlay (48000.0, 512);
+        processor.modulation.setAssignment (tuneTarget (0), { 0, 1.0f, 0.0f, false });
+
+        auto furthest = 0.0f;
+        run (processor, 200, {}, [&]
+        {
+            furthest = juce::jmax (furthest, std::abs (Tuning::fromPosition (processor.getMovedPosition (tuneTarget (0)))));
+        });
+
+        check (std::abs (furthest - reach) < 0.01f, "an LFO at 100%, zoomed to reach " + juce::String (reach) + " st, moved the tune "
+                                                    + juce::String (furthest) + " st");
+    }
+
+    // The names and figures, as EZ Synth has them.
+    check (Tuning::toText (7.0f) == "+7 st" && Tuning::getIntervalName (-7) == "perfect 5th below"
+               && Tuning::reachToText (Tuning::zoomToReach (1.0f)) == juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) + "1 st"
+               && std::abs (Tuning::fromText (Tuning::toText (-0.15f)) + 0.15f) < 1.0e-6f,
+           "the tune's figures aren't EZ Synth's");
+}
+
 static void checkTempoSync()
 {
     using namespace Modulation;
@@ -1498,6 +1580,7 @@ int main()
     checkGranularity();
     checkModulation();
     checkTempoSync();
+    checkTuning();
     checkTables();
     checkCustom (customFile.getFile());
     checkPointLines();

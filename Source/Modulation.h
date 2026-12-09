@@ -74,7 +74,7 @@ namespace Modulation
     /** The controls they can move. */
     enum Target
     {
-        position1, position2, position3, position4, level1, level2, level3, level4, volume,
+        position1, position2, position3, position4, level1, level2, level3, level4, tune1, tune2, tune3, tune4, volume,
         filter1Cutoff, filter1Resonance, filter1Width, filter1Q, filter1Depth,
         filter2Cutoff, filter2Resonance, filter2Width, filter2Q, filter2Depth,
         filter3Cutoff, filter3Resonance, filter3Width, filter3Q, filter3Depth,
@@ -89,6 +89,8 @@ namespace Modulation
     /** Each oscillator's (numbered from 0) position, level and mix of each effect, as targets. */
     constexpr int positionTarget (int osc) noexcept         { return position1 + osc; }
     constexpr int levelTarget (int osc) noexcept            { return level1 + osc; }
+    constexpr int tuneTarget (int osc) noexcept             { return tune1 + osc; }
+    constexpr bool isTune (int target) noexcept             { return target >= tune1 && target <= tune4; }
     constexpr int chorusMixTarget (int osc) noexcept        { return chorusMix1 + osc; }
     constexpr int delayMixTarget (int osc) noexcept         { return delayMix1 + osc; }
     constexpr int reverbMixTarget (int osc) noexcept        { return reverbMix1 + osc; }
@@ -159,7 +161,9 @@ namespace Modulation
     constexpr bool isFilterTarget (int target) noexcept             { return target >= filter1Cutoff && target <= filter5Depth; }
 
     /** The targets each note has its own of, which a note's own envelopes move: the positions, the levels, the
-        volume and the filters' controls, the first thirty targets. */
+        tunes, the volume and the filters' controls, the first thirty-four targets. A tune's moved less as its slider's
+        zoomed in (see Tuning::getModulationScale), so at their full range LFOs and the rest move it across the part
+        of the scale shown. */
     inline constexpr int numVoiceTargets = filter5Depth + 1;
     constexpr bool isVoiceTarget (int target) noexcept      { return target >= 0 && target < numVoiceTargets; }
 
