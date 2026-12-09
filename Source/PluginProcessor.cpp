@@ -148,8 +148,10 @@ namespace
                     return Modulation::applyOffset (target, control.setTo[(size_t) i], offset * control.offsetScale);
                 };
 
+                // How hard the note's played changes nothing by itself: only velocity given something to move, such
+                // as a level or the volume, makes softer notes quieter.
                 const auto volume = valueOf (Modulation::volume);
-                const auto loudness = volume * volume * headroom * gain;
+                const auto loudness = volume * volume * headroom;
 
                 if (releasing)
                 {

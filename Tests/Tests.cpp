@@ -817,6 +817,31 @@ namespace
             check (peakAt (1.0f) > 0.01f, "the hardest note was silenced");
         }
 
+        // Velocity given nothing to move leaves every note as loud as the hardest: soft and hard notes peak alike.
+        {
+            const auto peakAt = [] (float velocity)
+            {
+                WavefrontsProcessor processor;
+                processor.prepareToPlay (48000.0, 512);
+
+                juce::MidiBuffer on;
+                on.addEvent (juce::MidiMessage::noteOn (1, 60, velocity), 0);
+                float peak = 0.0f;
+                juce::AudioBuffer<float> buffer (2, 512);
+                for (int block = 0; block < 20; ++block)
+                {
+                    processor.processBlock (buffer, on);
+                    on.clear();
+                    peak = juce::jmax (peak, buffer.getMagnitude (0, 512));
+                }
+                return peak;
+            };
+
+            const auto soft = peakAt (0.2f), hard = peakAt (1.0f);
+            check (hard > 0.01f && std::abs (soft - hard) < hard * 1.0e-4f,
+                   "velocity moving nothing still changed the loudness: soft " + juce::String (soft) + ", hard " + juce::String (hard));
+        }
+
         // Velocity on a shared control follows the newest note's.
         {
             WavefrontsProcessor processor;
