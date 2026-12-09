@@ -276,11 +276,14 @@ void ShapeGrid::timerCallback()
 
     const auto movers = processor.modulation.getMovers (positionTarget());
     const auto pointer = processor.modulation.getPointerAssignment (osc);
+    const auto replaying = processor.parameters.getRawParameterValue (ParamIDs::replay (osc))->load() >= 0.5f
+                               && Wavetables::replayOf (selected) != nullptr;
 
-    if (movers != shownMovers || pointer != shownPointer)
+    if (movers != shownMovers || pointer != shownPointer || replaying != shownReplaying)
     {
         shownMovers = movers;
         shownPointer = pointer;
+        shownReplaying = replaying;
         repaint();
 
         if (juce::isPositiveAndBelow (selected, tiles.size()))
@@ -325,15 +328,19 @@ void ShapeGrid::paint (juce::Graphics& g)
     g.setColour (Look::oscColour (osc, 0.5f));
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     g.drawText ("OSC " + juce::String (osc + 1), header.removeFromLeft (70), juce::Justification::centredLeft);
-    // What moves its position: the pointer, as it's set for it, and anything else.
+    // What moves its position: the pointer, as it's set for it, and anything else. Replaying its table, it goes
+    // through it as the sample did, and only what's added to that moves it: the pad sets where it would be, which
+    // the replay takes the place of.
     juce::StringArray movedBy;
-    if (shownPointer.on)
+    if (shownPointer.on && ! shownReplaying)
         movedBy.add (juce::String (Modulation::movesUpAndDown (osc) ? "up/down" : "left/right") + " on the pad");
     if (shownMovers.any())
         movedBy.add (shownMovers.getShortName());
 
     auto text = Wavetables::nameOf (selected);
-    if (! movedBy.isEmpty())
+    if (shownReplaying)
+        text << "  -  replays its sample" << (movedBy.isEmpty() ? "" : ", moved by " + movedBy.joinIntoString (" and "));
+    else if (! movedBy.isEmpty())
         text << "  -  moved by " << movedBy.joinIntoString (" and ");
     text << ";  right-click a table to choose what moves it";
 
@@ -746,9 +753,196 @@ void TuneControl::resized()
     moveWindow();
 }
 
+//==============================================================================
+namespace
+{
+    /** What each way of replaying does, under the buttons that choose it. */
+    const char* describeMode (int mode)
+    {
+        switch (mode)
+        {
+            case Replaying::oneShot:        return "Plays right through the sample, however short the key's press: for drums and other hits.";
+            case Replaying::loop:           return "At the sample's end it starts again from the beginning, for as long as the key's held.";
+            case Replaying::backAndForth:   return "At the sample's end it turns and plays backwards, then forwards again, while the key's held.";
+            default:                        return "Plays through the sample and stops. Let go of the key sooner, and it fades out.";
+        }
+    }
+}
+
+ReplayPanel::ReplayPanel (WavefrontsProcessor& p, int oscIndex)
+    : osc (oscIndex),
+      colour (Look::oscColour (oscIndex, 0.5f)),
+      on (p.parameters, ParamIDs::replay (oscIndex), "Replay the sample", colour),
+      speed (p.parameters, ParamIDs::replaySpeed (oscIndex), "Speed", colour),
+      pitch (p.parameters, ParamIDs::replayPitch (oscIndex), "Pitch motion", colour),
+      noise (p.parameters, ParamIDs::replayNoise (oscIndex), "Noise", colour),
+      modeAttachment (*p.parameters.getParameter (ParamIDs::replayMode (oscIndex)), [this] (float value) { showMode (juce::roundToInt (value)); }),
+      onAttachment (*p.parameters.getParameter (ParamIDs::replay (oscIndex)), [this] (float value) { showOn (value >= 0.5f); })
+{
+    addAndMakeVisible (on);
+
+    const auto names = Replaying::modeNames();
+
+    for (int mode = 0; mode < names.size(); ++mode)
+    {
+        auto* button = modes.add (new juce::TextButton (names[mode]));
+        button->setRadioGroupId (1);
+        button->setClickingTogglesState (true);
+        button->setWantsKeyboardFocus (false);
+        button->setConnectedEdges ((mode > 0 ? juce::Button::ConnectedOnLeft : 0) | (mode + 1 < names.size() ? juce::Button::ConnectedOnRight : 0));
+        button->setColour (juce::TextButton::buttonColourId, Look::panel);
+        button->setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.35f));
+        button->setColour (juce::TextButton::textColourOnId, Look::text.brighter (0.5f));
+        button->setColour (juce::TextButton::textColourOffId, Look::dimText);
+        button->onClick = [this, mode]
+        {
+            if (modes[mode]->getToggleState())
+                modeAttachment.setValueAsCompleteGesture ((float) mode);
+        };
+        addAndMakeVisible (button);
+    }
+
+    for (auto* dial : { &speed, &pitch, &noise })
+        addAndMakeVisible (*dial);
+
+    modeAttachment.sendInitialUpdate();
+    onAttachment.sendInitialUpdate();
+    setSize (336, 330);
+}
+
+void ReplayPanel::showMode (int mode)
+{
+    shownMode = juce::jlimit (0, modes.size() - 1, mode);
+
+    for (int m = 0; m < modes.size(); ++m)
+        modes[m]->setToggleState (m == shownMode, juce::dontSendNotification);
+
+    repaint();
+}
+
+void ReplayPanel::showOn (bool isOn)
+{
+    // Only a replay has a way of ending, a speed and the rest.
+    shownOn = isOn;
+
+    for (auto* button : modes)
+        button->setEnabled (isOn);
+
+    for (auto* dial : { &speed, &pitch, &noise })
+    {
+        dial->setEnabled (isOn);
+        dial->setAlpha (isOn ? 1.0f : 0.4f);
+    }
+
+    repaint();
+}
+
+void ReplayPanel::paint (juce::Graphics& g)
+{
+    g.setColour (colour);
+    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.drawText ("Osc " + juce::String (osc + 1) + " replay", titleArea, juce::Justification::centredLeft);
+
+    g.setColour (Look::text.withAlpha (shownOn ? 0.75f : 0.35f));
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawFittedText (describeMode (shownMode), modeArea, juce::Justification::topLeft, 2, 0.9f);
+
+    g.setColour (Look::text.withAlpha (0.75f));
+    g.drawFittedText (shownOn ? "Each note goes through the table as the sample did, at its loudness and following its pitch. "
+                                "Anything set to move the oscillator's position moves it from there."
+                              : "Off, the table plays like any other: wherever its position's set, for as long as the key's held.",
+                      noteArea, juce::Justification::topLeft, 3, 0.9f);
+}
+
+void ReplayPanel::resized()
+{
+    auto area = getLocalBounds().reduced (14, 12);
+    titleArea = area.removeFromTop (24);
+    area.removeFromTop (8);
+    on.setBounds (area.removeFromTop (24).removeFromLeft (220));
+    area.removeFromTop (10);
+
+    // The ways of ending, each as wide as its name needs.
+    auto row = area.removeFromTop (26);
+    const std::array<int, 4> shares { 5, 6, 4, 9 };
+    auto left = row.getX();
+
+    for (int m = 0; m < modes.size(); ++m)
+    {
+        auto total = 0, upTo = 0;
+        for (int i = 0; i < modes.size(); ++i)
+        {
+            total += shares[(size_t) i];
+            if (i <= m)
+                upTo += shares[(size_t) i];
+        }
+
+        const auto right = row.getX() + row.getWidth() * upTo / total;
+        modes[m]->setBounds (left, row.getY(), right - left, row.getHeight());
+        left = right;
+    }
+
+    area.removeFromTop (6);
+    modeArea = area.removeFromTop (30);
+    area.removeFromTop (8);
+
+    auto dials = area.removeFromTop (Dial::preferredHeight);
+    const auto each = dials.getWidth() / 3;
+    for (auto* dial : { &speed, &pitch, &noise })
+        dial->setBounds (dials.removeFromLeft (each).withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
+
+    area.removeFromTop (8);
+    noteArea = area;
+}
+
+ReplayButton::ReplayButton (WavefrontsProcessor& p, int oscIndex) : Button ("Replay"), processor (p), osc (oscIndex)
+{
+    setWantsKeyboardFocus (false);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip ("How this oscillator plays the sample its table was made from");
+    onClick = [this]
+    {
+        auto* top = getTopLevelComponent();
+        juce::CallOutBox::launchAsynchronously (std::make_unique<ReplayPanel> (processor, osc), top->getLocalArea (this, getLocalBounds()), top);
+    };
+
+    refresh();
+}
+
+void ReplayButton::refresh()
+{
+    const auto isOn = processor.parameters.getRawParameterValue (ParamIDs::replay (osc))->load() >= 0.5f;
+    const auto mode = juce::roundToInt (processor.parameters.getRawParameterValue (ParamIDs::replayMode (osc))->load());
+
+    if (isOn != shownOn || mode != shownMode)
+    {
+        shownOn = isOn;
+        shownMode = mode;
+        repaint();
+    }
+}
+
+void ReplayButton::paintButton (juce::Graphics& g, bool isOver, bool)
+{
+    const auto colour = Look::oscColour (osc, 0.5f);
+    const auto bounds = getLocalBounds().toFloat().reduced (0.5f, 1.0f);
+
+    g.setColour (shownOn ? colour.withAlpha (isOver ? 0.24f : 0.16f) : Look::panel.brighter (isOver ? 0.10f : 0.03f));
+    g.fillRoundedRectangle (bounds, 6.0f);
+    g.setColour (shownOn ? colour.withAlpha (0.9f) : Look::outline.brighter (0.2f));
+    g.drawRoundedRectangle (bounds, 6.0f, 1.0f);
+
+    const auto names = Replaying::modeNames();
+    const auto text = shownOn ? "Replay: " + names[juce::jlimit (0, names.size() - 1, shownMode)] : juce::String ("Replay: off");
+    g.setColour (shownOn ? Look::text.brighter (0.3f) : Look::dimText);
+    g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    g.drawFittedText (text, getLocalBounds().reduced (6, 0), juce::Justification::centred, 1, 0.75f);
+}
+
 OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
     : processor (p),
-      volume (p.parameters, ParamIDs::volume, "Volume", Look::text)
+      volume (p.parameters, ParamIDs::volume, "Volume", Look::text),
+      loader (p)
 {
     for (int osc = 0; osc < numOscillators; ++osc)
     {
@@ -758,6 +952,7 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
         addAndMakeVisible (levels.add (new Dial (p.parameters, ParamIDs::level (osc), "Osc " + juce::String (osc + 1) + " Level", colour)));
         addAndMakeVisible (granularities.add (new GranularitySlider (p, osc)));
         addAndMakeVisible (tunes.add (new TuneControl (p, osc)));
+        addChildComponent (replays.add (new ReplayButton (p, osc)));
         levels.getLast()->setModulation (p, Modulation::levelTarget (osc));
     }
     addAndMakeVisible (volume);
@@ -823,7 +1018,23 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
             const auto index = editing >= 0 ? (Wavetables::replaceSampled (editing, sampled) ? editing : -1)
                                             : Wavetables::addSampled (sampled);
             if (index >= 0)
-                grids[loader.getOscillator()]->select (index);
+            {
+                const auto osc = loader.getOscillator();
+                grids[osc]->select (index);
+
+                // A new table that plays its sample back starts out replayed as the sample was: right through
+                // whatever the key does for a short sound with no pitch (a drum, say), and otherwise for as long
+                // as the key's held.
+                if (editing < 0 && sampled.isResynthesised())
+                {
+                    const auto hit = ! sampled.replay->pitched && sampled.replay->length < 2.0;
+                    processor.setParameterValue (ParamIDs::replay (osc), 1.0f);
+                    processor.setParameterValue (ParamIDs::replayMode (osc), (float) (hit ? Replaying::oneShot : Replaying::once));
+                    processor.setParameterValue (ParamIDs::replaySpeed (osc), 1.0f);
+                    processor.setParameterValue (ParamIDs::replayPitch (osc), 1.0f);
+                    processor.setParameterValue (ParamIDs::replayNoise (osc), 1.0f);
+                }
+            }
 
             // Made again in place, it may only have been renamed, which choosing it again doesn't show.
             for (auto* grid : grids)
@@ -910,6 +1121,12 @@ void OscillatorsPage::timerCallback()
         levels[osc]->setAlpha (alpha);
         granularities[osc]->setAlpha (alpha);
         tunes[osc]->setAlpha (alpha);
+
+        // Its Replay button shows while its table's one resynthesised from a sample.
+        const auto table = (int) processor.parameters.getRawParameterValue (ParamIDs::shape (osc))->load();
+        replays[osc]->setVisible (Wavetables::replayOf (table) != nullptr);
+        replays[osc]->setAlpha (alpha);
+        replays[osc]->refresh();
     }
 }
 
@@ -964,5 +1181,9 @@ void OscillatorsPage::resized()
         levels[osc]->setBounds (column.removeFromTop (Dial::preferredHeight).withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
         column.removeFromTop (8);
         granularities[osc]->setBounds (column.removeFromTop (68));
+
+        // Its Replay button in what's left, close under the granularity when the window's at its smallest.
+        column.removeFromTop (juce::jlimit (0, 10, column.getHeight() - 26));
+        replays[osc]->setBounds (column.removeFromTop (juce::jmin (26, column.getHeight())));
     }
 }

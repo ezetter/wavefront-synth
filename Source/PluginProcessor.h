@@ -7,6 +7,7 @@
 #include "Delay.h"
 #include "FilterStage.h"
 #include "Modulation.h"
+#include "Replaying.h"
 #include "Reverb.h"
 #include "Wavetables.h"
 
@@ -32,6 +33,15 @@ namespace ParamIDs
     inline juce::String oscOn (int osc)         { return "osc" + juce::String (osc + 1) + "On"; }
     inline juce::String tune (int osc)          { return "tune" + juce::String (osc + 1); }
     inline juce::String tuneZoom (int osc)      { return "tuneZoom" + juce::String (osc + 1); }
+
+    /** How each oscillator (numbered from 0) plays a table resynthesised from a sample (see Replaying): whether it
+        replays it as the sample went, what it does at the sample's end, how fast it goes through it, how much of the
+        sample's own movement in pitch it follows, and how much of its noise is mixed in. */
+    inline juce::String replay (int osc)        { return "replay" + juce::String (osc + 1); }
+    inline juce::String replayMode (int osc)    { return "replayMode" + juce::String (osc + 1); }
+    inline juce::String replaySpeed (int osc)   { return "replaySpeed" + juce::String (osc + 1); }
+    inline juce::String replayPitch (int osc)   { return "replayPitch" + juce::String (osc + 1); }
+    inline juce::String replayNoise (int osc)   { return "replayNoise" + juce::String (osc + 1); }
 
     /** A filter's parameters, numbered from 0: what's "On", "Type", "Cutoff", "Resonance", "Width", "Q", "Depth",
         and "Osc1" to "Osc4" (whether each oscillator goes through it; see filterSend()). */
@@ -124,6 +134,11 @@ struct BlockControls
     std::array<int, numOscillators> granularity { Granularity::smooth, Granularity::smooth, Granularity::smooth, Granularity::smooth };
     std::array<bool, numOscillators> on { true, true, false, false };
 
+    /** Whether each oscillator replays its table as the sample it was resynthesised from went, and how. Only a table
+        with a replay is played that way: any other plays as ever, whatever this says. */
+    std::array<bool, numOscillators> replayOn { true, true, true, true };
+    std::array<Replaying::Settings, numOscillators> replays {};
+
     /** Each filter: whether it's on, its type, and whether each oscillator goes through it. Its cutoff and the rest
         are among the targets, which each note works out for itself. */
     struct Filter
@@ -177,8 +192,16 @@ public:
     float getMovedPosition (int target) const;
 
     /** Where an oscillator (numbered from 0) is playing in its table, from 0 to 1: its moved position, snapped to a
-        frame when its granularity isn't smooth. */
+        frame when its granularity isn't smooth. While a note's replaying its table, it's where the newest such note
+        has got to through it. */
     float getPlayedPosition (int osc) const;
+
+    /** Plays a sound through the output as it is, over whatever else is playing and past the effects: mono, at its
+        own sample rate, with a full-scale sound about as loud as a note. For hearing a sample, and the table made
+        from it, side by side before it's kept. Playing another stops the one before. */
+    void playPreview (std::shared_ptr<const std::vector<float>> sound, double sampleRate);
+    void stopPreview();
+    bool isPreviewPlaying() const noexcept                  { return previewPlaying.load (std::memory_order_relaxed); }
 
     /** Whether an oscillator (numbered from 0) is switched on. */
     bool isOscillatorOn (int osc) const     { return oscParams[(size_t) osc].on->load() >= 0.5f; }
@@ -348,10 +371,21 @@ private:
     // The tables playing now. A newly chosen table takes over once it has been made.
     std::array<const Wavetables::Table*, numOscillators> playing {};
 
+    // Where the newest note replaying each oscillator's table has got to in it, or -1 while none is.
+    std::array<std::atomic<float>, numOscillators> replayedPositions { -1.0f, -1.0f, -1.0f, -1.0f };
+
+    // The preview: its sound is only ever swapped or let go of on the message thread, under the lock, which the
+    // audio thread only tries for, playing nothing that block if it can't have it.
+    juce::SpinLock previewLock;
+    std::shared_ptr<const std::vector<float>> previewSound;
+    double previewRate = 44100.0, previewPlace = 0.0;
+    std::atomic<bool> previewPlaying { false };
+
     struct OscillatorParams
     {
         std::atomic<float>* shape = nullptr, * position = nullptr, * level = nullptr, * granularity = nullptr, * on = nullptr;
         std::atomic<float>* tune = nullptr, * tuneZoom = nullptr;
+        std::atomic<float>* replay = nullptr, * replayMode = nullptr, * replaySpeed = nullptr, * replayPitch = nullptr, * replayNoise = nullptr;
     };
 
     std::array<OscillatorParams, numOscillators> oscParams {};

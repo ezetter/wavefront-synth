@@ -48,6 +48,8 @@ namespace
         juce::String name, category;
         WaveFunction wave;
         SpectrumFunction spectrum;
+        bool keepsLevels = false;                   // its frames keep the heights its spectrum gives, rather than all peaking at 1
+        std::shared_ptr<const Replay> replay;       // how the sample it was resynthesised from played
     };
 
     //==================================================================================================================
@@ -167,12 +169,12 @@ namespace
 
     Recipe T (const char* name, const char* category, WaveFunction f)
     {
-        return { juce::String (juce::CharPointer_UTF8 (name)), category, std::move (f), {} };
+        return { juce::String (juce::CharPointer_UTF8 (name)), category, std::move (f), {}, false, {} };
     }
 
     Recipe S (const char* name, const char* category, SpectrumFunction f)
     {
-        return { juce::String (juce::CharPointer_UTF8 (name)), category, {}, std::move (f) };
+        return { juce::String (juce::CharPointer_UTF8 (name)), category, {}, std::move (f), false, {} };
     }
 
     Recipe fmPair (const char* name, double carrier, double modulator, double index)
@@ -695,7 +697,7 @@ namespace
     {
         std::vector<Recipe> list;
         for (int i = 0; i < numCustom; ++i)
-            list.push_back ({ "Custom " + juce::String (i + 1), "Custom", {}, {} });
+            list.push_back ({ "Custom " + juce::String (i + 1), "Custom", {}, {}, false, {} });
         return list;
     }
 
@@ -704,7 +706,7 @@ namespace
     {
         std::vector<Recipe> list;
         for (int i = 0; i < numSampled; ++i)
-            list.push_back ({ "Sample " + juce::String (i + 1), "Sample", {}, {} });
+            list.push_back ({ "Sample " + juce::String (i + 1), "Sample", {}, {}, false, {} });
         return list;
     }
 
@@ -917,20 +919,25 @@ namespace
     }
 
     /** The recipe for a table made from a sample: its cycles' harmonics, crossfading from one cycle to the next
-        through the table. Not yet loaded, it's silent. */
-    Recipe sampledRecipe (int index)
+        through the table. One resynthesised keeps each cycle's own height, and how the sample played. With no cycles,
+        it's silent. */
+    Recipe recipeFor (const Sampled& sampled, Recipe recipe)
     {
-        const auto sampled = storedSampled (index - numBuiltIn() - numCustom);
-        auto recipe = recipes()[(size_t) index];
+        const auto resynthesised = sampled.isResynthesised();
+        recipe.keepsLevels = resynthesised;
+        recipe.replay = resynthesised ? sampled.replay : nullptr;
 
-        // Each cycle's harmonics, found once.
+        // Each cycle's harmonics, found once: as tall as the cycle, where heights are kept.
         auto spectra = std::make_shared<std::vector<std::vector<std::complex<double>>>>();
         {
             juce::dsp::FFT fft (juce::roundToInt (std::log2 (cycleSize)));
             std::vector<juce::dsp::Complex<float>> in ((size_t) cycleSize), out ((size_t) cycleSize);
 
-            for (const auto& cycle : sampled.cycles)
+            for (size_t c = 0; c < sampled.cycles.size(); ++c)
             {
+                const auto& cycle = sampled.cycles[c];
+                const auto height = resynthesised ? (double) juce::jlimit (0.0f, 1.0f, sampled.gains[c]) / cycleSize : 1.0;
+
                 for (int n = 0; n < cycleSize; ++n)
                     in[(size_t) n] = { cycle[(size_t) n], 0.0f };
 
@@ -938,7 +945,11 @@ namespace
                 auto& spectrum = spectra->emplace_back ((size_t) (cycleSize / 2));
 
                 for (int k = 1; k < cycleSize / 2; ++k)
-                    spectrum[(size_t) k] = { out[(size_t) k].real(), out[(size_t) k].imag() };
+                    spectrum[(size_t) k] = std::complex<double> (out[(size_t) k].real(), out[(size_t) k].imag()) * height;
+
+                // One resynthesised keeps the middle its wave sits about, too.
+                if (resynthesised)
+                    spectrum[0] = (double) out[0].real() * height;
             }
         }
 
@@ -964,6 +975,11 @@ namespace
         };
 
         return recipe;
+    }
+
+    Recipe sampledRecipe (int index)
+    {
+        return recipeFor (storedSampled (index - numBuiltIn() - numCustom), recipes()[(size_t) index]);
     }
 
     /** The recipe for a custom table: its curves, each read smoothly between its points, crossfading from one to
@@ -1105,12 +1121,16 @@ namespace
         return h;
     }
 
-    /** Makes one cycle of size samples from the harmonics up to limit. */
-    void synthesise (const Harmonics& h, int size, int limit, Scratch& scratch, float* out)
+    /** Makes one cycle of size samples from the harmonics up to limit. Only a table resynthesised from a sample has a
+        middle its wave sits about that isn't zero (harmonic 0): whatever of the sample is slower than its cycles. */
+    void synthesise (const Harmonics& h, int size, int limit, Scratch& scratch, float* out, bool offCentre = false)
     {
         auto& inverse = scratch.inverse (size);
         limit = juce::jmin (limit, size / 2 - 1, maxHarmonics - 1);
         std::fill (inverse.bins.begin(), inverse.bins.end(), juce::dsp::Complex<float>());
+
+        if (offCentre)
+            inverse.bins[0] = { (float) h.c[0].real(), 0.0f };
 
         for (int k = 1; k <= limit; ++k)
         {
@@ -1136,20 +1156,56 @@ namespace
         auto table = std::make_unique<Table>();
         table->samples.resize ((size_t) numFrames * frameStride);
         table->display.resize ((size_t) numFrames * displayPoints);
+        table->replay = recipe.replay;
+
+        if (recipe.keepsLevels)
+            table->highest.assign ((size_t) numFrames, 0);
 
         parallelFor (numFrames, [&] (int f, Scratch& scratch)
         {
             const auto h = harmonicsOf (recipe, (double) f / (numFrames - 1), 13, scratch);
             float gain = 1.0f;
 
+            // The highest harmonic that counts for anything, for a table that's read by what its frames hold.
+            if (recipe.keepsLevels)
+            {
+                auto highest = 0;
+                for (int k = 1; k < maxHarmonics; ++k)
+                    if (std::norm (h.c[(size_t) k]) > 1.0e-11)
+                        highest = k;
+
+                table->highest[(size_t) f] = (juce::uint16) highest;
+            }
+
             for (int level = 0; level < numLevels; ++level)
             {
                 const auto size = levelSize (level);
                 auto* samples = const_cast<float*> (table->frame (level, f));
+
+                // A resynthesised table is read along a curve (see readFine), which doesn't pass through the
+                // points it's drawn from: at each, it gives a sixth of the one before, two thirds of that one and
+                // a sixth of the next. So each harmonic's raised by what that takes from it, and the curve then
+                // passes through the waveform at every point. Its band limits hold fewer harmonics for their size
+                // (see heldAt), so the curve has enough samples to go by between the points too.
+                if (recipe.keepsLevels)
+                {
+                    const auto limit = level == 0 ? (int) table->highest[(size_t) f] : juce::jmin ((int) table->highest[(size_t) f], heldAt (level));
+                    auto fine = Harmonics();
+                    fine.c[0] = h.c[0];
+
+                    for (int k = 1; k <= limit; ++k)
+                        fine.c[(size_t) k] = h.c[(size_t) k] * 3.0 / (2.0 + std::cos (juce::MathConstants<double>::twoPi * k / size));
+
+                    synthesise (fine, size, limit, scratch, samples, true);
+                    samples[size] = samples[0];
+                    continue;
+                }
+
                 synthesise (h, size, maxHarmonics >> level, scratch, samples);
 
                 // Every frame peaks at 1 in its brightest version, so the table keeps a steady level as it morphs.
-                if (level == 0)
+                // (A table resynthesised from a sample keeps each frame's own height: its sound depends on them.)
+                if (level == 0 && ! recipe.keepsLevels)
                 {
                     const auto peak = peakOf (samples, size);
                     gain = peak > 1.0e-9f ? 1.0f / peak : 0.0f;
@@ -1161,6 +1217,17 @@ namespace
                 if (level == 2)
                     for (int i = 0; i < displayPoints; ++i)
                         table->display[(size_t) (f * displayPoints + i)] = samples[i * size / displayPoints];
+            }
+
+            // A resynthesised table's picture is of its waveform as it sounds, not as it's kept for reading.
+            if (recipe.keepsLevels)
+            {
+                constexpr int size = 512;
+                std::array<float, size> shown;
+                synthesise (h, size, 128, scratch, shown.data(), true);
+
+                for (int i = 0; i < displayPoints; ++i)
+                    table->display[(size_t) (f * displayPoints + i)] = shown[(size_t) (i * size / displayPoints)];
             }
         });
 
@@ -1441,6 +1508,18 @@ bool isSampled (int index)                      { return index >= firstSampled()
 bool isLoaded (int index)                       { return isSampled (index) && ! storedSampled (index - firstSampled()).cycles.empty(); }
 Sampled sampledOf (int index)                   { return isSampled (index) ? storedSampled (index - firstSampled()) : Sampled(); }
 
+std::shared_ptr<const Replay> replayOf (int index)
+{
+    if (! isSampled (index))
+        return nullptr;
+
+    auto& store = sampledStore();
+    const std::lock_guard guard (store.lock);
+    store.loadIfNeeded();
+    const auto& table = store.tables[(size_t) (index - firstSampled())];
+    return ! table.cycles.empty() && table.isResynthesised() ? table.replay : nullptr;
+}
+
 juce::String nameOf (int index)
 {
     if (isSampled (index))
@@ -1461,11 +1540,16 @@ namespace
 {
     void storeSampled (int index, const Sampled& sampled)
     {
+        // Kept as it comes back from being packed, which rounds its cycles a little: so the table played now is the
+        // one that'll be played once it's been read back from its file, and a sound saved with it finds it's the
+        // same table when it's loaded, rather than taking it for another and keeping it twice.
+        const auto kept = sampledFromXml (*sampledToXml (sampled, "Table"));
+
         {
             auto& store = sampledStore();
             const std::lock_guard guard (store.lock);
             store.loadIfNeeded();
-            store.tables[(size_t) (index - firstSampled())] = sampled;
+            store.tables[(size_t) (index - firstSampled())] = kept;
             store.save();
         }
 
@@ -1476,6 +1560,11 @@ namespace
     {
         return ! sampled.cycles.empty() && sampled.cycles.size() <= (size_t) mostCycles;
     }
+}
+
+std::unique_ptr<Table> makeTable (const Sampled& sampled)
+{
+    return make (recipeFor (sampled, {}));
 }
 
 int addSampled (const Sampled& sampled)
@@ -1541,6 +1630,14 @@ std::unique_ptr<juce::XmlElement> sampledToXml (const Sampled& sampled, const ju
     if (sampled.name.isNotEmpty())
         xml->setAttribute ("name", sampled.name);
     xml->setAttribute ("data", cyclesToText (sampled.cycles));
+
+    if (sampled.isResynthesised())
+    {
+        xml->setAttribute ("gains", juce::MemoryBlock (sampled.gains.data(), sampled.gains.size() * sizeof (float)).toBase64Encoding());
+        xml->setAttribute ("way", sampled.way);
+        xml->setAttribute ("rootNote", sampled.rootNote);
+        xml->addChildElement (sampled.replay->toXml ("Replay").release());
+    }
     return xml;
 }
 
@@ -1552,6 +1649,29 @@ Sampled sampledFromXml (const juce::XmlElement& xml)
     sampled.start = xml.getDoubleAttribute ("start");
     sampled.end = xml.getDoubleAttribute ("end");
     sampled.name = xml.getStringAttribute ("name").trim().substring (0, longestName);
+
+    // One resynthesised: its cycles' heights and how the sample played, or neither if either's missing or damaged.
+    if (const auto* replay = xml.getChildByName ("Replay"))
+    {
+        juce::MemoryBlock gains;
+
+        if (gains.fromBase64Encoding (xml.getStringAttribute ("gains")) && gains.getSize() == sampled.cycles.size() * sizeof (float))
+        {
+            sampled.gains.resize (sampled.cycles.size());
+            std::memcpy (sampled.gains.data(), gains.getData(), gains.getSize());
+
+            for (auto& gain : sampled.gains)
+                gain = std::isfinite (gain) ? juce::jlimit (0.0f, 1.0f, gain) : 0.0f;
+
+            sampled.replay = Replay::fromXml (*replay);
+            sampled.way = juce::jlimit (0, 2, xml.getIntAttribute ("way", 0));
+            sampled.rootNote = juce::jlimit (-1, 127, xml.getIntAttribute ("rootNote", -1));
+        }
+
+        if (sampled.replay == nullptr)
+            sampled.gains.clear();
+    }
+
     return sampled;
 }
 

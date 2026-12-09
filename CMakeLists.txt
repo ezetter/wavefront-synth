@@ -50,6 +50,9 @@ target_sources(Wavefronts
         Source/FiltersPage.cpp
         Source/FactoryPresets.cpp
         Source/SampleAnalysis.cpp
+        Source/Resynthesis.cpp
+        Source/Replay.cpp
+        Source/Replaying.cpp
         Source/SampleLoader.cpp
         Source/Favorites.cpp
         Source/PresetBar.cpp
@@ -86,6 +89,12 @@ add_custom_command(TARGET Wavefronts_Standalone POST_BUILD
 add_executable(WavefrontsTests Tests/Tests.cpp)
 target_include_directories(WavefrontsTests PRIVATE $<TARGET_PROPERTY:Wavefronts,INCLUDE_DIRECTORIES>)
 target_link_libraries(WavefrontsTests PRIVATE Wavefronts)
+
+# Resynthesises a stretch of a sound file and says how close the table's replay comes to it, for working on
+# Resynthesis. Run build/WavefrontsResynth with no arguments to see how.
+add_executable(WavefrontsResynth Tools/Resynth.cpp)
+target_include_directories(WavefrontsResynth PRIVATE $<TARGET_PROPERTY:Wavefronts,INCLUDE_DIRECTORIES>)
+target_link_libraries(WavefrontsResynth PRIVATE Wavefronts)
 
 # Makes Resources/Icon.png from the Play screen's wavefronts. Run build/WavefrontsIcon from the project's folder.
 add_executable(WavefrontsIcon Tools/MakeIcon.cpp)

@@ -6,6 +6,8 @@
 #include "../Source/Favorites.h"
 #include "../Source/FiltersPage.h"
 #include "../Source/PresetBar.h"
+#include "../Source/Replaying.h"
+#include "../Source/Resynthesis.h"
 #include "../Source/SampleAnalysis.h"
 #include "../Source/PluginProcessor.h"
 #include "../Source/TableDrawer.h"
@@ -1483,7 +1485,11 @@ namespace
         const juce::TemporaryFile sampledFile (".xml");
         Wavetables::useSampledFile (sampledFile.getFile());
 
-        Wavetables::Sampled sampled { result.cycles, wavFile.getFile().getFullPathName(), 0.0, audio->getLength(), "Bright Pad" };
+        Wavetables::Sampled sampled;
+        sampled.cycles = result.cycles;
+        sampled.source = wavFile.getFile().getFullPathName();
+        sampled.end = audio->getLength();
+        sampled.name = "Bright Pad";
         const auto index = Wavetables::addSampled (sampled);
         check (Wavetables::nameOf (index) == "Bright Pad", "a sample table isn't shown by its name");
         check (index == Wavetables::firstSampled() && Wavetables::isLoaded (index), "a table made from a sample didn't go in Sample 1");
@@ -1541,6 +1547,558 @@ namespace
         Wavetables::deleteSampled (index);
         std::cout << "Samples: a 220 Hz sample's pitch found as " << result.pitch << " Hz, " << SampleAnalysis::describePitch (result.pitch) << "\n";
     }
+}
+
+/** Resynthesis: a short sound comes back all but sample for sample, pitched or not; a long one comes back with what
+    its waveforms can't hold as noise; the table's kept with its replay; and a note replays it, each way a replay
+    can go, or plays it as any other table, in tune. Every sound here is made up. */
+static void checkResynthesis()
+{
+    constexpr double rate = 44100.0, twoPi = juce::MathConstants<double>::twoPi;
+
+    const auto soundOf = [] (double seconds, const std::function<double (double)>& at)
+    {
+        SampleAnalysis::Audio audio;
+        audio.sampleRate = rate;
+        audio.samples.resize ((size_t) (seconds * rate));
+
+        for (size_t n = 0; n < audio.samples.size(); ++n)
+            audio.samples[n] = (float) at ((double) n / rate);
+
+        return audio;
+    };
+
+    // Fading in and out over a few milliseconds, so nothing starts or ends with a step.
+    const auto faded = [] (double t, double seconds)
+    {
+        return juce::jmin (1.0, t / 0.004, (seconds - t) / 0.004);
+    };
+
+    // How far a copy is from a sound, sample for sample, in decibels below the sound itself.
+    const auto decibelsOff = [] (const std::vector<float>& sound, const std::vector<float>& copy, double gain = 1.0)
+    {
+        auto all = 0.0, off = 0.0;
+
+        for (size_t n = 0; n < sound.size(); ++n)
+        {
+            const auto value = gain * (double) sound[n], other = n < copy.size() ? (double) copy[n] : 0.0;
+            all += value * value;
+            off += (value - other) * (value - other);
+        }
+
+        return 10.0 * std::log10 (juce::jmax (1.0e-30, all) / juce::jmax (1.0e-30, off));
+    };
+
+    const auto energyOf = [] (const std::vector<float>& sound, double from, double to)
+    {
+        auto sum = 0.0;
+        for (auto n = (size_t) (from * rate); n < juce::jmin (sound.size(), (size_t) (to * rate)); ++n)
+            sum += (double) sound[n] * sound[n];
+        return sum;
+    };
+
+    // The pitch of a stretch of a sound: how often it repeats, by the shortest shift at which it lines up with
+    // itself all but as well as it ever does.
+    const auto pitchIn = [] (const std::vector<float>& sound, double from, double to)
+    {
+        const auto first = (int) (from * rate), last = juce::jmin ((int) sound.size(), (int) (to * rate));
+        const auto longest = (int) (rate / 60.0), shortest = (int) (rate / 2500.0);
+        const auto span = last - first - longest;
+        std::vector<double> alike ((size_t) longest + 1, 0.0);
+        auto best = 0.0;
+
+        if (span < longest)
+            return 0.0;
+
+        for (int lag = shortest; lag <= longest; ++lag)
+        {
+            auto both = 0.0, here = 0.0, there = 0.0;
+
+            for (int n = first; n < first + span; ++n)
+            {
+                both += (double) sound[(size_t) n] * sound[(size_t) (n + lag)];
+                here += (double) sound[(size_t) n] * sound[(size_t) n];
+                there += (double) sound[(size_t) (n + lag)] * sound[(size_t) (n + lag)];
+            }
+
+            alike[(size_t) lag] = both / std::sqrt (juce::jmax (1.0e-30, here * there));
+            best = juce::jmax (best, alike[(size_t) lag]);
+        }
+
+        for (int lag = shortest + 1; lag < longest; ++lag)
+        {
+            const auto before = alike[(size_t) lag - 1], here = alike[(size_t) lag], after = alike[(size_t) lag + 1];
+
+            if (here >= 0.9 * best && here >= before && here >= after)
+            {
+                const auto curve = before - 2.0 * here + after;
+                return rate / (lag + (curve < 0.0 ? 0.5 * (before - after) / curve : 0.0));
+            }
+        }
+
+        return 0.0;
+    };
+
+    Replaying::Settings bare;
+    bare.noise = 0.0f;
+
+    const juce::TemporaryFile sampledFile (".xml");
+    Wavetables::useSampledFile (sampledFile.getFile());
+
+    //==================================================================================================================
+    // A quarter of a second of a bright note at 220 Hz, with vibrato, swelling and dying away: 55 cycles, few enough
+    // to keep every one.
+    constexpr double noteSeconds = 0.25;
+    const auto note = soundOf (noteSeconds, [&] (double t)
+    {
+        const auto phase = 220.0 * t - 220.0 * 0.004 / (twoPi * 6.0) * std::cos (twoPi * 6.0 * t);
+        auto value = 0.0;
+
+        for (int h = 1; h <= 30; ++h)
+            value += std::sin (twoPi * h * phase + 0.4 * h) / h * (1.0 + 0.5 * std::sin (twoPi * 3.0 * t + h));
+
+        return 0.3 * value * faded (t, noteSeconds) * (0.4 + 0.6 * std::exp (-6.0 * t));
+    });
+
+    const auto made = Resynthesis::analyse (note, 0.0, noteSeconds);
+    check (made.table.isResynthesised() && made.table.cycles.size() == (size_t) Wavetables::numFrames, "a note wasn't resynthesised into a table");
+
+    if (! made.table.isResynthesised())
+        return;
+
+    auto stretchRate = 0.0;
+    const auto stretch = Resynthesis::stretchOf (note, 0.0, noteSeconds, stretchRate);
+    const auto noteTable = Wavetables::makeTable (made.table);
+    const auto replayed = Replaying::render (*noteTable, rate, bare);
+    const auto noteOff = decibelsOff (stretch, replayed);
+
+    check (juce::approximatelyEqual (stretchRate, rate) && stretch.size() == note.samples.size(), "a stretch isn't the sample's own samples");
+    check (std::abs (made.pitch - 220.0) < 2.0 && made.table.replay->rootNote == 57 && made.table.replay->pitched && made.table.replay->cycles == 1,
+           "a 220 Hz note's pitch was found as " + juce::String (made.pitch) + ", its key as " + juce::String (made.table.replay->rootNote));
+    check (made.whole && std::abs (made.cycles - 55.0) < 1.0 && made.held >= 19000.0,
+           "a note of 55 cycles isn't kept whole: " + juce::String (made.cycles) + " cycles, up to " + juce::String (made.held) + " Hz");
+    check (noteOff > 40.0, "a short note's replay is only " + juce::String (noteOff, 1) + " dB off the sample");
+    check (made.closeness > 0.99 && made.exact > 0.999, "a short note's closeness is " + juce::String (made.closeness) + ", with " + juce::String (made.exact) + " in its waveforms");
+    check (std::abs ((double) replayed.size() - noteSeconds * rate) < 3.0, "a replay isn't as long as its sample: " + juce::String ((int) replayed.size()));
+
+    // The key that plays it as it was can be chosen, and how it's cut: the table remembers both.
+    const auto chosen = Resynthesis::analyse (note, 0.0, noteSeconds, { Resynthesis::Way::slices, 48 });
+    check (chosen.table.isResynthesised() && ! chosen.table.replay->pitched && chosen.table.replay->rootNote == 48
+               && chosen.table.way == (int) Resynthesis::Way::slices && chosen.table.rootNote == 48 && juce::exactlyEqual (chosen.pitch, 0.0),
+           "a table wasn't cut into slices with the key chosen for it");
+    check (made.table.way == (int) Resynthesis::Way::closest && made.table.rootNote == -1, "a table says its key was chosen when it was found");
+
+    //==================================================================================================================
+    // A burst of noise with nothing above 12 kHz or so, dying away: no pitch, so it's cut into slices, few enough to
+    // keep every one.
+    constexpr double burstSeconds = 0.3;
+    auto burst = soundOf (burstSeconds, [] (double) { return 0.0; });
+    {
+        juce::Random random (11);
+        std::array<double, 6> stages {};
+
+        for (size_t n = 0; n < burst.samples.size(); ++n)
+        {
+            const auto t = (double) n / rate;
+            auto value = (double) random.nextFloat() * 2.0 - 1.0;
+
+            for (auto& stage : stages)
+                value = stage += 0.42 * (value - stage);
+
+            burst.samples[n] = (float) (2.0 * value * faded (t, burstSeconds) * std::exp (-9.0 * t));
+        }
+    }
+
+    const auto sliced = Resynthesis::analyse (burst, 0.0, burstSeconds);
+    check (sliced.table.isResynthesised() && ! sliced.table.replay->pitched && juce::exactlyEqual (sliced.pitch, 0.0) && sliced.whole,
+           "a burst of noise wasn't cut into slices and kept whole");
+
+    if (sliced.table.isResynthesised())
+    {
+        const auto burstTable = Wavetables::makeTable (sliced.table);
+        const auto burstOff = decibelsOff (Resynthesis::stretchOf (burst, 0.0, burstSeconds, stretchRate), Replaying::render (*burstTable, rate, bare));
+        check (burstOff > 30.0 && sliced.closeness > 0.99,
+               "a burst of noise's replay is only " + juce::String (burstOff, 1) + " dB off the sample, closeness " + juce::String (sliced.closeness));
+        std::cout << "Resynthesis: a note's replay is " << juce::String (noteOff, 1) << " dB off its sample, a burst of noise's " << juce::String (burstOff, 1) << " dB\n";
+
+        // Slices are a sample's own stretches, so a key an octave up plays through them in half the time.
+        Replaying::Player player;
+        player.prepare (rate);
+        player.start (1);
+        auto phase = 0.0;
+        auto samples = 0;
+
+        while (! player.isFinished() && samples < 100000)
+        {
+            player.next (*burstTable, bare, 2.0 * sliced.table.replay->rootFrequency(), phase, [] (float position) { return position; });
+            ++samples;
+        }
+
+        check (std::abs (samples - 0.5 * burstSeconds * rate) < 4.0, "slices an octave up took " + juce::String (samples) + " samples");
+    }
+
+    //==================================================================================================================
+    // Six seconds of noise up to 16 kHz or so: too long for its waveforms to hold the top of it, which is kept as
+    // noise, made afresh. Loudness tells whether it's all there.
+    {
+        constexpr double washSeconds = 6.0;
+        auto wash = soundOf (washSeconds, [] (double) { return 0.0; });
+        juce::Random random (5);
+        std::array<double, 4> stages {};
+
+        for (size_t n = 0; n < wash.samples.size(); ++n)
+        {
+            const auto t = (double) n / rate;
+            auto value = (double) random.nextFloat() * 2.0 - 1.0;
+
+            for (auto& stage : stages)
+                value = stage += 0.8 * (value - stage);
+
+            wash.samples[n] = (float) (0.5 * value * faded (t, washSeconds) * (0.6 + 0.4 * std::sin (twoPi * 0.4 * t)));
+        }
+
+        const auto washed = Resynthesis::analyse (wash, 0.0, washSeconds);
+        check (washed.table.isResynthesised() && washed.table.replay->hasNoise() && washed.held < 12000.0,
+               "a long wash of noise has no noise beside its waveforms, which go up to " + juce::String (washed.held) + " Hz");
+
+        if (washed.table.isResynthesised())
+        {
+            const auto washTable = Wavetables::makeTable (washed.table);
+            const auto original = Resynthesis::stretchOf (wash, 0.0, washSeconds, stretchRate);
+            const auto all = energyOf (original, 0.5, 5.5);
+            const auto withNoise = energyOf (Replaying::render (*washTable, rate), 0.5, 5.5) / all;
+            const auto without = energyOf (Replaying::render (*washTable, rate, bare), 0.5, 5.5) / all;
+            check (withNoise > 0.8 && withNoise < 1.25 && without < 0.85 * withNoise && washed.closeness > 0.9,
+                   "a long wash of noise comes back with " + juce::String (withNoise) + " of its loudness, " + juce::String (without)
+                       + " without its noise, closeness " + juce::String (washed.closeness));
+        }
+    }
+
+    //==================================================================================================================
+    // Kept with its replay: packed and unpacked, in the Sample category, and in the table a note plays.
+    const auto packed = Wavetables::sampledToXml (made.table, "Table");
+    const auto unpacked = Wavetables::sampledFromXml (*packed);
+    check (unpacked.isResynthesised() && *unpacked.replay == *made.table.replay && unpacked.gains == made.table.gains
+               && unpacked.way == made.table.way && unpacked.rootNote == made.table.rootNote,
+           "a resynthesised table isn't packed and unpacked as it was");
+
+    auto named = made.table;
+    named.name = "Bright Note";
+    const auto index = Wavetables::addSampled (named);
+    check (index >= 0 && Wavetables::replayOf (index) != nullptr && Wavetables::replayOf (0) == nullptr
+               && Wavetables::sampledOf (index).isResynthesised(),
+           "a resynthesised table isn't kept with its replay");
+
+    if (index < 0)
+        return;
+
+    const auto& table = Wavetables::get (index);
+    check (table.replay != nullptr && ! table.highest.empty(), "a resynthesised table's replay didn't go into the table a note plays");
+
+    // A sound saved with one finds it's the table that's already there, and with it gone, brings it back with its
+    // replay.
+    {
+        WavefrontsProcessor saved;
+        saved.setParameterValue (ParamIDs::shape1, (float) index);
+        juce::MemoryBlock state;
+        saved.getStateInformation (state);
+
+        {
+            WavefrontsProcessor again;
+            again.setStateInformation (state.getData(), (int) state.getSize());
+            check ((int) again.parameters.getRawParameterValue (ParamIDs::shape1)->load() == index && ! Wavetables::isLoaded (index + 1),
+                   "a sound loaded with its resynthesised table still there kept it a second time");
+        }
+
+        Wavetables::deleteSampled (index);
+
+        WavefrontsProcessor loaded;
+        loaded.setStateInformation (state.getData(), (int) state.getSize());
+        check (Wavetables::replayOf (index) != nullptr && *Wavetables::replayOf (index) == *made.table.replay,
+               "a sound didn't bring back its resynthesised table");
+    }
+
+    //==================================================================================================================
+    // A note replays it. With nothing else sounding, what comes out is the replay itself, as loud as the oscillator's
+    // level and the volume make it.
+    const auto& kept = Wavetables::get (index);
+    const auto reference = Replaying::render (kept, rate, bare);
+
+    const auto playing = [&] (const std::function<void (WavefrontsProcessor&)>& setUp, int key, double held, double seconds,
+                              const std::function<void (WavefrontsProcessor&, double)>& during = {})
+    {
+        WavefrontsProcessor processor;
+        processor.setParameterValue (ParamIDs::shape1, (float) index);
+        processor.setParameterValue (ParamIDs::oscOn (1), 0.0f);
+        processor.setParameterValue (ParamIDs::replayNoise (0), 0.0f);
+
+        if (setUp)
+            setUp (processor);
+
+        processor.prepareToPlay (rate, 512);
+        std::vector<float> out;
+        juce::AudioBuffer<float> buffer (2, 512);
+        const auto blocks = (int) std::ceil (seconds * rate / 512.0), offBlock = (int) (held * rate / 512.0);
+
+        for (int block = 0; block < blocks; ++block)
+        {
+            juce::MidiBuffer midi;
+            if (block == 0)
+                midi.addEvent (juce::MidiMessage::noteOn (1, key, 1.0f), 0);
+            if (block == offBlock)
+                midi.addEvent (juce::MidiMessage::noteOff (1, key), 0);
+
+            processor.processBlock (buffer, midi);
+            out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + 512);
+
+            if (during)
+                during (processor, (block + 1) * 512.0 / rate);
+        }
+
+        return out;
+    };
+
+    // Once through, with the key held: the sample, then nothing. The oscillator's position follows the replay while
+    // it lasts, and goes back to where it's set.
+    auto ownMidway = -1.0f;
+    {
+        auto midway = -1.0f, after = -1.0f;
+        const auto out = playing ({}, 57, 1.0, 0.6, [&] (WavefrontsProcessor& processor, double seconds)
+        {
+            if (seconds > 0.11 && midway < 0.0f)
+                midway = processor.getPlayedPosition (0);
+            if (seconds > 0.4)
+                after = processor.getPlayedPosition (0);
+        });
+
+        const auto gain = 0.7 * 0.7 * 0.7 * 0.25;       // its level, the volume squared, and the headroom
+        const auto off = decibelsOff (reference, out, gain);
+        check (off > 40.0, "a note's replay is only " + juce::String (off, 1) + " dB off the table's own");
+        check (energyOf (out, 0.3, 0.6) < 1.0e-12, "a replay once through carries on after its sample's end");
+        check (midway > 0.3f && midway < 0.7f && juce::exactlyEqual (after, 0.0f),
+               "a replay's position is " + juce::String (midway) + " midway and " + juce::String (after) + " after");
+        ownMidway = midway;
+    }
+
+    // What moves the oscillator's position moves the replay from where the sample has it: an LFO's square wave at
+    // its full range, half the table one way or the other, so it no longer plays as the sample did.
+    {
+        auto midway = -1.0f;
+        const auto out = playing ([] (WavefrontsProcessor& processor)
+        {
+            processor.setParameterValue (Modulation::Engine::lfoShapeID (0), 4.0f);
+            processor.setParameterValue (Modulation::Engine::lfoRateID (0), 0.5f);
+            processor.modulation.setAssignment (Modulation::positionTarget (0), { 0, 1.0f, 0.0f, false });
+        }, 57, 1.0, 0.3, [&] (WavefrontsProcessor& processor, double seconds)
+        {
+            if (seconds > 0.11 && midway < 0.0f)
+                midway = processor.getPlayedPosition (0);
+        });
+
+        check (std::abs (midway - juce::jmin (1.0f, ownMidway + 0.5f)) < 0.01f || std::abs (midway - juce::jmax (0.0f, ownMidway - 0.5f)) < 0.01f,
+               "an LFO at its full range moved a replay's position from " + juce::String (ownMidway) + " to " + juce::String (midway));
+        check (decibelsOff (reference, out, 0.7 * 0.7 * 0.7 * 0.25) < 20.0, "an LFO moving a replay's position left it playing as the sample did");
+    }
+
+    // Looping, it carries on for as long as the key's held; back and forth, it does too.
+    for (const auto mode : { Replaying::loop, Replaying::backAndForth })
+    {
+        const auto out = playing ([mode] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replayMode (0), (float) mode); }, 57, 1.0, 0.6);
+        check (energyOf (out, 0.3, 0.5) > 0.2 * energyOf (out, 0.05, 0.25), "a replay set to " + Replaying::modeNames()[mode] + " stops at its sample's end");
+    }
+
+    // The key let go at once: a one shot plays right through all the same, where once through fades out.
+    {
+        const auto oneShot = playing ([] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replayMode (0), (float) Replaying::oneShot); }, 57, 0.02, 0.6);
+        const auto once = playing ({}, 57, 0.02, 0.6);
+        const auto gain = 0.7 * 0.7 * 0.7 * 0.25;
+        check (decibelsOff (reference, oneShot, gain) > 40.0, "a one shot doesn't play through once its key's let go");
+        check (energyOf (once, 0.12, 0.24) < 0.5 * energyOf (oneShot, 0.12, 0.24), "a replay once through doesn't fade when its key's let go");
+        check (energyOf (oneShot, 0.3, 0.6) < 1.0e-12, "a one shot carries on after its sample's end");
+    }
+
+    // A one shot whose oscillator's switched off has no end of its sample to wait for: with its key let go, its
+    // note fades and is over like any other, so there's nothing left of it when the oscillator's switched on again.
+    {
+        const auto out = playing ([] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replayMode (0), (float) Replaying::oneShot); },
+                                  57, 0.02, 1.4, [] (WavefrontsProcessor& processor, double seconds)
+        {
+            if (seconds > 0.05 && seconds < 1.0)
+                processor.setParameterValue (ParamIDs::oscOn (0), 0.0f);
+            else if (seconds >= 1.0)
+                processor.setParameterValue (ParamIDs::oscOn (0), 1.0f);
+        });
+
+        check (energyOf (out, 0.02, 0.05) > 0.0 && energyOf (out, 1.05, 1.4) < 1.0e-12,
+               "a one shot whose oscillator was switched off is still waiting for its sample's end long after");
+    }
+
+    // Twice as fast, it's over in half the time, at the same pitch.
+    {
+        const auto out = playing ([] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replaySpeed (0), 2.0f); }, 57, 1.0, 0.4);
+        const auto pitch = pitchIn (out, 0.02, 0.11);
+        check (energyOf (out, 0.14, 0.4) < 1.0e-12 && energyOf (out, 0.02, 0.11) > 0.0, "a replay at twice the speed isn't over in half the time");
+        check (std::abs (pitch - 220.0) < 4.0, "a replay at twice the speed plays at " + juce::String (pitch) + " Hz");
+    }
+
+    // An octave up, it takes as long as it did, at twice the pitch.
+    {
+        const auto out = playing ({}, 69, 1.0, 0.4);
+        const auto pitch = pitchIn (out, 0.03, 0.22);
+        check (energyOf (out, 0.2, 0.24) > 0.0 && energyOf (out, 0.27, 0.4) < 1.0e-12, "a pitched replay an octave up doesn't last as long as its sample");
+        check (std::abs (pitch - 440.0) < 8.0, "a replay an octave up plays at " + juce::String (pitch) + " Hz");
+    }
+
+    // With its replay switched off, it plays as any other table: for as long as the key's held, from its position.
+    {
+        const auto out = playing ([] (WavefrontsProcessor& processor)
+        {
+            processor.setParameterValue (ParamIDs::replay (0), 0.0f);
+            processor.setParameterValue (ParamIDs::position1, 0.5f);
+        }, 57, 1.0, 0.6);
+
+        const auto pitch = pitchIn (out, 0.3, 0.6);
+        check (energyOf (out, 0.3, 0.6) > 0.0 && std::abs (pitch - 220.0) < 2.0, "a resynthesised table played as any other plays at " + juce::String (pitch) + " Hz");
+    }
+
+    //==================================================================================================================
+    // A higher note of 220 cycles: too many for a waveform each, so they're kept three to a waveform, and a note
+    // playing the table as any other still plays in tune.
+    {
+        const auto high = soundOf (noteSeconds, [&] (double t)
+        {
+            return 0.5 * faded (t, noteSeconds) * (std::sin (twoPi * 880.0 * t) + 0.3 * std::sin (twoPi * 1760.0 * t + 1.0) + 0.1 * std::sin (twoPi * 2640.0 * t + 2.0));
+        });
+
+        auto severalEach = Resynthesis::analyse (high, 0.0, noteSeconds);
+        check (severalEach.table.isResynthesised() && severalEach.whole && severalEach.table.replay->cycles == 3
+                   && severalEach.table.replay->rootNote == 81 && std::abs (severalEach.pitch - 880.0) < 6.0,
+               "a note of 220 cycles isn't kept three to a waveform: its pitch " + juce::String (severalEach.pitch) + ", "
+                   + juce::String (severalEach.table.isResynthesised() ? severalEach.table.replay->cycles : 0) + " to a waveform");
+
+        if (severalEach.table.isResynthesised())
+        {
+            const auto highTable = Wavetables::makeTable (severalEach.table);
+            const auto highOff = decibelsOff (Resynthesis::stretchOf (high, 0.0, noteSeconds, stretchRate), Replaying::render (*highTable, rate, bare));
+            check (highOff > 40.0, "a note kept three cycles to a waveform is only " + juce::String (highOff, 1) + " dB off the sample");
+
+            check (Wavetables::replaceSampled (index, severalEach.table), "a resynthesised table wasn't made again in its slot");
+            Wavetables::get (index);
+
+            const auto out = playing ([] (WavefrontsProcessor& processor)
+            {
+                processor.setParameterValue (ParamIDs::replay (0), 0.0f);
+                processor.setParameterValue (ParamIDs::position1, 0.5f);
+            }, 81, 1.0, 0.5);
+
+            const auto pitch = pitchIn (out, 0.2, 0.5);
+            check (std::abs (pitch - 880.0) < 8.0, "a table with three cycles to a waveform, played as any other, plays at " + juce::String (pitch) + " Hz");
+        }
+    }
+
+    //==================================================================================================================
+    // Each oscillator's replay settings: as the sample was to begin with, and a sound saved before there were any
+    // gets them that way.
+    {
+        WavefrontsProcessor processor;
+        const auto valueOf = [&] (const juce::String& id) { return processor.parameters.getRawParameterValue (id)->load(); };
+
+        const auto isOne = [&] (const juce::String& id) { return std::abs (valueOf (id) - 1.0f) < 1.0e-4f; };
+
+        for (int osc = 0; osc < numOscillators; ++osc)
+            check (valueOf (ParamIDs::replay (osc)) >= 0.5f && juce::roundToInt (valueOf (ParamIDs::replayMode (osc))) == Replaying::once
+                       && isOne (ParamIDs::replaySpeed (osc)) && isOne (ParamIDs::replayPitch (osc)) && isOne (ParamIDs::replayNoise (osc)),
+                   "oscillator " + juce::String (osc + 1) + "'s replay doesn't start as the sample was");
+
+        juce::MemoryBlock state;
+        processor.getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto removed = 0;
+
+        for (auto* child = xml->getFirstChildElement(); child != nullptr;)
+        {
+            auto* next = child->getNextElement();
+
+            if (child->getStringAttribute ("id").startsWith ("replay"))
+            {
+                xml->removeChildElement (child, true);
+                ++removed;
+            }
+
+            child = next;
+        }
+
+        juce::MemoryBlock older;
+        juce::AudioProcessor::copyXmlToBinary (*xml, older);
+        processor.setParameterValue (ParamIDs::replaySpeed (2), 2.0f);
+        processor.setParameterValue (ParamIDs::replayMode (2), (float) Replaying::loop);
+        processor.setStateInformation (older.getData(), (int) older.getSize());
+        check (removed == 5 * numOscillators && isOne (ParamIDs::replaySpeed (2))
+                   && juce::roundToInt (valueOf (ParamIDs::replayMode (2))) == Replaying::once,
+               "a sound saved before the replay settings doesn't get them as they start (" + juce::String (removed) + " taken out)");
+    }
+
+    // The loader's preview plays a sound as it is, at its own sample rate, a quarter as loud, over whatever else is
+    // playing, and says when it's done; stopped, it's silent from the next block.
+    {
+        WavefrontsProcessor processor;
+        processor.prepareToPlay (48000.0, 512);
+
+        const auto tone = std::make_shared<std::vector<float>> ((size_t) 24000);
+        for (size_t n = 0; n < tone->size(); ++n)
+            (*tone)[n] = (float) std::sin (twoPi * 1000.0 * (double) n / 24000.0);
+
+        check (! processor.isPreviewPlaying(), "a preview's playing before there is one");
+        processor.playPreview (tone, 24000.0);
+        check (processor.isPreviewPlaying(), "a preview didn't start");
+
+        juce::AudioBuffer<float> buffer (2, 512);
+        auto furthest = 0.0, after = 0.0;
+
+        for (int block = 0; block < 100; ++block)
+        {
+            juce::MidiBuffer midi;
+            processor.processBlock (buffer, midi);
+
+            for (int i = 0; i < 512; ++i)
+            {
+                const auto n = block * 512 + i;
+                const auto value = (double) buffer.getSample (1, i);
+
+                if (n < 47990)
+                    furthest = juce::jmax (furthest, std::abs (value - 0.25 * std::sin (twoPi * 1000.0 * n / 48000.0)));
+                else if (n >= 48000)
+                    after = juce::jmax (after, std::abs (value));
+            }
+        }
+
+        check (furthest < 0.004 && juce::exactlyEqual (after, 0.0), "a preview is " + juce::String (furthest) + " off its sound, and " + juce::String (after) + " after its end");
+        check (! processor.isPreviewPlaying(), "a preview's still playing after its end");
+
+        processor.playPreview (tone, 24000.0);
+        juce::MidiBuffer midi;
+        processor.processBlock (buffer, midi);
+        check (buffer.getMagnitude (0, 512) > 0.2f && processor.isPreviewPlaying(), "a preview didn't play again");
+        processor.stopPreview();
+        processor.processBlock (buffer, midi);
+        check (juce::exactlyEqual (buffer.getMagnitude (0, 512), 0.0f) && ! processor.isPreviewPlaying(), "a preview stopped carries on");
+    }
+
+    // A sound at another sample rate keeps its length in seconds, its pitch and its loudness.
+    {
+        std::vector<float> sine ((size_t) rate);
+        for (size_t n = 0; n < sine.size(); ++n)
+            sine[n] = (float) std::sin (twoPi * 1000.0 * (double) n / rate);
+
+        const auto moved = Resynthesis::atRate (sine, rate, 48000.0);
+        auto furthest = 0.0;
+        for (size_t n = 2000; n + 2000 < moved.size(); ++n)
+            furthest = juce::jmax (furthest, std::abs ((double) moved[n] - std::sin (twoPi * 1000.0 * (double) n / 48000.0)));
+
+        check (moved.size() == 48000 && furthest < 1.0e-3, "a sound moved to another sample rate is " + juce::String (furthest) + " off");
+    }
+
+    Wavetables::deleteSampled (index);
 }
 
 /** An LFO synced to the tempo runs its cycles a beat at the host's tempo, or at 120 BPM with no host tempo, as in the
@@ -1772,6 +2330,7 @@ int main()
     checkPresets();
     checkCopying();
     checkSamples();
+    checkResynthesis();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");
     return failures == 0 ? 0 : 1;

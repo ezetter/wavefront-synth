@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Replay.h"
+
 #include <juce_core/juce_core.h>
 
 #include <array>
+#include <memory>
 #include <vector>
 
 /** The built-in wavetables, in categories. Each one is a table of single-cycle frames that morph from one end of the
@@ -60,6 +63,8 @@ namespace Wavetables
     {
         std::vector<float> samples;                 // [frame][level][levelSize (level) + 1]
         std::vector<float> display;                 // [frame][displayPoints]
+        std::shared_ptr<const Replay> replay;       // how the sample it was resynthesised from played, if it was
+        std::vector<juce::uint16> highest;          // [frame], for one resynthesised: the highest harmonic it holds
 
         const float* frame (int level, int frameIndex) const noexcept
         {
@@ -81,6 +86,105 @@ namespace Wavetables
 
     /** The band limit to play a note at this frequency with, at this sample rate, without aliasing. */
     int levelFor (double frequency, double sampleRate) noexcept;
+
+    /** How many harmonics a band limit of a table resynthesised from a sample holds. Its waveforms never have more
+        than half what a table can, so each band limit below the brightest holds half what it would in any other
+        table: every one then has at least four samples to each cycle of its highest harmonic, which is what lets
+        such a table be read smoothly (see readFine). */
+    constexpr int heldAt (int level)                { return juce::jmax (1, maxHarmonics >> (level + 1)); }
+
+    /** The band limit to read a table with, at a position through it, for a note moving this far through its cycle
+        each sample. A table resynthesised from a sample knows how many harmonics each of its frames holds, so it's
+        read at the brightest band limit whenever those all fit under half the sample rate: its own key then plays
+        everything the sample had. Any other table goes by the note's frequency alone, as levelFor does. */
+    inline int levelFor (const Table& table, float position, double cyclesPerSample) noexcept
+    {
+        const auto allowed = 0.5 / juce::jmax (1.0e-9, cyclesPerSample);
+
+        if (! table.highest.empty())
+        {
+            const auto frame = juce::jlimit (0, numFrames - 2, (int) (position * (float) (numFrames - 1)));
+
+            if ((double) juce::jmax (table.highest[(size_t) frame], table.highest[(size_t) frame + 1]) <= allowed)
+                return 0;
+
+            for (int level = 1; level < numLevels; ++level)
+                if ((double) heldAt (level) <= allowed)
+                    return level;
+
+            return numLevels - 1;
+        }
+
+        for (int level = 0; level < numLevels; ++level)
+            if ((double) (maxHarmonics >> level) <= allowed)
+                return level;
+
+        return numLevels - 1;
+    }
+
+    /** A table read at a position through it (0 to 1) and a phase through its cycle (0 to 1), at a band limit:
+        straight between samples, and between the two frames either side of the position. */
+    inline float read (const Table& table, float position, double phase, int level) noexcept
+    {
+        const auto framePosition = juce::jlimit (0.0f, 1.0f, position) * (float) (numFrames - 1);
+        const auto frame = juce::jmin ((int) framePosition, numFrames - 2);
+        const auto frameMix = framePosition - (float) frame;
+
+        const auto place = phase * levelSize (level);
+        const auto index = juce::jmin ((int) place, levelSize (level) - 1);
+        const auto between = (float) (place - index);
+
+        const auto* a = table.frame (level, frame);
+        const auto* b = table.frame (level, frame + 1);
+        const auto sampleA = a[index] + between * (a[index + 1] - a[index]);
+        const auto sampleB = b[index] + between * (b[index + 1] - b[index]);
+        return sampleA + frameMix * (sampleB - sampleA);
+    }
+
+    /** A table resynthesised from a sample, read as read does it, but along a smooth curve through the four samples
+        around the phase (a cubic B-spline) rather than straight between two. A sample's waveforms can be full of high
+        harmonics, noise above all, and straight lines between a wave's points put a little of each harmonic back at
+        the wrong frequency: about a tenth of the highest ones a waveform can hold, against a hundredth of that this
+        way. A curve like this doesn't pass through the points it's drawn from, so what such a table keeps aren't its
+        waveforms' own points but the ones whose curve passes through those (see make): read at a point, it gives the
+        waveform there exactly, and between two, all but. */
+    inline float readFine (const Table& table, float position, double phase, int level) noexcept
+    {
+        const auto size = levelSize (level), mask = size - 1;
+        const auto framePosition = juce::jlimit (0.0f, 1.0f, position) * (float) (numFrames - 1);
+        const auto frame = juce::jmin ((int) framePosition, numFrames - 2);
+        const auto frameMix = framePosition - (float) frame;
+
+        const auto place = phase * size;
+        const auto index = (int) place;
+        const auto t = (float) (place - index), t2 = t * t, t3 = t2 * t;
+        const auto w0 = (1.0f - 3.0f * t + 3.0f * t2 - t3) * (1.0f / 6.0f);
+        const auto w1 = (4.0f - 6.0f * t2 + 3.0f * t3) * (1.0f / 6.0f);
+        const auto w2 = (1.0f + 3.0f * t + 3.0f * t2 - 3.0f * t3) * (1.0f / 6.0f);
+        const auto w3 = t3 * (1.0f / 6.0f);
+        const auto i0 = (size_t) ((index - 1) & mask), i1 = (size_t) (index & mask), i2 = (size_t) ((index + 1) & mask), i3 = (size_t) ((index + 2) & mask);
+
+        const auto* a = table.frame (level, frame);
+        const auto* b = table.frame (level, frame + 1);
+        const auto sampleA = w0 * a[i0] + w1 * a[i1] + w2 * a[i2] + w3 * a[i3];
+        const auto sampleB = w0 * b[i0] + w1 * b[i1] + w2 * b[i2] + w3 * b[i3];
+        return sampleA + frameMix * (sampleB - sampleA);
+    }
+
+    /** A table read at a band limit by whichever of read and readFine it's made for: one resynthesised from a sample
+        for readFine, and every other for read. */
+    inline float readBest (const Table& table, float position, double phase, int level) noexcept
+    {
+        return table.highest.empty() ? read (table, position, phase, level) : readFine (table, position, phase, level);
+    }
+
+    /** How many of a note's cycles it takes to go through a table's waveform once, when the note plays the table as
+        any other, without replaying it: one, but for a table resynthesised from a pitched sample whose waveforms
+        hold several cycles of its pitch (see Replay::cycles), which would otherwise play that many times too high. */
+    inline double cyclesIn (const Table& table) noexcept
+    {
+        return table.replay != nullptr && table.replay->pitched ? (double) juce::jmax (1, table.replay->cycles) : 1.0;
+    }
 
     //==================================================================================================================
     /** Tables drawn by hand, kept in the Custom category, after every built-in table: Custom 1 to Custom 16. Each is
@@ -133,15 +237,29 @@ namespace Wavetables
     /** One cycle taken from a sample, peaking at no more than 1. */
     using Cycle = std::array<float, cycleSize>;
 
-    /** A table made from a sample: its cycles, and where they came from, so it can be loaded again to change it. */
+    /** A table made from a sample: its cycles, and where they came from, so it can be loaded again to change it.
+
+        One resynthesised from a sample (see Resynthesis) has more: how tall each cycle stands against the tallest,
+        as its frames keep their own heights rather than all peaking alike; how the sample played, for a note to
+        replay; and how it was asked for, so it opens the same way to be made again. */
     struct Sampled
     {
         std::vector<Cycle> cycles;
         juce::String source;                        // the sample's file
         double start = 0.0, end = 0.0;              // the stretch of it the cycles were taken from, in seconds
         juce::String name;                          // what it's called, or empty to go by its slot's name
+        std::vector<float> gains;                   // resynthesised: each cycle's height, from 0 to 1 (each is kept peaking at 1)
+        std::shared_ptr<const Replay> replay;       // resynthesised: how the sample played
+        int way = 0;                                // resynthesised: how it was to be cut into cycles (a Resynthesis::Way)
+        int rootNote = -1;                          // resynthesised: the key chosen to play it as it was, or -1 if it was left to be found
 
-        bool operator== (const Sampled& other) const   { return cycles == other.cycles; }
+        bool isResynthesised() const noexcept       { return replay != nullptr && gains.size() == cycles.size(); }
+
+        bool operator== (const Sampled& other) const
+        {
+            return cycles == other.cycles && gains == other.gains
+                && ((replay == nullptr) == (other.replay == nullptr)) && (replay == nullptr || *replay == *other.replay);
+        }
     };
 
     int firstSampled();
@@ -159,6 +277,10 @@ namespace Wavetables
 
     /** A sample slot's table, or one with no cycles if it hasn't been loaded. */
     Sampled sampledOf (int index);
+
+    /** How the sample played that a table was resynthesised from, or nothing for any other table: quick to ask,
+        where sampledOf copies every cycle. */
+    std::shared_ptr<const Replay> replayOf (int index);
 
     /** Keeps a table made from a sample in the first free sample slot, and gives its index, or -1 if all are taken. */
     int addSampled (const Sampled&);
@@ -179,6 +301,10 @@ namespace Wavetables
 
     /** Keeps the sample tables in this file rather than the usual one (for the tests). */
     void useSampledFile (const juce::File&);
+
+    /** Makes the table a sample's cycles would play as, without keeping it anywhere: for hearing one before it's
+        kept, and for measuring how close it comes. */
+    std::unique_ptr<Table> makeTable (const Sampled&);
 
     /** Curves that make a copy of any table, built-in or drawn, to draw on: frames taken evenly through it from its
         first to its last, each one cycle of curvePoints points (its frame with up to 128 harmonics, as many as a
