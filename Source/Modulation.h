@@ -377,7 +377,7 @@ namespace Modulation
 
         /** Counts the times a target's been jumped rather than swept: moved more than 1% of its travel from one
             sample to the next, as when a note starts an LFO or envelope over, a saw wraps round, a square or S&H
-            steps, or a fast attack leaps. Even a 30 Hz LFO over the whole travel moves about a tenth of that. */
+            steps, or a fast attack leaps. Even a 200 Hz LFO over the whole travel moves under three quarters of that. */
         int getJumps (int target) const noexcept                { return jumps[(size_t) target].load (std::memory_order_relaxed); }
 
         /** What moves a target in one slot (inactive if nothing does), and everything moving it. */

@@ -581,8 +581,8 @@ namespace
             processor.setParameterValue (Engine::lfoRateID (0), 0.5f);
             processor.setParameterValue (Engine::lfoRetriggerID (0), 1.0f);
             processor.setParameterValue (Engine::lfoUnipolarID (0), 1.0f);
-            processor.setParameterValue (Engine::lfoShapeID (1), 0.0f);         // a 30 Hz sine, as fast as they go
-            processor.setParameterValue (Engine::lfoRateID (1), 30.0f);
+            processor.setParameterValue (Engine::lfoShapeID (1), 0.0f);         // a 200 Hz sine, as fast as they go
+            processor.setParameterValue (Engine::lfoRateID (1), 200.0f);
             processor.prepareToPlay (48000.0, 512);
             processor.modulation.setAssignment (position1, { 0, 1.0f, 0.0f, false });
             processor.modulation.setAssignment (position2, { 1, 1.0f, 0.0f, false });

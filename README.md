@@ -111,7 +111,7 @@ The screen has a card for each across the top, LFO 1 to 5, Env 1 to 5, then Velo
 
 - **An LFO** swings what it moves either side of where it's set, all the time.
   - **Wave:** Sine, Triangle, Saw, Ramp, Square, S&H (a new random level each cycle), or Random (a smooth glide to a new random level each cycle).
-  - **Rate:** 0.02 to 30 Hz.
+  - **Rate:** 0.02 to 200 Hz. Fast enough to reach audio rates, where an LFO on a tune, level, position or filter stops sounding like a sweep and starts adding new tones of its own, as FM and AM do. The effects' dials follow an LFO only once per block of audio, so a fast LFO on them steps rather than sweeps.
   - **Retrigger:** starts the wave again from the beginning with each note.
   - **Unipolar:** moves controls one way from where they're set, rather than either side.
   - **Sync:** runs it at the host's tempo, as in EZ Synth. The **Rate** dial then sets how many cycles it runs a beat instead of hertz, snapping to 1/16, 1/8, 1/6, 1/4, 1/3, 1/2, 1, 2, 3, 4, 6 or 8 per beat (1 to start with). At 1 per beat a cycle lasts a quarter note in 4/4; at 1/4, a whole bar. The tempo it follows is shown beside the switch. With no host tempo, as in the standalone app, it follows 120 BPM, shown as *120 BPM, no host tempo*. When the tempo changes, it carries on from where it is in its cycle rather than jumping. Its rate in hertz is kept for when Sync is turned off again.
@@ -275,7 +275,7 @@ All of these can be automated from a host:
 | Reverb Decay | 0.1 – 20 s |
 | Chorus, Delay and Reverb Osc 1–4 Mix | 0 – 100% |
 | LFO 1–5 Shape | Sine, Triangle, Saw, Ramp, Square, S&H, Random |
-| LFO 1–5 Rate | 0.02 – 30 Hz |
+| LFO 1–5 Rate | 0.02 – 200 Hz |
 | LFO 1–5 Retrigger, Unipolar, Sync, Start On Play | on or off |
 | LFO 1–5 Beat Rate | 1/16 – 8 per beat, used when Sync is on |
 | Env 1–5 Attack | 1 ms – 10 s |

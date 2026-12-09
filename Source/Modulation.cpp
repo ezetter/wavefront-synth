@@ -217,7 +217,7 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
     for (int i = 0; i < numLfos; ++i)
     {
         const auto name = "LFO " + String (i + 1);
-        auto rateRange = exponentialRange (0.02f, 30.0f);
+        auto rateRange = exponentialRange (0.02f, 200.0f);
 
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { lfoShapeID (i), 1 }, name + " Shape", getShapeNames(),
                                                             defaultShapes[(size_t) i]));
@@ -487,7 +487,7 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         blockByVelocity[(size_t) t] = velocity.isActive();
         blockVelocityScales[(size_t) t] = scaleOf (velocity);
 
-        constexpr float jumpSize = 0.01f;
+        constexpr float jumpSize = 0.02f;
         auto& lastOffset = lastOffsets[(size_t) t];
 
         if (! moved[(size_t) t])

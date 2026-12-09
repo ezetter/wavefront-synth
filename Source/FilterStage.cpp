@@ -140,12 +140,13 @@ void FilterStage::prepare (double newSampleRate, const Settings& settings)
 {
     sampleRate = newSampleRate;
 
-    // Quick enough to follow an LFO at 100 Hz, slow enough not to click.
-    cutoff.reset (sampleRate, 0.0015);
-    q.reset (sampleRate, 0.0015);
+    // Quick enough to follow an LFO at 200 Hz, slow enough not to click: a little longer than the 16 samples between
+    // each note's filter updates, so each glides into the next.
+    cutoff.reset (sampleRate, 0.0005);
+    q.reset (sampleRate, 0.0005);
     mix.reset (sampleRate, 0.02);
     typeMix.reset (sampleRate, 0.02);
-    notchCut.reset (sampleRate, 0.0015);
+    notchCut.reset (sampleRate, 0.0005);
 
     jumpTo (settings);
 }
