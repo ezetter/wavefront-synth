@@ -34,11 +34,19 @@ namespace
         { "delayMix1", "Delay Osc 1 Mix" }, { "delayMix2", "Delay Osc 2 Mix" }, { "delayMix3", "Delay Osc 3 Mix" }, { "delayMix4", "Delay Osc 4 Mix" },
         { "reverbDelay", "Reverb Pre-delay" }, { "reverbSize", "Reverb Size" }, { "reverbDecay", "Reverb Decay" }, { "reverbMix", "Reverb Mix" },
         { "reverbMix1", "Reverb Osc 1 Mix" }, { "reverbMix2", "Reverb Osc 2 Mix" }, { "reverbMix3", "Reverb Osc 3 Mix" }, { "reverbMix4", "Reverb Osc 4 Mix" },
+        { "lfo1Rate", "LFO 1 Rate" }, { "lfo2Rate", "LFO 2 Rate" }, { "lfo3Rate", "LFO 3 Rate" }, { "lfo4Rate", "LFO 4 Rate" },
+        { "lfo5Rate", "LFO 5 Rate" },
     } };
 
     // Each LFO and envelope starts out different, so they're ready to use as they are.
     constexpr std::array<int, numLfos> defaultShapes { sine, triangle, saw, random, square };
     constexpr std::array<float, numLfos> defaultRates { 0.5f, 2.0f, 5.0f, 0.2f, 8.0f };
+
+    // How slow and fast an LFO can run, set or moved.
+    constexpr float slowestRate = 0.02f, fastestRate = 200.0f;
+
+    // How far an assignment moves its control, either way, at its full range.
+    float scaleOf (const Assignment& a) noexcept     { return (a.inverted ? -1.0f : 1.0f) * a.range; }
 
     struct EnvelopeDefaults { float attack, decay, sustain, release; };
     constexpr std::array<EnvelopeDefaults, numEnvelopes> envelopeDefaults { {
@@ -217,7 +225,7 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
     for (int i = 0; i < numLfos; ++i)
     {
         const auto name = "LFO " + String (i + 1);
-        auto rateRange = exponentialRange (0.02f, 200.0f);
+        auto rateRange = exponentialRange (slowestRate, fastestRate);
 
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { lfoShapeID (i), 1 }, name + " Shape", getShapeNames(),
                                                             defaultShapes[(size_t) i]));
@@ -256,6 +264,9 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
 void Engine::prepare (double newSampleRate, int maximumBlockSize)
 {
     sampleRate = newSampleRate;
+
+    // A controller glides to where it's been moved over about 20 ms, so turning it never steps.
+    controllerGlide = 1.0f - std::exp (-1.0f / (0.02f * (float) sampleRate));
     const auto size = (size_t) maximumBlockSize;
 
     for (auto& list : lfoPhases)        list.assign (size, 0.0f);
@@ -335,9 +346,23 @@ void Engine::runSources (int start, int end)
     if (start >= end)
         return;
 
-    const auto dt = (float) (1.0 / sampleRate);
+    const auto dt = 1.0 / sampleRate;
 
-    for (int l = 0; l < numLfos; ++l)
+    // The envelopes first, as they can move the LFOs' rates.
+    for (int e = 0; e < numEnvelopes; ++e)
+    {
+        auto& newest = envelopes[(size_t) e].newest;
+        const auto& steps = envelopeSteps[(size_t) e];
+        auto* values = sourceValues[(size_t) envelopeSource (e)].data();
+
+        for (int i = start; i < end; ++i)
+            values[i] = newest.tick (steps);
+    }
+
+    // Then the LFOs, those moving others' rates before the ones they move.
+    const auto octaves = std::log ((double) fastestRate / (double) slowestRate);
+
+    for (const auto l : lfoOrder)
     {
         auto& lfo = lfos[(size_t) l];
         // Synced to the tempo, it runs a number of cycles a beat, carrying on from where it is as the tempo changes.
@@ -349,7 +374,8 @@ void Engine::runSources (int start, int end)
             hertz = beatRates[(size_t) rate] * tempo / 60.0;
         }
 
-        const auto step = (float) hertz * dt;
+        const auto setStep = (float) (hertz * dt);
+        const auto rateMoved = rateMovers[(size_t) l].any();
         const auto shape = (int) lfo.shape->load();
         const auto seed = (juce::uint32) (l * 77 + 1);
         auto* phases = lfoPhases[(size_t) l].data();
@@ -362,6 +388,12 @@ void Engine::runSources (int start, int end)
             cycles[i] = lfo.cycle;
             values[i] = shapeValue (shape, lfo.phase, lfo.cycle, seed);
 
+            // Its rate moved along the Rate dial's travel, evenly through the octaves, never past either end.
+            auto step = setStep;
+            if (rateMoved)
+                step = (float) (juce::jlimit ((double) slowestRate, (double) fastestRate,
+                                              hertz * std::exp ((double) rateOffsetAt (l, i) * octaves)) * dt);
+
             lfo.phase += step;
             if (lfo.phase >= 1.0f)
             {
@@ -370,16 +402,47 @@ void Engine::runSources (int start, int end)
             }
         }
     }
+}
 
-    for (int e = 0; e < numEnvelopes; ++e)
+int Engine::lfoMovingRateOf (int lfo) const noexcept
+{
+    const auto source = assignments[(size_t) lfoRateTarget (lfo)][(size_t) motionSlot].source.load();
+    return juce::isPositiveAndBelow (source, numLfos) ? source : -1;
+}
+
+float Engine::rateOffsetAt (int lfo, int sample) noexcept
+{
+    const auto& movers = rateMovers[(size_t) lfo];
+    const auto& motion = movers.slots[motionSlot];
+    const auto& velocity = movers.slots[velocitySlot];
+    const auto& controller = movers.slots[midiSlot];
+    const auto target = (size_t) lfoRateTarget (lfo);
+
+    // What every note shares: the LFO moving it, which has run through this sample already, and a MIDI controller.
+    auto common = 0.0f;
+
+    if (motion.isActive() && ! isEnvelope (motion.source))
+        common += scaleOf (motion) * lfoOutput (motion.source, sample, motion.phase);
+
+    if (controller.isActive())
     {
-        auto& newest = envelopes[(size_t) e].newest;
-        const auto& steps = envelopeSteps[(size_t) e];
-        auto* values = sourceValues[(size_t) envelopeSource (e)].data();
-
-        for (int i = start; i < end; ++i)
-            values[i] = newest.tick (steps);
+        auto& smoothed = smoothedRateControllers[(size_t) lfo];
+        smoothed += (controllerValues[(size_t) controller.controller].load (std::memory_order_relaxed) - smoothed) * controllerGlide;
+        common += scaleOf (controller) * smoothed;
     }
+
+    // Then the newest note's envelope and velocity.
+    auto offset = common;
+
+    if (motion.isActive() && isEnvelope (motion.source))
+        offset += scaleOf (motion) * sourceValues[(size_t) motion.source][(size_t) sample];
+
+    if (velocity.isActive())
+        offset += scaleOf (velocity) * (newestVelocity.load (std::memory_order_relaxed) - 1.0f);
+
+    commonOffsets[target][(size_t) sample] = common;
+    offsets[target][(size_t) sample] = offset;
+    return offset;
 }
 
 float Engine::lfoOutput (int lfo, int sample, float phaseShift) const noexcept
@@ -423,6 +486,40 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         steps.releaseFactor = std::exp (-dt * 5.0f / envelope.release->load());
         steps.sustain = envelope.sustain->load();
     }
+
+    // What moves each LFO's rate this block, and the order they run in: an LFO moving another's rate runs first, so
+    // the one it moves can follow it sample by sample. (A loop can't be set, but one caught while being changed would
+    // be let go of.)
+    for (int l = 0; l < numLfos; ++l)
+        rateMovers[(size_t) l] = getMovers (lfoRateTarget (l));
+
+    const auto movingRate = [this] (int lfo)
+    {
+        const auto source = rateMovers[(size_t) lfo].slots[motionSlot].source;
+        return juce::isPositiveAndBelow (source, numLfos) ? source : -1;
+    };
+
+    std::array<int, numLfos> depths {};
+
+    for (int l = 0; l < numLfos; ++l)
+    {
+        auto depth = 0;
+        for (auto lfo = movingRate (l); lfo >= 0 && depth <= numLfos; lfo = movingRate (lfo))
+            ++depth;
+
+        if (depth > numLfos)
+        {
+            rateMovers[(size_t) l].slots[motionSlot].source = -1;
+            depth = 0;
+        }
+
+        depths[(size_t) l] = depth;
+    }
+
+    for (int l = 0; l < numLfos; ++l)
+        lfoOrder[(size_t) l] = l;
+
+    std::stable_sort (lfoOrder.begin(), lfoOrder.end(), [&depths] (int a, int b) { return depths[(size_t) a] < depths[(size_t) b]; });
 
     int done = 0;
 
@@ -468,18 +565,16 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
 
     runSources (done, numSamples);
 
-    // A controller glides to where it's been moved over about 20 ms, so turning it never steps.
-    const auto glide = 1.0f - std::exp (-1.0f / (0.02f * (float) sampleRate));
-
     // How far each target's moved, sample by sample: what its LFO or envelope, velocity and MIDI controller move it
     // by, added up.
     for (int t = 0; t < numTargets; ++t)
     {
-        const auto movers = getMovers (t);
+        // An LFO's rate was worked out as the LFO ran, from what moved it then.
+        const auto rate = isLfoRate (t);
+        const auto movers = rate ? rateMovers[(size_t) lfoOfRate (t)] : getMovers (t);
         const auto& motion = movers.slots[motionSlot];
         const auto& velocity = movers.slots[velocitySlot];
         const auto& controller = movers.slots[midiSlot];
-        const auto scaleOf = [] (const Assignment& a) { return (a.inverted ? -1.0f : 1.0f) * a.range; };
 
         moved[(size_t) t] = movers.any() && numSamples > 0;
         blockEnvelopes[(size_t) t] = motion.isActive() && isEnvelope (motion.source) ? motion.source - numLfos : -1;
@@ -501,47 +596,51 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         }
 
         auto* out = offsets[(size_t) t].data();
-        auto* common = commonOffsets[(size_t) t].data();
-        std::fill (common, common + numSamples, 0.0f);
 
-        // What every note shares: an LFO, and a MIDI controller.
-        if (motion.isActive() && ! isEnvelope (motion.source))
+        if (! rate)
         {
-            const auto scale = scaleOf (motion);
-            for (int i = 0; i < numSamples; ++i)
-                common[i] += scale * lfoOutput (motion.source, i, motion.phase);
-        }
+            auto* common = commonOffsets[(size_t) t].data();
+            std::fill (common, common + numSamples, 0.0f);
 
-        if (controller.isActive())
-        {
-            const auto scale = scaleOf (controller);
-            const auto value = controllerValues[(size_t) controller.controller].load (std::memory_order_relaxed);
-            auto& smoothed = smoothedControllers[(size_t) t];
-
-            for (int i = 0; i < numSamples; ++i)
+            // What every note shares: an LFO, and a MIDI controller.
+            if (motion.isActive() && ! isEnvelope (motion.source))
             {
-                smoothed += (value - smoothed) * glide;
-                common[i] += scale * smoothed;
+                const auto scale = scaleOf (motion);
+                for (int i = 0; i < numSamples; ++i)
+                    common[i] += scale * lfoOutput (motion.source, i, motion.phase);
             }
-        }
 
-        std::copy (common, common + numSamples, out);
+            if (controller.isActive())
+            {
+                const auto scale = scaleOf (controller);
+                const auto value = controllerValues[(size_t) controller.controller].load (std::memory_order_relaxed);
+                auto& smoothed = smoothedControllers[(size_t) t];
 
-        // Then the newest note's own: its envelope, and its velocity (none for the hardest, the whole range for the
-        // softest).
-        if (blockEnvelopes[(size_t) t] >= 0)
-        {
-            const auto scale = scaleOf (motion);
-            const auto* values = sourceValues[(size_t) motion.source].data();
-            for (int i = 0; i < numSamples; ++i)
-                out[i] += scale * values[i];
-        }
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    smoothed += (value - smoothed) * controllerGlide;
+                    common[i] += scale * smoothed;
+                }
+            }
 
-        if (velocity.isActive())
-        {
-            const auto offset = scaleOf (velocity) * (newestVelocity.load (std::memory_order_relaxed) - 1.0f);
-            for (int i = 0; i < numSamples; ++i)
-                out[i] += offset;
+            std::copy (common, common + numSamples, out);
+
+            // Then the newest note's own: its envelope, and its velocity (none for the hardest, the whole range for the
+            // softest).
+            if (blockEnvelopes[(size_t) t] >= 0)
+            {
+                const auto scale = scaleOf (motion);
+                const auto* values = sourceValues[(size_t) motion.source].data();
+                for (int i = 0; i < numSamples; ++i)
+                    out[i] += scale * values[i];
+            }
+
+            if (velocity.isActive())
+            {
+                const auto offset = scaleOf (velocity) * (newestVelocity.load (std::memory_order_relaxed) - 1.0f);
+                for (int i = 0; i < numSamples; ++i)
+                    out[i] += offset;
+            }
         }
 
         // A jump anywhere in the block, from the block before's last sample on.
@@ -599,14 +698,37 @@ void Engine::clearAssignment (int target, int slot)
     ++version;
 }
 
-void Engine::setAssignment (int target, const Assignment& assignment)
+bool Engine::wouldLoop (int target, int source) const noexcept
+{
+    if (! isLfoRate (target) || ! juce::isPositiveAndBelow (source, numLfos))
+        return false;
+
+    // Back from the source through what moves each one's rate: reaching the LFO it would move closes a loop.
+    const auto movedLfo = lfoOfRate (target);
+    auto lfo = source;
+
+    for (int step = 0; step <= numLfos && lfo >= 0; ++step)
+    {
+        if (lfo == movedLfo)
+            return true;
+
+        lfo = lfoMovingRateOf (lfo);
+    }
+
+    return lfo >= 0;
+}
+
+bool Engine::setAssignment (int target, const Assignment& assignment)
 {
     // Only the sources with cards move any control; the pointer has its own.
     if (! juce::isPositiveAndBelow (assignment.source, numAllSources))
     {
         jassertfalse;
-        return;
+        return false;
     }
+
+    if (wouldLoop (target, assignment.source))
+        return false;
 
     auto& shared = assignments[(size_t) target][(size_t) slotOf (assignment.source)];
     shared.range.store (juce::jlimit (0.0f, 1.0f, assignment.range));
@@ -615,6 +737,7 @@ void Engine::setAssignment (int target, const Assignment& assignment)
     shared.controller.store (juce::jlimit (0, 127, assignment.controller));
     shared.source.store (assignment.source);
     ++version;
+    return true;
 }
 
 PointerAssignment Engine::getPointerAssignment (int osc) const noexcept

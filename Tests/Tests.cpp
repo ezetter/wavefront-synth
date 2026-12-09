@@ -1016,6 +1016,89 @@ namespace
     }
 
     /** The filters' responses, as the Filters screen draws them, and a filter's effect on a note. */
+    /** LFOs and envelopes moving LFOs' rates, with no loops. */
+    void checkLfoRates()
+    {
+        using namespace Modulation;
+
+        // An LFO can't move its own rate, nor round in a loop through others, which a loaded sound can't have either.
+        {
+            WavefrontsProcessor processor;
+            auto& engine = processor.modulation;
+            const auto byLfo = [] (int lfo) { return Assignment { lfo, 0.5f, 0.0f, false }; };
+
+            check (! engine.setAssignment (lfo1Rate, byLfo (0)) && ! engine.isModulated (lfo1Rate), "LFO 1 moved its own rate");
+            check (engine.setAssignment (lfo2Rate, byLfo (0)), "LFO 1 couldn't move LFO 2's rate");
+            check (engine.setAssignment (lfo3Rate, byLfo (1)), "LFO 2 couldn't move LFO 3's rate");
+            check (engine.wouldLoop (lfo1Rate, 2) && ! engine.setAssignment (lfo1Rate, byLfo (2)) && ! engine.isModulated (lfo1Rate),
+                   "LFO 3 moved LFO 1's rate, round in a loop");
+            check (engine.wouldLoop (lfo2Rate, 2) && ! engine.wouldLoop (lfo2Rate, 3) && ! engine.wouldLoop (chorusRate, 0),
+                   "the loops weren't found as they are");
+            check (engine.setAssignment (lfo1Rate, byLfo (3)), "LFO 4 couldn't move LFO 1's rate, at the head of the line");
+            check (engine.setAssignment (lfo1Rate, { envelopeSource (0), 0.5f, 0.0f, false })
+                       && engine.setAssignment (lfo1Rate, { velocitySource, 0.5f, 0.0f, false }),
+                   "an envelope or velocity couldn't move an LFO's rate");
+
+            // LFO 3's rate moved by an envelope in LFO 2's place, it's free to move LFO 2's rate.
+            check (! engine.setAssignment (lfo2Rate, byLfo (2)), "LFO 3 moved LFO 2's rate while LFO 2 moved its own");
+            engine.setAssignment (lfo3Rate, { envelopeSource (1), 0.5f, 0.0f, false });
+            check (engine.setAssignment (lfo2Rate, byLfo (2)), "LFO 3 couldn't move LFO 2's rate once LFO 2 let go of its own");
+
+            juce::ValueTree tree (Engine::treeType);
+            for (const auto& [target, lfo] : { std::pair { "lfo2Rate", 0 }, std::pair { "lfo1Rate", 1 } })
+                tree.appendChild (juce::ValueTree ("Assignment", { { "target", target }, { "source", lfo }, { "range", 0.5f } }), nullptr);
+
+            engine.fromValueTree (tree);
+            check (engine.getAssignment (lfo2Rate, motionSlot).source == 0 && ! engine.isModulated (lfo1Rate),
+                   "a sound with a loop in it loaded it");
+        }
+
+        // How many cycles LFO 1 runs in two seconds, at 1 Hz, with something moving its rate.
+        const auto cyclesWith = [] (std::function<void (WavefrontsProcessor&)> setUp)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.setParameterValue (Engine::lfoRateID (0), 1.0f);
+            setUp (processor);
+
+            juce::MidiBuffer played;
+            played.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+            auto cycles = 0;
+            auto last = processor.modulation.getLfoPhase (0);
+
+            run (processor, 2 * 48000 / 512, played, [&]
+            {
+                const auto now = processor.modulation.getLfoPhase (0);
+                cycles += now < last ? 1 : 0;
+                last = now;
+            });
+
+            return cycles;
+        };
+
+        const auto unmoved = cyclesWith ([] (WavefrontsProcessor&) {});
+        check (unmoved >= 1 && unmoved <= 2, "LFO 1 at 1 Hz ran " + juce::String (unmoved) + " cycles in two seconds");
+
+        // Env 1 holding at 70%, at a quarter of the range, moves it 17.5% of the way through 0.02 to 200 Hz's four
+        // decades: five times as fast.
+        const auto byEnvelope = cyclesWith ([] (WavefrontsProcessor& p)
+        {
+            p.modulation.setAssignment (lfo1Rate, { envelopeSource (0), 0.25f, 0.0f, false });
+        });
+        check (byEnvelope >= 9 && byEnvelope <= 11, "Env 1 moving LFO 1's rate ran it " + juce::String (byEnvelope) + " cycles");
+
+        // LFO 2, a unipolar square at 0.5 Hz, at a quarter of the range, runs it ten times as fast for a second, then
+        // as set.
+        const auto byLfo = cyclesWith ([] (WavefrontsProcessor& p)
+        {
+            p.setParameterValue (Engine::lfoShapeID (1), (float) square);
+            p.setParameterValue (Engine::lfoRateID (1), 0.5f);
+            p.setParameterValue (Engine::lfoUnipolarID (1), 1.0f);
+            p.modulation.setAssignment (lfo1Rate, { 1, 0.25f, 0.0f, false });
+        });
+        check (byLfo >= 10 && byLfo <= 12, "LFO 2 moving LFO 1's rate ran it " + juce::String (byLfo) + " cycles");
+    }
+
     void checkFilters()
     {
         const auto near = [] (float a, float b, float tolerance) { return std::abs (a - b) <= tolerance; };
@@ -1679,6 +1762,7 @@ int main()
     checkFourOscillators();
     checkGranularity();
     checkModulation();
+    checkLfoRates();
     checkTempoSync();
     checkTuning();
     checkTables();

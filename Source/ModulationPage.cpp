@@ -630,11 +630,15 @@ private:
         {
             // An LFO or envelope takes the place of another; velocity and a controller move it as well as anything else.
             const auto assignment = engine.getAssignment (target, slotOf (source));
+            const auto loops = engine.wouldLoop (target, source);
 
-            if (assignment.isActive() && assignment.source != source)
+            // An LFO can't move its own rate, nor that of one moving its rate, however many LFOs round.
+            if (loops)
+                name << (lfoOfRate (target) == source ? "  (its own rate)" : "  (would loop back)");
+            else if (assignment.isActive() && assignment.source != source)
                 name << "  (instead of " << assignment.getShortName() << ")";
 
-            to.addItem (target + 1, name, true, assignment.source == source);
+            to.addItem (target + 1, name, ! loops, assignment.source == source);
             return assignment.source == source;
         };
 
@@ -670,6 +674,7 @@ private:
         group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMaster, chorusMix1, chorusMix2, chorusMix3, chorusMix4 });
         group ("Delay", { delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4 });
         group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4 });
+        group ("LFOs", { lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate });
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
                             [safeThis = juce::Component::SafePointer<MovesList> (this), source] (int result)
@@ -711,6 +716,7 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         const auto colour = Look::sourceColour (l);
         controls.shape = std::make_unique<ShapePicker> (processor, l);
         controls.rate = std::make_unique<Dial> (processor.parameters, Engine::lfoRateID (l), "Rate", colour);
+        controls.rate->setModulation (processor, lfoRateTarget (l));
         controls.retrigger = std::make_unique<Switch> (processor.parameters, Engine::lfoRetriggerID (l), "Retrigger", colour);
         controls.unipolar = std::make_unique<Switch> (processor.parameters, Engine::lfoUnipolarID (l), "Unipolar", colour);
         controls.beatRate = std::make_unique<Dial> (processor.parameters, Engine::lfoBeatRateID (l), "Rate", colour);

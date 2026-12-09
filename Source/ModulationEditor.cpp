@@ -174,6 +174,16 @@ void ModulationEditor::showAssignments()
     phase.setValue (motion.phase * 360.0, juce::dontSendNotification);
     phase.setEnabled (motion.isActive() && motion.source < numLfos);
 
+    // An LFO can't move its own rate, nor that of one moving its rate, however many LFOs round.
+    for (int s = 0; s < numLfos; ++s)
+    {
+        const auto loops = engine.wouldLoop (target, s);
+        source.setItemEnabled (idOf (s), ! loops);
+        source.changeItemText (idOf (s), getSourceName (s) + (! loops ? juce::String()
+                                                              : isLfoRate (target) && lfoOfRate (target) == s ? "  (its own rate)"
+                                                                                                             : "  (would loop back)"));
+    }
+
     const auto midi = engine.getAssignment (target, midiSlot);
     controller.setSelectedId (midi.controller + 1, juce::dontSendNotification);
 

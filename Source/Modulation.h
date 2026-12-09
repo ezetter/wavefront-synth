@@ -15,7 +15,8 @@
     is moved by the pointer on the Play screen's pad too (see PointerAssignment).
 
     An LFO runs once for the whole synth, all the time, and with Retrigger on, starts its wave again with each note
-    played. With Sync on, as in EZ Synth, it runs a number of cycles a beat at the host's tempo (or 120 BPM with no
+    played. Another LFO, an envelope, velocity or a MIDI controller can move its rate, though never round in a loop
+    (see lfoRateTarget). With Sync on, as in EZ Synth, it runs a number of cycles a beat at the host's tempo (or 120 BPM with no
     host tempo, as in the standalone app) rather than its rate in hertz, carrying on from where it is as the tempo
     changes. With Start on Play, on to start with, it starts when the host starts playing: synced, lined up with the
     bar, and otherwise from the start of its cycle. An envelope runs separately for every note: it starts its attack as the note starts, and lets go into its
@@ -83,6 +84,7 @@ namespace Modulation
         chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMaster, chorusMix1, chorusMix2, chorusMix3, chorusMix4,
         delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4,
         reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4,
+        lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate,
         numTargets
     };
 
@@ -94,6 +96,14 @@ namespace Modulation
     constexpr int chorusMixTarget (int osc) noexcept        { return chorusMix1 + osc; }
     constexpr int delayMixTarget (int osc) noexcept         { return delayMix1 + osc; }
     constexpr int reverbMixTarget (int osc) noexcept        { return reverbMix1 + osc; }
+
+    /** Each LFO's (numbered from 0) rate, as a target. Moving it speeds the LFO up or slows it down as its Rate dial
+        does, evenly through the octaves: at 100% range, the whole way from 0.02 Hz to 200 Hz. Synced, it speeds up
+        or slows down from its cycles a beat by the same amount. An LFO can't move its own rate, nor the rate of an
+        LFO that moves its rate, however many LFOs round (see Engine::wouldLoop). */
+    constexpr int lfoRateTarget (int lfo) noexcept          { return lfo1Rate + lfo; }
+    constexpr bool isLfoRate (int target) noexcept          { return target >= lfo1Rate && target <= lfo5Rate; }
+    constexpr int lfoOfRate (int rateTarget) noexcept       { return rateTarget - lfo1Rate; }
 
     /** The parameter a target sets. */
     const char* getParameterID (int target);
@@ -385,8 +395,14 @@ namespace Modulation
         Movers getMovers (int target) const noexcept;
         bool isModulated (int target) const noexcept            { return getMovers (target).any(); }
 
-        /** Has a source move a target, in the source's slot: an LFO or envelope takes the place of any other. */
-        void setAssignment (int target, const Assignment&);
+        /** Has a source move a target, in the source's slot: an LFO or envelope takes the place of any other. Refused,
+            returning false, if it would make a loop (see wouldLoop). */
+        bool setAssignment (int target, const Assignment&);
+
+        /** Whether a source moving a target would make a loop: an LFO moving its own rate, or the rate of an LFO
+            that moves its rate, directly or through others (LFO 1 moving LFO 2's rate, which moves LFO 3's, which
+            would move LFO 1's). */
+        bool wouldLoop (int target, int source) const noexcept;
         void clearAssignment (int target, int slot);
 
         /** How the pointer moves an oscillator's position (0 or 1). */
@@ -471,6 +487,13 @@ namespace Modulation
         void newestNoteEnded();
         void runSources (int start, int end);
 
+        /** The LFO moving an LFO's rate, or -1 if none does. */
+        int lfoMovingRateOf (int lfo) const noexcept;
+
+        /** How far an LFO's rate is moved at a sample of the block, from what's moving it this block, which has run
+            through that sample already. */
+        float rateOffsetAt (int lfo, int sample) noexcept;
+
         /** Where an LFO's wave is for a control: its wave shifted by a phase, at a sample of the block. As a share of
             the control's travel, before the range: -0.5 to 0.5, or 0 to 1 if it's unipolar. */
         float lfoOutput (int lfo, int sample, float phaseShift) const noexcept;
@@ -502,6 +525,13 @@ namespace Modulation
         std::array<EnvelopeSteps, numEnvelopes> envelopeSteps {};
         std::array<int, numTargets> blockEnvelopes {};
         std::array<float, numTargets> blockEnvelopeScales {}, blockVelocityScales {};
+
+        // What moves each LFO's rate through the block, the order the LFOs run in, those moving others' rates first,
+        // and each one's MIDI controller, smoothed.
+        std::array<Movers, numLfos> rateMovers;
+        std::array<int, numLfos> lfoOrder { 0, 1, 2, 3, 4 };
+        std::array<float, numLfos> smoothedRateControllers {};
+        float controllerGlide = 0.0f;
 
         // The block just run: each LFO's phase and cycle, and each source's value, at every sample.
         std::array<std::vector<float>, numLfos> lfoPhases;
