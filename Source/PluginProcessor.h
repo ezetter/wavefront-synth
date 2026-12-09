@@ -63,7 +63,13 @@ namespace ParamIDs
     inline constexpr auto reverbMix1 = "reverbMix1";
     inline constexpr auto reverbMix2 = "reverbMix2";
 
-    /** Each oscillator's (numbered from 0) mix of each effect. */
+    /** Each effect's master mix: each oscillator's own mix is a share of it, so at 50% master an oscillator at 50%
+        gets 25%. */
+    inline constexpr auto chorusMaster = "chorusMix";
+    inline constexpr auto delayMaster = "delayMix";
+    inline constexpr auto reverbMaster = "reverbMix";
+
+    /** Each oscillator's (numbered from 0) mix of each effect, as a share of the effect's master mix. */
     inline juce::String chorusMix (int osc)     { return "chorusMix" + juce::String (osc + 1); }
     inline juce::String delayMix (int osc)      { return "delayMix" + juce::String (osc + 1); }
     inline juce::String reverbMix (int osc)     { return "reverbMix" + juce::String (osc + 1); }
@@ -312,8 +318,9 @@ private:
     /** How long the delay waits, in milliseconds: its time, or its note at the tempo if it's synced. */
     float getDelayTime() const;
 
-    /** How much of an effect is mixed in for an oscillator: none when it's switched off, so it plays dry and rests. */
-    float mixOf (const std::atomic<float>* on, int mixTarget) const;
+    /** How much of an effect is mixed in for an oscillator: its own mix as a share of the effect's master mix, or
+        none when the effect's switched off, so it plays dry and rests. */
+    float mixOf (const std::atomic<float>* on, int masterTarget, int mixTarget) const;
 
     /** A target's value for the block just begun, in its own range: where it's set, moved by its LFO or envelope as
         it is at the end of the block. */

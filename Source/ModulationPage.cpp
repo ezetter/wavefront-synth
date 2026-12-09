@@ -647,7 +647,8 @@ private:
         };
 
         group ("Oscillators", { Modulation::position1, Modulation::position2, Modulation::position3, Modulation::position4,
-                                Modulation::level1, Modulation::level2, Modulation::level3, Modulation::level4, Modulation::volume });
+                                Modulation::level1, Modulation::level2, Modulation::level3, Modulation::level4,
+                                Modulation::tune1, Modulation::tune2, Modulation::tune3, Modulation::tune4, Modulation::volume });
 
         // The filters' controls, a submenu for each filter, ticked where this moves one.
         menu.addSectionHeader ("Filters");
@@ -666,9 +667,9 @@ private:
             menu.addSubMenu ("Filter " + juce::String (f + 1), controls, true, nullptr, movesOne);
         }
 
-        group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2, chorusMix3, chorusMix4 });
-        group ("Delay", { delayTime, delayDivision, delayFeedback, delayMix1, delayMix2, delayMix3, delayMix4 });
-        group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2, reverbMix3, reverbMix4 });
+        group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMaster, chorusMix1, chorusMix2, chorusMix3, chorusMix4 });
+        group ("Delay", { delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4 });
+        group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4 });
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
                             [safeThis = juce::Component::SafePointer<MovesList> (this), source] (int result)

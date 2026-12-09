@@ -343,6 +343,76 @@ namespace
         check (wet > 1.0e-4f, "oscillator 2's own reverb mix doesn't ring on");
     }
 
+    /** Each effect's master mix: each oscillator's mix is a share of it, so a master at 50% and an oscillator at 50%
+        sound as a master at 100% and an oscillator at 25% do, and a master at 0 leaves every oscillator dry. They
+        start at 50% master and every oscillator at 100%, and a sound saved before there were masters loads with them
+        at 100%, so it sounds as it did. */
+    void checkMasterMixes()
+    {
+        const auto tailWith = [] (float master, float mix)
+        {
+            WavefrontsProcessor processor;
+            processor.setParameterValue (ParamIDs::reverbOn, 1.0f);
+            processor.setParameterValue (ParamIDs::reverbMaster, master);
+            processor.setParameterValue (ParamIDs::reverbMix1, mix);
+            processor.setParameterValue (ParamIDs::reverbMix2, mix);
+            processor.prepareToPlay (48000.0, 512);
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+            float tail = 0.0f;
+
+            for (int block = 0; block < 200; ++block)
+            {
+                if (block == 30)
+                    midi.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+
+                processor.processBlock (buffer, midi);
+                midi.clear();
+
+                if (block >= 100)
+                    tail = juce::jmax (tail, buffer.getMagnitude (0, 512));
+            }
+
+            return tail;
+        };
+
+        const auto half = tailWith (0.5f, 0.5f), quarter = tailWith (1.0f, 0.25f), full = tailWith (1.0f, 1.0f);
+        check (quarter > 1.0e-4f && std::abs (half - quarter) < quarter * 0.01f,
+               "50% of a 50% master rang at " + juce::String (half) + ", not as 25% did, at " + juce::String (quarter));
+        check (half < full * 0.9f, "a 50% master didn't turn the reverb down");
+        check (tailWith (0.0f, 1.0f) < 1.0e-6f, "a master at 0 left an oscillator ringing on");
+
+        WavefrontsProcessor processor;
+        const auto valueOf = [&] (const juce::String& id) { return processor.parameters.getRawParameterValue (id)->load(); };
+        auto starts = true;
+        for (const auto* master : { ParamIDs::chorusMaster, ParamIDs::delayMaster, ParamIDs::reverbMaster })
+            starts = starts && std::abs (valueOf (master) - 0.5f) < 1.0e-6f;
+        for (int osc = 0; osc < numOscillators; ++osc)
+            for (const auto& id : { ParamIDs::chorusMix (osc), ParamIDs::delayMix (osc), ParamIDs::reverbMix (osc) })
+                starts = starts && std::abs (valueOf (id) - 1.0f) < 1.0e-6f;
+        check (starts, "the masters don't start at 50% and the oscillators' mixes at 100%");
+
+        // A sound saved before there were masters: its oscillators' mixes as they were, and no masters.
+        processor.setParameterValue (ParamIDs::reverbMix1, 0.3f);
+        juce::MemoryBlock saved;
+        processor.getStateInformation (saved);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+        auto state = juce::ValueTree::fromXml (*xml);
+        for (const auto* master : { ParamIDs::chorusMaster, ParamIDs::delayMaster, ParamIDs::reverbMaster })
+            state.removeChild (state.getChildWithProperty ("id", master), nullptr);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*state.createXml(), old);
+
+        WavefrontsProcessor loaded;
+        loaded.setStateInformation (old.getData(), (int) old.getSize());
+        const auto loadedValue = [&] (const juce::String& id) { return loaded.parameters.getRawParameterValue (id)->load(); };
+        check (std::abs (loadedValue (ParamIDs::reverbMaster) - 1.0f) < 1.0e-6f && std::abs (loadedValue (ParamIDs::chorusMaster) - 1.0f) < 1.0e-6f
+                   && std::abs (loadedValue (ParamIDs::reverbMix1) - 0.3f) < 1.0e-6f,
+               "a sound saved before the masters didn't load with them at 100% and its own mixes kept");
+    }
+
     /** Four oscillators: 1 and 2 on as they start, at the bottom of their tables, 3 and 4 off, at the top. Oscillator 3
         sounds only once it's switched on, and oscillator 4 through its own reverb mix. */
     void checkFourOscillators()
@@ -1576,6 +1646,7 @@ int main()
     checkPlaying();
     checkEffects();
     checkSeparateMixes();
+    checkMasterMixes();
     checkFourOscillators();
     checkGranularity();
     checkModulation();

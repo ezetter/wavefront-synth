@@ -511,9 +511,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                                .withValueFromStringFunction (number)));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusFeedback, 1 }, "Chorus Feedback",
                                                            NormalisableRange<float> (0.0f, Chorus::mostFeedback), 0.0f, asPercentage()));
+        // Its master mix, at 50%, and each oscillator's share of it, all of it to begin with.
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMaster, 1 }, "Chorus Mix",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
         for (int osc = 0; osc < numOscillators; ++osc)
             layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::chorusMix (osc), 1 }, "Chorus Osc " + String (osc + 1) + " Mix",
-                                                               NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+                                                               NormalisableRange<float> (0.0f, 1.0f), 1.0f, asPercentage()));
     }
 
     {
@@ -533,9 +536,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::delayDivision, 1 }, "Delay Note",
                                                             Delay::getDivisionNames(), Delay::quarterDivision));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayFeedback, 1 }, "Delay Feedback", NormalisableRange<float> (0.0f, 1.0f), 0.35f, asPercentage()));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMaster, 1 }, "Delay Mix",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
         for (int osc = 0; osc < numOscillators; ++osc)
             layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::delayMix (osc), 1 }, "Delay Osc " + String (osc + 1) + " Mix",
-                                                               NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+                                                               NormalisableRange<float> (0.0f, 1.0f), 1.0f, asPercentage()));
     }
 
     {
@@ -564,9 +569,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                                    const auto value = text.retainCharacters ("0123456789.").getFloatValue();
                                                                    return text.containsIgnoreCase ("ms") ? value / 1000.0f : value;
                                                                })));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMaster, 1 }, "Reverb Mix",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
         for (int osc = 0; osc < numOscillators; ++osc)
             layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::reverbMix (osc), 1 }, "Reverb Osc " + String (osc + 1) + " Mix",
-                                                               NormalisableRange<float> (0.0f, 1.0f), 0.5f, asPercentage()));
+                                                               NormalisableRange<float> (0.0f, 1.0f), 1.0f, asPercentage()));
     }
 
     Modulation::Engine::addParameters (layout);
@@ -757,11 +764,11 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         const Chorus::Pair pair { left, right };
 
         chorus[(size_t) osc].process (&pair, 1, numSamples, { valueOf (chorusRate), valueOf (chorusDepth), valueOf (chorusDelay),
-                                                              valueOf (chorusFeedback), mixOf (fx.chorusOn, chorusMixTarget (osc)) });
+                                                              valueOf (chorusFeedback), mixOf (fx.chorusOn, chorusMaster, chorusMixTarget (osc)) });
         delay[(size_t) osc].process (left, right, numSamples, { delayTime, valueOf (delayFeedback),
-                                                                mixOf (fx.delayOn, delayMixTarget (osc)) });
+                                                                mixOf (fx.delayOn, delayMaster, delayMixTarget (osc)) });
         reverb[(size_t) osc].process (left, right, numSamples, { valueOf (reverbDelay), valueOf (reverbSize), valueOf (reverbDecay),
-                                                                 mixOf (fx.reverbOn, reverbMixTarget (osc)) });
+                                                                 mixOf (fx.reverbOn, reverbMaster, reverbMixTarget (osc)) });
     }
 
     // The oscillators together, after their effects.
@@ -787,9 +794,9 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     outputLevel.store (juce::jmax (peak, outputLevel.load() * decay));
 }
 
-float WavefrontsProcessor::mixOf (const std::atomic<float>* on, int mixTarget) const
+float WavefrontsProcessor::mixOf (const std::atomic<float>* on, int masterTarget, int mixTarget) const
 {
-    return on->load() >= 0.5f ? valueOf (mixTarget) : 0.0f;
+    return on->load() >= 0.5f ? valueOf (masterTarget) * valueOf (mixTarget) : 0.0f;
 }
 
 float WavefrontsProcessor::valueOf (int target) const
@@ -974,10 +981,19 @@ void WavefrontsProcessor::loadSoundState (juce::ValueTree state)
     const auto sampledTables = state.getChildWithName (sampledTablesType);
     state.removeChild (sampledTables, nullptr);
 
-    // A sound saved before a parameter was added leaves it as it starts, rather than as it was.
+    // A sound saved before a parameter was added leaves it as it starts, rather than as it was. But a sound saved
+    // before the effects had master mixes has them all the way up, so each oscillator's mix is what it was.
     for (const auto& child : initState)
-        if (child.hasProperty ("id") && ! state.getChildWithProperty ("id", child["id"]).isValid())
-            state.appendChild (child.createCopy(), nullptr);
+    {
+        if (! child.hasProperty ("id") || state.getChildWithProperty ("id", child["id"]).isValid())
+            continue;
+
+        auto added = child.createCopy();
+        const auto id = child["id"].toString();
+        if (id == ParamIDs::chorusMaster || id == ParamIDs::delayMaster || id == ParamIDs::reverbMaster)
+            added.setProperty ("value", 1.0f, nullptr);
+        state.appendChild (added, nullptr);
+    }
 
     parameters.replaceState (state);
 

@@ -28,11 +28,11 @@ namespace
         { "filter5Cutoff", "Filter 5 Cutoff" }, { "filter5Resonance", "Filter 5 Resonance" }, { "filter5Width", "Filter 5 Width" },
         { "filter5Q", "Filter 5 Q" }, { "filter5Depth", "Filter 5 Depth" },
         { "chorusRate", "Chorus Rate" }, { "chorusDepth", "Chorus Depth" }, { "chorusDelay", "Chorus Delay" },
-        { "chorusFeedback", "Chorus Feedback" }, { "chorusMix1", "Chorus Osc 1 Mix" }, { "chorusMix2", "Chorus Osc 2 Mix" },
+        { "chorusFeedback", "Chorus Feedback" }, { "chorusMix", "Chorus Mix" }, { "chorusMix1", "Chorus Osc 1 Mix" }, { "chorusMix2", "Chorus Osc 2 Mix" },
         { "chorusMix3", "Chorus Osc 3 Mix" }, { "chorusMix4", "Chorus Osc 4 Mix" },
-        { "delayTime", "Delay Time" }, { "delayDivision", "Delay Note" }, { "delayFeedback", "Delay Feedback" },
+        { "delayTime", "Delay Time" }, { "delayDivision", "Delay Note" }, { "delayFeedback", "Delay Feedback" }, { "delayMix", "Delay Mix" },
         { "delayMix1", "Delay Osc 1 Mix" }, { "delayMix2", "Delay Osc 2 Mix" }, { "delayMix3", "Delay Osc 3 Mix" }, { "delayMix4", "Delay Osc 4 Mix" },
-        { "reverbDelay", "Reverb Pre-delay" }, { "reverbSize", "Reverb Size" }, { "reverbDecay", "Reverb Decay" },
+        { "reverbDelay", "Reverb Pre-delay" }, { "reverbSize", "Reverb Size" }, { "reverbDecay", "Reverb Decay" }, { "reverbMix", "Reverb Mix" },
         { "reverbMix1", "Reverb Osc 1 Mix" }, { "reverbMix2", "Reverb Osc 2 Mix" }, { "reverbMix3", "Reverb Osc 3 Mix" }, { "reverbMix4", "Reverb Osc 4 Mix" },
     } };
 

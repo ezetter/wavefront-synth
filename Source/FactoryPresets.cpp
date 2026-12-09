@@ -81,8 +81,7 @@ namespace FactoryPresets
         set (ParamIDs::chorusOn, 1.0f);
         set (ParamIDs::chorusRate, rate);
         set (ParamIDs::chorusDepth, depth);
-        for (int osc = 0; osc < numOscillators; ++osc)
-            set (ParamIDs::chorusMix (osc), mix);
+        set (ParamIDs::chorusMaster, mix);
     }
 
     void Sound::delay (float milliseconds, float feedback, float mix)
@@ -91,16 +90,14 @@ namespace FactoryPresets
         set (ParamIDs::delaySync, 0.0f);
         set (ParamIDs::delayTime, milliseconds);
         set (ParamIDs::delayFeedback, feedback);
-        for (int osc = 0; osc < numOscillators; ++osc)
-            set (ParamIDs::delayMix (osc), mix);
+        set (ParamIDs::delayMaster, mix);
     }
 
     void Sound::reverb (int room, float mix)
     {
         set (ParamIDs::reverbOn, 1.0f);
         processor.setReverbRoom (room);
-        for (int osc = 0; osc < numOscillators; ++osc)
-            set (ParamIDs::reverbMix (osc), mix);
+        set (ParamIDs::reverbMaster, mix);
     }
 
     const std::vector<Recipe>& all()

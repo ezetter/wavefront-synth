@@ -80,9 +80,9 @@ namespace Modulation
         filter3Cutoff, filter3Resonance, filter3Width, filter3Q, filter3Depth,
         filter4Cutoff, filter4Resonance, filter4Width, filter4Q, filter4Depth,
         filter5Cutoff, filter5Resonance, filter5Width, filter5Q, filter5Depth,
-        chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix1, chorusMix2, chorusMix3, chorusMix4,
-        delayTime, delayDivision, delayFeedback, delayMix1, delayMix2, delayMix3, delayMix4,
-        reverbDelay, reverbSize, reverbDecay, reverbMix1, reverbMix2, reverbMix3, reverbMix4,
+        chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMaster, chorusMix1, chorusMix2, chorusMix3, chorusMix4,
+        delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4,
+        reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4,
         numTargets
     };
 

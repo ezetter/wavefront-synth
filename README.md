@@ -99,7 +99,7 @@ The sound goes through three effects in turn: chorus, then delay, then reverb. E
 - **Delay** repeats the sound, each repeat quieter than the last. **Time** sets the gap in milliseconds; with **Sync to tempo** on, **Note** sets it as a note length at the tempo instead (the host's, or 120 BPM in the standalone app). **Feedback** sets how slowly the repeats die away.
 - **Reverb** puts a room around the sound. **Pre-delay** sets the gap before the room answers, **Size** the room's size, and **Decay** how long it rings. The **Room** menu sets all three at once to one of six rooms, from Metal Tank to Cathedral; it shows *Custom* once you turn them away from every room.
 
-Each effect has four mix dials, **Osc 1 Mix** to **Osc 4 Mix**, at its panel's right, in the oscillators' colours. Each sets how much of the effected sound you hear from that oscillator. The other dials are shared by all the oscillators.
+Each effect has a master **Mix** dial at its panel's right, in the effect's colour, then four more, **Osc 1 Mix** to **Osc 4 Mix**, in the oscillators' colours. The master sets how much of the effected sound you hear overall, and each oscillator's mix is a share of it: with the master at 50% and an oscillator at 50%, that oscillator gets 25%. The masters start at 50% and the oscillators at 100%, so to begin with every oscillator gets half. Turn the master down to bring the effect down for all of them at once, and an oscillator's own mix down to keep it drier than the rest. A sound saved before there were masters opens with them at 100%, so it sounds as it did. The other dials are shared by all the oscillators.
 
 Drag a dial up and down to turn it, and double-click it to reset it.
 
@@ -235,7 +235,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity, MIDI controllers and the pointer, what each control is moved by (several at once), learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens: a section for each kind of source moving a control, the pointer's for a position |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own, oscillators 3 and 4 off at the far ends of their tables as they start, and sounding once switched on, granularity's steps, tuning each oscillator on its own and how the zoom scales what moves its tune, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own and a share of the effect's master mix, and that sounds saved before the masters sound as they did, oscillators 3 and 4 off at the far ends of their tables as they start, and sounding once switched on, granularity's steps, tuning each oscillator on its own and how the zoom scales what moves its tune, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, and the LFOs, envelopes, velocity, MIDI controllers and Learn (run `build/WavefrontsTests`) |
 | `Tools/MakeIcon.cpp`, `Resources/Icon.png` | The app's icon, the four wavefronts as the Play screen draws them, and the tool that makes it (run `build/WavefrontsIcon` from the project's folder, then build again) |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
 
@@ -273,7 +273,8 @@ All of these can be automated from a host:
 | Reverb Pre-delay | 0 – 1000 ms |
 | Reverb Size | 1 – 100 |
 | Reverb Decay | 0.1 – 20 s |
-| Chorus, Delay and Reverb Osc 1–4 Mix | 0 – 100% |
+| Chorus, Delay and Reverb Mix | 0 – 100% (50% to begin with) |
+| Chorus, Delay and Reverb Osc 1–4 Mix | 0 – 100% of the effect's Mix (100% to begin with) |
 | LFO 1–5 Shape | Sine, Triangle, Saw, Ramp, Square, S&H, Random |
 | LFO 1–5 Rate | 0.02 – 200 Hz |
 | LFO 1–5 Retrigger, Unipolar, Sync, Start On Play | on or off |

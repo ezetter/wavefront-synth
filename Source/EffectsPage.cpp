@@ -47,13 +47,13 @@ EffectsPage::EffectsPage (WavefrontsProcessor& p) : processor (p)
     addDial (chorus, ParamIDs::chorusDepth, "Depth");
     addDial (chorus, ParamIDs::chorusDelay, "Delay");
     addDial (chorus, ParamIDs::chorusFeedback, "Feedback");
-    addMixes (chorus, ParamIDs::chorusMix);
+    addMixes (chorus, ParamIDs::chorusMaster, ParamIDs::chorusMix);
 
     auto& delay = addSection ("Delay", "Repeats, each quieter than the last", effectColour (0.76f), ParamIDs::delayOn);
     delayTime = &addDial (delay, ParamIDs::delayTime, "Time");
     delayNote = &addDial (delay, ParamIDs::delayDivision, "Note");
     addDial (delay, ParamIDs::delayFeedback, "Feedback");
-    addMixes (delay, ParamIDs::delayMix);
+    addMixes (delay, ParamIDs::delayMaster, ParamIDs::delayMix);
 
     delaySync = std::make_unique<Switch> (processor.parameters, ParamIDs::delaySync, "Sync to tempo", delay.colour);
     addAndMakeVisible (*delaySync);
@@ -65,7 +65,7 @@ EffectsPage::EffectsPage (WavefrontsProcessor& p) : processor (p)
     addDial (reverb, ParamIDs::reverbDelay, "Pre-delay");
     addDial (reverb, ParamIDs::reverbSize, "Size");
     addDial (reverb, ParamIDs::reverbDecay, "Decay");
-    addMixes (reverb, ParamIDs::reverbMix);
+    addMixes (reverb, ParamIDs::reverbMaster, ParamIDs::reverbMix);
 
     roomButton.onClick = [this] { showRoomMenu(); };
     addAndMakeVisible (roomButton);
@@ -106,13 +106,19 @@ Dial& EffectsPage::addDial (Section& section, const char* parameterID, const juc
     return *section.dials.back();
 }
 
-void EffectsPage::addMixes (Section& section, std::function<juce::String (int osc)> mixID)
+void EffectsPage::addMixes (Section& section, const char* masterID, std::function<juce::String (int osc)> mixID)
 {
-    // In each oscillator's own colour, as it is on the pad and the Oscillators screen.
+    // The master mix, in the effect's colour.
+    auto& master = section.mixes[0];
+    master = std::make_unique<Dial> (processor.parameters, masterID, "Mix", section.colour);
+    master->setModulation (processor, *Modulation::findTarget (masterID));
+    addAndMakeVisible (*master);
+
+    // Each oscillator's share of it, in the oscillator's own colour, as it is on the pad and the Oscillators screen.
     for (int osc = 0; osc < numOscillators; ++osc)
     {
         const auto id = mixID (osc);
-        auto& mix = section.mixes[(size_t) osc];
+        auto& mix = section.mixes[(size_t) osc + 1];
         mix = std::make_unique<Dial> (processor.parameters, id, "Osc " + juce::String (osc + 1) + " Mix", Look::oscColour (osc, 0.5f));
         mix->setModulation (processor, *Modulation::findTarget (id));
         addAndMakeVisible (*mix);
