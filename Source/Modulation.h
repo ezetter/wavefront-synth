@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <optional>
 
 /** The LFOs and envelopes, and what each moves.
 
@@ -16,7 +17,8 @@
     An LFO runs once for the whole synth, all the time, and with Retrigger on, starts its wave again with each note
     played. With Sync on, as in EZ Synth, it runs a number of cycles a beat at the host's tempo (or 120 BPM with no
     host tempo, as in the standalone app) rather than its rate in hertz, carrying on from where it is as the tempo
-    changes. An envelope runs separately for every note: it starts its attack as the note starts, and lets go into its
+    changes. With Start on Play, on to start with, it starts when the host starts playing: synced, lined up with the
+    bar, and otherwise from the start of its cycle. An envelope runs separately for every note: it starts its attack as the note starts, and lets go into its
     release as the note's key is let go. What each note has of its own (the oscillators' positions through their
     tables, their levels and the volume) follows that note's envelope; what the notes share (the effects) follows the
     newest note's. An envelope on a level or the volume also sets how long a note lasts: the note fades out over that
@@ -306,6 +308,16 @@ namespace Modulation
             gave it (rather than it being the default, with no host tempo). */
         void setTempo (double beatsPerMinute, bool fromHost) noexcept;
 
+        /** Tells it whether the host's playing for the block about to run, and if it says, the beat it's at (in
+            quarter notes from the song's start). When the host starts playing, the LFOs with Start on Play start
+            then: synced, lined up with the bar, as if they'd run from the song's start, and otherwise (or if the host
+            doesn't say where it is) from the start of their cycle. Only starting counts: while the host plays on,
+            looping back or jumping leaves them running smoothly. */
+        void setPlaying (bool isPlaying, std::optional<double> beat) noexcept;
+
+        /** Whether a looping LFO starts when the host starts playing. */
+        bool isLfoStartedOnPlay (int lfo) const noexcept        { return lfos[(size_t) lfo].startOnPlay->load() >= 0.5f; }
+
         /** The tempo synced LFOs follow, as of the block last run, and whether the host gave it. */
         double getTempo() const noexcept                        { return tempoShown.load (std::memory_order_relaxed); }
         bool isTempoFromHost() const noexcept                   { return tempoFromHost.load (std::memory_order_relaxed); }
@@ -421,6 +433,7 @@ namespace Modulation
         static juce::String lfoUnipolarID (int lfo)             { return "lfo" + juce::String (lfo + 1) + "Unipolar"; }
         static juce::String lfoSyncID (int lfo)                 { return "lfo" + juce::String (lfo + 1) + "Sync"; }
         static juce::String lfoBeatRateID (int lfo)             { return "lfo" + juce::String (lfo + 1) + "BeatRate"; }
+        static juce::String lfoStartOnPlayID (int lfo)          { return "lfo" + juce::String (lfo + 1) + "StartOnPlay"; }
         static juce::String envelopeAttackID (int envelope)     { return "env" + juce::String (envelope + 1) + "Attack"; }
         static juce::String envelopeDecayID (int envelope)      { return "env" + juce::String (envelope + 1) + "Decay"; }
         static juce::String envelopeSustainID (int envelope)    { return "env" + juce::String (envelope + 1) + "Sustain"; }
@@ -432,7 +445,7 @@ namespace Modulation
             float phase = 0.0f;
             juce::uint32 cycle = 0;
             std::atomic<float>* shape = nullptr, * rate = nullptr, * retrigger = nullptr, * unipolar = nullptr;
-            std::atomic<float>* sync = nullptr, * beatRate = nullptr;
+            std::atomic<float>* sync = nullptr, * beatRate = nullptr, * startOnPlay = nullptr;
         };
 
         /** An envelope's settings, and how it runs for the newest note, for what the notes share. */
@@ -462,6 +475,7 @@ namespace Modulation
         double tempo = defaultTempo;
         std::atomic<double> tempoShown { defaultTempo };
         std::atomic<bool> tempoFromHost { false };
+        bool hostWasPlaying = false;
         std::array<Lfo, numLfos> lfos;
         std::array<Envelope, numEnvelopes> envelopes;
         std::array<std::array<SharedAssignment, numSlots>, numTargets> assignments;

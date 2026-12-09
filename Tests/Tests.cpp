@@ -1368,12 +1368,15 @@ static void checkTempoSync()
 
     struct Host final : juce::AudioPlayHead
     {
-        double bpm = 90.0;
+        double bpm = 90.0, beat = 0.0;
+        bool playing = false;
 
         juce::Optional<PositionInfo> getPosition() const override
         {
             PositionInfo info;
             info.setBpm (bpm);
+            info.setIsPlaying (playing);
+            info.setPpqPosition (beat);
             return info;
         }
     };
@@ -1425,6 +1428,47 @@ static void checkTempoSync()
         auto expected = at90 + 7.0 * 20 * 512 / 48000.0;
         check (near (processor.modulation.getLfoPhase (0), (float) (expected - std::floor (expected))),
                "a synced LFO didn't carry on smoothly at the new tempo");
+
+        processor.setPlayHead (nullptr);
+    }
+
+    // Start on Play, on to start with: when the host starts playing, a synced LFO lines up with the bar, as if it had
+    // run from the song's start, and one not synced starts its cycle. Looping back while it plays doesn't restart
+    // them, and one with Start on Play off runs on regardless.
+    {
+        WavefrontsProcessor processor;
+        Host host;
+        host.bpm = 120.0;
+        processor.setPlayHead (&host);
+        processor.setParameterValue (Engine::lfoSyncID (0), 1.0f);
+        processor.setParameterValue (Engine::lfoBeatRateID (0), 3.0f);         // 1/4 per beat: a bar a cycle, 0.5 Hz
+        processor.setParameterValue (Engine::lfoRateID (1), 3.0f);
+        processor.setParameterValue (Engine::lfoRateID (2), 3.0f);
+        processor.setParameterValue (Engine::lfoStartOnPlayID (2), 0.0f);
+        processor.prepareToPlay (48000.0, 512);
+
+        check (processor.modulation.isLfoStartedOnPlay (0), "Start on Play wasn't on to start with");
+
+        run (processor, 17);         // running on their own, stopped
+        const auto offBefore = processor.modulation.getLfoPhase (2);
+
+        host.playing = true;
+        host.beat = 5.0;             // a bar and a beat in: a quarter of the way through a bar's cycle
+        run (processor, 1);
+
+        const auto step = 511.0 / 48000.0;
+        check (near (processor.modulation.getLfoPhase (0), (float) (0.25 + 0.5 * step)), "a synced LFO didn't line up with the bar");
+        check (near (processor.modulation.getLfoPhase (1), (float) (3.0 * step)), "an LFO not synced didn't start its cycle");
+        auto expected = offBefore + 3.0 * 512 / 48000.0;
+        check (near (processor.modulation.getLfoPhase (2), (float) (expected - std::floor (expected))),
+               "an LFO with Start on Play off didn't run on");
+
+        const auto playingOn = processor.modulation.getLfoPhase (0);
+        host.beat = 0.0;             // looping back
+        run (processor, 1);
+        expected = playingOn + 0.5 * 512 / 48000.0;
+        check (near (processor.modulation.getLfoPhase (0), (float) (expected - std::floor (expected))),
+               "looping back restarted an LFO");
 
         processor.setPlayHead (nullptr);
     }

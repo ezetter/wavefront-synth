@@ -591,17 +591,29 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     // The host's tempo, for the LFOs and the delay synced to it, kept from the last block that gave one, or 120 BPM if
     // none has, as in the standalone app.
-    auto tempoFromHost = false;
+    // Whether it's playing, and from where, starts the LFOs that start when it does.
+    auto tempoFromHost = false, hostPlaying = false;
+    std::optional<double> beat;
 
     if (auto* playHead = getPlayHead())
+    {
         if (const auto position = playHead->getPosition())
+        {
             if (const auto bpm = position->getBpm(); bpm.hasValue() && *bpm > 0.0)
             {
                 tempo = *bpm;
                 tempoFromHost = true;
             }
 
+            hostPlaying = position->getIsPlaying();
+
+            if (const auto ppq = position->getPpqPosition(); ppq.hasValue())
+                beat = *ppq;
+        }
+    }
+
     modulation.setTempo (tempo, tempoFromHost);
+    modulation.setPlaying (hostPlaying, beat);
 
     // The LFOs and envelopes run through the block first, following its notes.
     modulation.process (midi, numSamples);

@@ -189,6 +189,7 @@ Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
         lfo.unipolar = parameters.getRawParameterValue (lfoUnipolarID (i));
         lfo.sync = parameters.getRawParameterValue (lfoSyncID (i));
         lfo.beatRate = parameters.getRawParameterValue (lfoBeatRateID (i));
+        lfo.startOnPlay = parameters.getRawParameterValue (lfoStartOnPlayID (i));
     }
 
     for (int i = 0; i < numEnvelopes; ++i)
@@ -229,6 +230,7 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoSyncID (i), 1 }, name + " Sync", false));
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { lfoBeatRateID (i), 1 }, name + " Beat Rate",
                                                             getBeatRateNames(), oneCycleABeat));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoStartOnPlayID (i), 1 }, name + " Start On Play", true));
     }
 
     for (int i = 0; i < numEnvelopes; ++i)
@@ -267,6 +269,29 @@ void Engine::setTempo (double beatsPerMinute, bool fromHost) noexcept
     tempo = beatsPerMinute > 0.0 ? beatsPerMinute : defaultTempo;
     tempoShown.store (tempo, std::memory_order_relaxed);
     tempoFromHost.store (fromHost && beatsPerMinute > 0.0, std::memory_order_relaxed);
+}
+
+void Engine::setPlaying (bool isPlaying, std::optional<double> beat) noexcept
+{
+    const auto starting = isPlaying && ! hostWasPlaying;
+    hostWasPlaying = isPlaying;
+
+    if (! starting)
+        return;
+
+    for (auto& lfo : lfos)
+    {
+        if (lfo.startOnPlay->load() < 0.5f)
+            continue;
+
+        // Synced, it lines up with the bar from wherever the host starts, as if it had run from the song's start;
+        // otherwise, or without the host's position, it starts its cycle.
+        const auto rate = juce::jlimit (0, (int) beatRates.size() - 1, juce::roundToInt (lfo.beatRate->load()));
+        const auto synced = lfo.sync->load() >= 0.5f;
+        const auto periods = synced && beat.has_value() ? juce::jmax (0.0, *beat) * beatRates[(size_t) rate] : 0.0;
+        lfo.cycle = (juce::uint32) std::floor (periods);
+        lfo.phase = (float) (periods - std::floor (periods));
+    }
 }
 
 double Engine::getLfoHertz (int lfo) const noexcept

@@ -715,6 +715,9 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         controls.beatRate = std::make_unique<Dial> (processor.parameters, Engine::lfoBeatRateID (l), "Rate", colour);
         controls.sync = std::make_unique<Switch> (processor.parameters, Engine::lfoSyncID (l), "Sync", colour);
         controls.sync->onStateChange = [this] { showRateDial(); };
+        controls.startOnPlay = std::make_unique<Switch> (processor.parameters, Engine::lfoStartOnPlayID (l), "Start on Play", colour);
+        controls.startOnPlay->setTooltip ("Starts this LFO when the host starts playing: synced, lined up with the bar; "
+                                          "otherwise from the start of its cycle.");
 
         for (auto* child : controls.all())
             addChildComponent (child);
@@ -742,9 +745,9 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
 
 ModulationPage::~ModulationPage() = default;
 
-std::array<juce::Component*, 6> ModulationPage::LfoControls::all() const
+std::array<juce::Component*, 7> ModulationPage::LfoControls::all() const
 {
-    return { shape.get(), rate.get(), beatRate.get(), retrigger.get(), unipolar.get(), sync.get() };
+    return { shape.get(), rate.get(), beatRate.get(), retrigger.get(), unipolar.get(), sync.get(), startOnPlay.get() };
 }
 
 void ModulationPage::select (int source)
@@ -864,7 +867,7 @@ void ModulationPage::paint (juce::Graphics& g)
     if (selected < numLfos)
     {
         g.setColour (lfoControls[(size_t) selected].sync->getToggleState() ? Look::text : Look::dimText);
-        g.drawText (shownTempo, tempoArea, juce::Justification::centredLeft, true);
+        g.drawFittedText (shownTempo, tempoArea, juce::Justification::centredLeft, 1, 0.8f);
     }
 }
 
@@ -928,9 +931,10 @@ void ModulationPage::resized()
         controls.shape->setBounds (column.removeFromTop (30).withWidth (juce::jmin (column.getWidth(), 480)));
         column.removeFromTop (12);
         auto switches = column.removeFromTop (26);
-        controls.retrigger->setBounds (switches.removeFromLeft (130));
-        controls.unipolar->setBounds (switches.removeFromLeft (130));
-        controls.sync->setBounds (switches.removeFromLeft (100));
-        tempoArea = switches.removeFromLeft (160);
+        controls.retrigger->setBounds (switches.removeFromLeft (112));
+        controls.unipolar->setBounds (switches.removeFromLeft (110));
+        controls.sync->setBounds (switches.removeFromLeft (84));
+        controls.startOnPlay->setBounds (switches.removeFromRight (138));
+        tempoArea = switches.withTrimmedRight (8);
     }
 }
