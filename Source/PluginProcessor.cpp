@@ -589,6 +589,20 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         modulation.prepare (preparedSampleRate, numSamples);
     }
 
+    // The host's tempo, for the LFOs and the delay synced to it, kept from the last block that gave one, or 120 BPM if
+    // none has, as in the standalone app.
+    auto tempoFromHost = false;
+
+    if (auto* playHead = getPlayHead())
+        if (const auto position = playHead->getPosition())
+            if (const auto bpm = position->getBpm(); bpm.hasValue() && *bpm > 0.0)
+            {
+                tempo = *bpm;
+                tempoFromHost = true;
+            }
+
+    modulation.setTempo (tempo, tempoFromHost);
+
     // The LFOs and envelopes run through the block first, following its notes.
     modulation.process (midi, numSamples);
     using namespace Modulation;
@@ -673,11 +687,6 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     // Then each oscillator through its own chain of effects: chorus, delay, reverb. The effects' settings are shared,
     // but each oscillator has its own mix of each. The delay syncs to the host's tempo if it has one.
-    if (auto* playHead = getPlayHead())
-        if (const auto position = playHead->getPosition())
-            if (const auto bpm = position->getBpm(); bpm.hasValue() && *bpm > 0.0)
-                tempo = *bpm;
-
     const auto delayTime = getDelayTime();
 
     for (int osc = 0; osc < numOscillators; ++osc)

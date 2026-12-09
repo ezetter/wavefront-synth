@@ -1360,6 +1360,85 @@ namespace
     }
 }
 
+/** An LFO synced to the tempo runs its cycles a beat at the host's tempo, or at 120 BPM with no host tempo, as in the
+    standalone app, and carries on from where it is as the tempo changes. */
+static void checkTempoSync()
+{
+    using namespace Modulation;
+
+    struct Host final : juce::AudioPlayHead
+    {
+        double bpm = 90.0;
+
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo info;
+            info.setBpm (bpm);
+            return info;
+        }
+    };
+
+    // Where an LFO is through its cycle after some blocks of 512 samples at 48 kHz, from the start.
+    const auto phaseAfter = [] (double hertz, int blocks)
+    {
+        const auto through = hertz * (blocks * 512 - 1) / 48000.0;
+        return (float) (through - std::floor (through));
+    };
+
+    const auto near = [] (float a, float b)
+    {
+        const auto apart = std::abs (a - b);
+        return juce::jmin (apart, 1.0f - apart) < 1.0e-3f;
+    };
+
+    // With no host tempo, 1 a beat is 2 Hz; its rate in hertz is left alone.
+    {
+        WavefrontsProcessor processor;
+        processor.setParameterValue (Engine::lfoRateID (0), 0.5f);
+        processor.setParameterValue (Engine::lfoSyncID (0), 1.0f);
+        processor.prepareToPlay (48000.0, 512);
+        run (processor, 30);
+
+        check (! processor.modulation.isTempoFromHost() && std::abs (processor.modulation.getTempo() - defaultTempo) < 1.0e-9,
+               "with no host, the tempo wasn't 120 BPM");
+        check (std::abs (processor.modulation.getLfoHertz (0) - 2.0) < 1.0e-9, "1 per beat at 120 BPM wasn't 2 Hz");
+        check (near (processor.modulation.getLfoPhase (0), phaseAfter (2.0, 30)), "a synced LFO didn't run at 2 Hz at 120 BPM");
+        check (std::abs (processor.modulation.getLfoHertz (1) - 2.0) < 1.0e-6, "an LFO not synced didn't keep its rate");
+    }
+
+    // At the host's 90 BPM, 3 a beat is 4.5 Hz; when the tempo changes, it carries on from where it got to.
+    {
+        WavefrontsProcessor processor;
+        Host host;
+        processor.setPlayHead (&host);
+        processor.setParameterValue (Engine::lfoSyncID (0), 1.0f);
+        processor.setParameterValue (Engine::lfoBeatRateID (0), 8.0f);         // 3 per beat
+        processor.prepareToPlay (48000.0, 512);
+        run (processor, 20);
+
+        check (processor.modulation.isTempoFromHost() && std::abs (processor.modulation.getTempo() - 90.0) < 1.0e-9, "the host's 90 BPM wasn't followed");
+        const auto at90 = processor.modulation.getLfoPhase (0);
+        check (near (at90, phaseAfter (4.5, 20)), "3 per beat at 90 BPM didn't run at 4.5 Hz");
+
+        host.bpm = 140.0;      // 7 Hz
+        run (processor, 20);
+        auto expected = at90 + 7.0 * 20 * 512 / 48000.0;
+        check (near (processor.modulation.getLfoPhase (0), (float) (expected - std::floor (expected))),
+               "a synced LFO didn't carry on smoothly at the new tempo");
+
+        processor.setPlayHead (nullptr);
+    }
+
+    // The beat rates run from 1/16 to 8 a beat, starting at 1.
+    {
+        WavefrontsProcessor processor;
+        auto* parameter = dynamic_cast<juce::AudioParameterChoice*> (processor.parameters.getParameter (Engine::lfoBeatRateID (2)));
+        check (parameter != nullptr && parameter->choices.size() == (int) beatRates.size()
+                   && parameter->getCurrentChoiceName() == "1 per beat" && std::abs (beatRates.front() - 0.0625) < 1.0e-12 && std::abs (beatRates.back() - 8.0) < 1.0e-12,
+               "the beat rates aren't 1/16 to 8 a beat, starting at 1");
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juce;
@@ -1374,6 +1453,7 @@ int main()
     checkFourOscillators();
     checkGranularity();
     checkModulation();
+    checkTempoSync();
     checkTables();
     checkCustom (customFile.getFile());
     checkPointLines();

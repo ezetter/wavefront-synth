@@ -712,9 +712,11 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         controls.rate = std::make_unique<Dial> (processor.parameters, Engine::lfoRateID (l), "Rate", colour);
         controls.retrigger = std::make_unique<Switch> (processor.parameters, Engine::lfoRetriggerID (l), "Retrigger", colour);
         controls.unipolar = std::make_unique<Switch> (processor.parameters, Engine::lfoUnipolarID (l), "Unipolar", colour);
+        controls.beatRate = std::make_unique<Dial> (processor.parameters, Engine::lfoBeatRateID (l), "Rate", colour);
+        controls.sync = std::make_unique<Switch> (processor.parameters, Engine::lfoSyncID (l), "Sync", colour);
+        controls.sync->onStateChange = [this] { showRateDial(); };
 
-        for (auto* child : std::initializer_list<juce::Component*> { controls.shape.get(), controls.rate.get(),
-                                                                     controls.retrigger.get(), controls.unipolar.get() })
+        for (auto* child : controls.all())
             addChildComponent (child);
     }
 
@@ -740,17 +742,22 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
 
 ModulationPage::~ModulationPage() = default;
 
+std::array<juce::Component*, 6> ModulationPage::LfoControls::all() const
+{
+    return { shape.get(), rate.get(), beatRate.get(), retrigger.get(), unipolar.get(), sync.get() };
+}
+
 void ModulationPage::select (int source)
 {
     selected = source;
 
     for (int l = 0; l < numLfos; ++l)
     {
-        auto& controls = lfoControls[(size_t) l];
-        for (auto* child : std::initializer_list<juce::Component*> { controls.shape.get(), controls.rate.get(),
-                                                                     controls.retrigger.get(), controls.unipolar.get() })
+        for (auto* child : lfoControls[(size_t) l].all())
             child->setVisible (l == source);
     }
+
+    showRateDial();
 
     for (int e = 0; e < numEnvelopes; ++e)
         for (auto& dial : envelopeControls[(size_t) e].dials)
@@ -763,10 +770,42 @@ void ModulationPage::select (int source)
         card->repaint();
 }
 
+void ModulationPage::showRateDial()
+{
+    // Synced to the tempo, the Rate dial turns through the cycles a beat it can run, snapping to each. (The switch
+    // calls this as it's hovered over too, so it only repaints when something's changed.)
+    auto changed = false;
+
+    for (int l = 0; l < numLfos; ++l)
+    {
+        auto& controls = lfoControls[(size_t) l];
+        if (controls.sync == nullptr || controls.beatRate == nullptr)
+            continue;
+
+        const auto synced = controls.sync->getToggleState();
+        changed = changed || controls.rate->isVisible() != (l == selected && ! synced);
+        controls.rate->setVisible (l == selected && ! synced);
+        controls.beatRate->setVisible (l == selected && synced);
+    }
+
+    if (changed)
+        repaint();
+}
+
 void ModulationPage::timerCallback()
 {
     if (! isShowing())
         return;
+
+    // The tempo synced LFOs follow, as the host changes it.
+    const auto tempo = juce::String (processor.modulation.getTempo(), 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".")
+                     + " BPM" + (processor.modulation.isTempoFromHost() ? juce::String() : juce::String (", no host tempo"));
+
+    if (tempo != shownTempo)
+    {
+        shownTempo = tempo;
+        repaint (tempoArea);
+    }
 
     // The pictures move as the LFOs and envelopes run.
     picture->repaint();
@@ -811,12 +850,22 @@ void ModulationPage::paint (juce::Graphics& g)
         : isEnvelope (selected)
         ? "Runs for each note on its own, moving controls one way from where they're set: up over the attack, down to "
           "the sustain while the key's held, and back over the release once it's let go. The effects follow the newest note."
+        : lfoControls[(size_t) selected].sync->getToggleState()
+        ? "Swings controls either side of where they're set (or one way, if Unipolar), all the time, synced to the "
+          "tempo: the Rate dial sets how many cycles it runs a beat. At 1 per beat, a cycle lasts a quarter note in 4/4."
         : "Swings controls either side of where they're set (or one way, if Unipolar), all the time. With Retrigger, "
-          "its wave starts again with each note.";
+          "its wave starts again with each note; with Sync, it follows the tempo.";
 
     g.setColour (Look::dimText);
     g.setFont (juce::FontOptions (12.5f));
     g.drawFittedText (description, descriptionArea, juce::Justification::centredLeft, 2, 0.9f);
+
+    // The tempo the synced LFOs follow, beside the Sync switch.
+    if (selected < numLfos)
+    {
+        g.setColour (lfoControls[(size_t) selected].sync->getToggleState() ? Look::text : Look::dimText);
+        g.drawText (shownTempo, tempoArea, juce::Justification::centredLeft, true);
+    }
 }
 
 void ModulationPage::resized()
@@ -870,7 +919,9 @@ void ModulationPage::resized()
     else
     {
         auto& controls = lfoControls[(size_t) selected];
-        controls.rate->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
+        const auto rateArea = controlsRow.removeFromLeft (Dial::preferredWidth);
+        controls.rate->setBounds (rateArea);
+        controls.beatRate->setBounds (rateArea);
         controlsRow.removeFromLeft (16);
 
         auto column = controlsRow.withTrimmedTop (18).withTrimmedBottom (14);
@@ -879,5 +930,7 @@ void ModulationPage::resized()
         auto switches = column.removeFromTop (26);
         controls.retrigger->setBounds (switches.removeFromLeft (130));
         controls.unipolar->setBounds (switches.removeFromLeft (130));
+        controls.sync->setBounds (switches.removeFromLeft (100));
+        tempoArea = switches.removeFromLeft (160);
     }
 }

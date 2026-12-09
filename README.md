@@ -111,6 +111,7 @@ The screen has a card for each across the top, LFO 1 to 5, Env 1 to 5, then Velo
   - **Rate:** 0.02 to 30 Hz.
   - **Retrigger:** starts the wave again from the beginning with each note.
   - **Unipolar:** moves controls one way from where they're set, rather than either side.
+  - **Sync:** runs it at the host's tempo, as in EZ Synth. The **Rate** dial then sets how many cycles it runs a beat instead of hertz, snapping to 1/16, 1/8, 1/6, 1/4, 1/3, 1/2, 1, 2, 3, 4, 6 or 8 per beat (1 to start with). At 1 per beat a cycle lasts a quarter note in 4/4; at 1/4, a whole bar. The tempo it follows is shown beside the switch. With no host tempo, as in the standalone app, it follows 120 BPM, shown as *120 BPM, no host tempo*. When the tempo changes, it carries on from where it is in its cycle rather than jumping. Its rate in hertz is kept for when Sync is turned off again.
 - **An envelope** runs separately for every note. It moves what it moves one way from where it's set: up over its **Attack** (1 ms to 10 s), down over its **Decay** (5 ms to 10 s) to its **Sustain** level while the note's key is held, and back over its **Release** (5 ms to 10 s) once it's let go.
 - **Velocity** leaves what it moves where it's set for the hardest notes, and moves it further (down, or up when inverted) the softer a note's played: at 100% range, a note played at nothing would move it the control's whole travel. Its panel shows the newest note's velocity. This is on top of the way softer notes already play more quietly.
 - **MIDI** moves what it moves from where it's set as a controller (a knob, slider, pedal or the mod wheel) is turned up: at 100% range, the controller at the top moves it the control's whole travel. Each control chooses its own controller, so different knobs can move different controls. The controller's moves are smoothed over about 20 ms so they don't click. Its panel shows a bar for each controller in use.
@@ -268,7 +269,8 @@ All of these can be automated from a host:
 | Chorus, Delay and Reverb Osc 1–4 Mix | 0 – 100% |
 | LFO 1–5 Shape | Sine, Triangle, Saw, Ramp, Square, S&H, Random |
 | LFO 1–5 Rate | 0.02 – 30 Hz |
-| LFO 1–5 Retrigger, Unipolar | on or off |
+| LFO 1–5 Retrigger, Unipolar, Sync | on or off |
+| LFO 1–5 Beat Rate | 1/16 – 8 per beat, used when Sync is on |
 | Env 1–5 Attack | 1 ms – 10 s |
 | Env 1–5 Decay, Release | 5 ms – 10 s |
 | Env 1–5 Sustain | 0 – 100% |

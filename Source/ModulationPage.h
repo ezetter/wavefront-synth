@@ -11,7 +11,8 @@
 
     The settings are EZ Wavetable's: an LFO's wave (sine, triangle, saw, ramp, square, sample and hold, or a smooth
     random wave), its rate, whether it starts again with each note (Retrigger), and whether it swings one way from
-    where a control's set rather than either side (Unipolar); an envelope's attack, decay, sustain and release.
+    where a control's set rather than either side (Unipolar). As in EZ Synth, Sync runs it at the host's tempo: its
+    Rate dial then sets how many cycles it runs a beat, from 1/16 to 8, and the tempo it follows is shown beside it; an envelope's attack, decay, sustain and release.
 
     What an LFO or envelope moves is set as in EZ Synth, by right-clicking a control: here, it can be given more from
     the list's "Add a modulation" menu, and each one in the list opens its editor when clicked, or stops being moved with
@@ -35,8 +36,10 @@ private:
     struct LfoControls
     {
         std::unique_ptr<ShapePicker> shape;
-        std::unique_ptr<Dial> rate;
-        std::unique_ptr<Switch> retrigger, unipolar;
+        std::unique_ptr<Dial> rate, beatRate;           // beatRate in rate's place while it's synced
+        std::unique_ptr<Switch> retrigger, unipolar, sync;
+
+        std::array<juce::Component*, 6> all() const;
     };
 
     struct EnvelopeControls
@@ -45,6 +48,9 @@ private:
     };
 
     void select (int source);
+
+    /** Shows the chosen LFO's Rate dial in hertz, or synced to the tempo, in cycles a beat. */
+    void showRateDial();
     void timerCallback() override;
 
     WavefrontsProcessor& processor;
@@ -56,5 +62,6 @@ private:
 
     int selected = 0;
     int shownVersion = -1;
-    juce::Rectangle<int> panelArea, titleArea, descriptionArea, movesPanelArea;
+    juce::String shownTempo;
+    juce::Rectangle<int> panelArea, titleArea, descriptionArea, movesPanelArea, tempoArea;
 };

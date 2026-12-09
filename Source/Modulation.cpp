@@ -86,6 +86,12 @@ namespace
     }
 }
 
+juce::StringArray getBeatRateNames()
+{
+    return { "1/16 per beat", "1/8 per beat", "1/6 per beat", "1/4 per beat", "1/3 per beat", "1/2 per beat", "1 per beat",
+             "2 per beat", "3 per beat", "4 per beat", "6 per beat", "8 per beat" };
+}
+
 juce::String getSourceName (int source)
 {
     if (source == velocitySource)   return "Velocity";
@@ -181,6 +187,8 @@ Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
         lfo.rate = parameters.getRawParameterValue (lfoRateID (i));
         lfo.retrigger = parameters.getRawParameterValue (lfoRetriggerID (i));
         lfo.unipolar = parameters.getRawParameterValue (lfoUnipolarID (i));
+        lfo.sync = parameters.getRawParameterValue (lfoSyncID (i));
+        lfo.beatRate = parameters.getRawParameterValue (lfoBeatRateID (i));
     }
 
     for (int i = 0; i < numEnvelopes; ++i)
@@ -218,6 +226,9 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
                                                                .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("0123456789.").getFloatValue(); })));
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoRetriggerID (i), 1 }, name + " Retrigger", false));
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoUnipolarID (i), 1 }, name + " Unipolar", false));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoSyncID (i), 1 }, name + " Sync", false));
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { lfoBeatRateID (i), 1 }, name + " Beat Rate",
+                                                            getBeatRateNames(), oneCycleABeat));
     }
 
     for (int i = 0; i < numEnvelopes; ++i)
@@ -249,6 +260,24 @@ void Engine::prepare (double newSampleRate, int maximumBlockSize)
     for (auto& list : sourceValues)     list.assign (size, 0.0f);
     for (auto& list : offsets)          list.assign (size, 0.0f);
     for (auto& list : commonOffsets)    list.assign (size, 0.0f);
+}
+
+void Engine::setTempo (double beatsPerMinute, bool fromHost) noexcept
+{
+    tempo = beatsPerMinute > 0.0 ? beatsPerMinute : defaultTempo;
+    tempoShown.store (tempo, std::memory_order_relaxed);
+    tempoFromHost.store (fromHost && beatsPerMinute > 0.0, std::memory_order_relaxed);
+}
+
+double Engine::getLfoHertz (int lfo) const noexcept
+{
+    const auto& state = lfos[(size_t) lfo];
+
+    if (state.sync->load() < 0.5f)
+        return state.rate->load();
+
+    const auto rate = juce::jlimit (0, (int) beatRates.size() - 1, juce::roundToInt (state.beatRate->load()));
+    return beatRates[(size_t) rate] * getTempo() / 60.0;
 }
 
 void Engine::noteStarted()
@@ -285,7 +314,16 @@ void Engine::runSources (int start, int end)
     for (int l = 0; l < numLfos; ++l)
     {
         auto& lfo = lfos[(size_t) l];
-        const auto step = lfo.rate->load() * dt;
+        // Synced to the tempo, it runs a number of cycles a beat, carrying on from where it is as the tempo changes.
+        auto hertz = (double) lfo.rate->load();
+
+        if (lfo.sync->load() >= 0.5f)
+        {
+            const auto rate = juce::jlimit (0, (int) beatRates.size() - 1, juce::roundToInt (lfo.beatRate->load()));
+            hertz = beatRates[(size_t) rate] * tempo / 60.0;
+        }
+
+        const auto step = (float) hertz * dt;
         const auto shape = (int) lfo.shape->load();
         const auto seed = (juce::uint32) (l * 77 + 1);
         auto* phases = lfoPhases[(size_t) l].data();

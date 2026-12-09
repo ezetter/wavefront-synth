@@ -14,7 +14,9 @@
     is moved by the pointer on the Play screen's pad too (see PointerAssignment).
 
     An LFO runs once for the whole synth, all the time, and with Retrigger on, starts its wave again with each note
-    played. An envelope runs separately for every note: it starts its attack as the note starts, and lets go into its
+    played. With Sync on, as in EZ Synth, it runs a number of cycles a beat at the host's tempo (or 120 BPM with no
+    host tempo, as in the standalone app) rather than its rate in hertz, carrying on from where it is as the tempo
+    changes. An envelope runs separately for every note: it starts its attack as the note starts, and lets go into its
     release as the note's key is let go. What each note has of its own (the oscillators' positions through their
     tables, their levels and the volume) follows that note's envelope; what the notes share (the effects) follows the
     newest note's. An envelope on a level or the volume also sets how long a note lasts: the note fades out over that
@@ -231,6 +233,17 @@ namespace Modulation
         sample and hold and the random waves can take a new value each cycle; the seed makes each LFO's values its own. */
     float shapeValue (int shape, float phase, juce::uint32 cycle, juce::uint32 seed) noexcept;
 
+    /** The rates an LFO synced to the tempo can run at, in cycles a beat, from one every 16 beats up to 8 a beat, as
+        EZ Synth has them. At 1 a beat, a cycle lasts a quarter note in 4/4; at 1/4, a whole bar. */
+    inline constexpr std::array<double, 12> beatRates { 0.0625, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0 };
+    inline constexpr int oneCycleABeat = 6;
+
+    /** The beat rates' names, such as "1/2 per beat" and "3 per beat". */
+    juce::StringArray getBeatRateNames();
+
+    /** The tempo an LFO synced to it follows when there's no host to give one, as in the standalone app. */
+    inline constexpr double defaultTempo = 120.0;
+
     /** How an LFO, envelope, velocity or a MIDI controller moves a control. */
     struct Assignment
     {
@@ -288,6 +301,21 @@ namespace Modulation
         static void addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&);
 
         void prepare (double sampleRate, int maximumBlockSize);
+
+        /** Sets the tempo synced LFOs follow for the block about to run, in beats a minute, and whether the host
+            gave it (rather than it being the default, with no host tempo). */
+        void setTempo (double beatsPerMinute, bool fromHost) noexcept;
+
+        /** The tempo synced LFOs follow, as of the block last run, and whether the host gave it. */
+        double getTempo() const noexcept                        { return tempoShown.load (std::memory_order_relaxed); }
+        bool isTempoFromHost() const noexcept                   { return tempoFromHost.load (std::memory_order_relaxed); }
+
+        /** Whether an LFO's rate is synced to the tempo, so it runs a number of cycles a beat rather than its rate
+            in hertz. */
+        bool isLfoSynced (int lfo) const noexcept               { return lfos[(size_t) lfo].sync->load() >= 0.5f; }
+
+        /** How many cycles a second an LFO runs: its rate, or synced, its cycles a beat at the tempo. */
+        double getLfoHertz (int lfo) const noexcept;
 
         /** Runs the LFOs and envelopes through a block, starting and letting go of the envelopes, and starting the
             retriggered LFOs again, as the block's notes start and end. */
@@ -391,6 +419,8 @@ namespace Modulation
         static juce::String lfoRateID (int lfo)                 { return "lfo" + juce::String (lfo + 1) + "Rate"; }
         static juce::String lfoRetriggerID (int lfo)            { return "lfo" + juce::String (lfo + 1) + "Retrigger"; }
         static juce::String lfoUnipolarID (int lfo)             { return "lfo" + juce::String (lfo + 1) + "Unipolar"; }
+        static juce::String lfoSyncID (int lfo)                 { return "lfo" + juce::String (lfo + 1) + "Sync"; }
+        static juce::String lfoBeatRateID (int lfo)             { return "lfo" + juce::String (lfo + 1) + "BeatRate"; }
         static juce::String envelopeAttackID (int envelope)     { return "env" + juce::String (envelope + 1) + "Attack"; }
         static juce::String envelopeDecayID (int envelope)      { return "env" + juce::String (envelope + 1) + "Decay"; }
         static juce::String envelopeSustainID (int envelope)    { return "env" + juce::String (envelope + 1) + "Sustain"; }
@@ -402,6 +432,7 @@ namespace Modulation
             float phase = 0.0f;
             juce::uint32 cycle = 0;
             std::atomic<float>* shape = nullptr, * rate = nullptr, * retrigger = nullptr, * unipolar = nullptr;
+            std::atomic<float>* sync = nullptr, * beatRate = nullptr;
         };
 
         /** An envelope's settings, and how it runs for the newest note, for what the notes share. */
@@ -428,6 +459,9 @@ namespace Modulation
         float lfoOutput (int lfo, int sample, float phaseShift) const noexcept;
 
         double sampleRate = 44100.0;
+        double tempo = defaultTempo;
+        std::atomic<double> tempoShown { defaultTempo };
+        std::atomic<bool> tempoFromHost { false };
         std::array<Lfo, numLfos> lfos;
         std::array<Envelope, numEnvelopes> envelopes;
         std::array<std::array<SharedAssignment, numSlots>, numTargets> assignments;
