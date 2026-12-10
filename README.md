@@ -193,15 +193,17 @@ A host's project, and the standalone app between runs, keep which preset the sou
 
 #### Factory presets
 
-Wavefronts comes with 21 presets, built into the app and the plugin, three in each category. Each is a recipe of changes to Init, in `Source/FactoryPresets.cpp`. In every one, velocity moves the volume at half range, so softer notes play more quietly:
+Wavefronts comes with 31 presets, built into the app and the plugin, four or five in each category. Each is a recipe of changes to Init, in `Source/FactoryPresets.cpp`. In every one, velocity moves the volume at half range, so softer notes play more quietly. The ones marked * are new; the rest were reworked to use what's been added since:
 
-- **Bass:** Acid Wave, FM Growl, Sub Drive
-- **Keys:** Bell Tines, Drawbar Organ, Glass Keys
-- **Leads:** Square Pulse, Sync Scream, Vowel Lead
-- **Pads:** Choir Pad, Spectral Drift Pad, Warm Strings
-- **Plucks:** Digital Pluck, Plucked Harp, Resonant Pluck
-- **Sweeps:** Formant Sweep, Harmonic Rise, Phaser Wash
-- **Textures:** Dark Drone, Granular Steps, Metal Rain
+- **Bass:** Acid Wave (harder notes open the filter; the sub, an octave down, kept out of the filter and the delay), FM Growl (a growl synced at two cycles a beat), Sub Drive (the mod wheel drives it harder and opens the filter), Wobble Down* (an envelope on the LFO's rate: the wobble starts fast and settles to once a beat), Zap Bass* (an envelope on the tune drops each note an octave into place)
+- **Keys:** Bell Tines (an octave-and-a-fifth partial that rings out only on harder notes), Drawbar Organ (the mod wheel speeds the chorus up, like a rotating speaker), Glass Keys (brighter the harder it's played), Tremolo Tines* (an electric piano with a tremolo in time with the tempo)
+- **Leads:** Hyper Stack* (all four oscillators: three saws detuned a tenth of a semitone apart and one an octave down, kept out of the chorus), Square Pulse (the pulse width swinging in the table's lower part only, by the LFO's amplitude and centre), Sync Scream (a gentle vibrato, and a dotted-eighth delay), Vowel Lead (each note starts on the first vowel, by the LFO's phase), Wheel Vibrato* (the mod wheel speeds the vibrato up, and a slow LFO makes its speed wander)
+- **Pads:** Choir Pad, Spectral Drift Pad (a slow LFO moving the drift's speed), Tidal Pad* (two tables sweeping opposite ways, a bar each way, lined up with the bar as the host plays), Warm Strings (three detuned oscillators, the mod wheel opening the filter)
+- **Plucks:** Digital Pluck, Plucked Harp, Resonant Pluck, Rising Pluck* (each note sweeps up through its table from the bottom and back in a beat: a retriggered triangle shifted to start at its bottom)
+- **Sweeps:** Accelerando* (the sweep speeds up the longer a note's held, with a mid-pass band wandering), Bar Sweep* (a sweep up the table each bar from the bar's start, the filter pulsing four times a beat in its upper reaches), Formant Sweep, Harmonic Rise, Phaser Wash
+- **Textures:** Dark Drone (four oscillators, a fifth and an octave apart), Glitch Chatter* (stepped tables jumping at a rate that itself jumps, one S&H LFO setting the other's speed), Granular Steps, Metal Rain (stepping through its table four times a beat)
+
+The synced LFOs and delays follow the host's tempo, or 120 BPM in the standalone app. On an LFO on a position, the pointer shifts the sweep (see Modulation), so moving across the Play screen's pad changes those sounds as you play.
 
 Most shape each note's loudness with an envelope on the volume, so turning the Volume dial on them sets where the envelope starts from rather than how loud the note is.
 
