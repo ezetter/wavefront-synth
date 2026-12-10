@@ -5,7 +5,7 @@ using namespace Modulation;
 
 namespace
 {
-    constexpr int cardHeight = 78;
+    constexpr int cardHeight = 62, cardRowGap = 6;
     constexpr int movesRowHeight = 40;
 
     juce::uint32 seedOf (int lfo)   { return (juce::uint32) (lfo * 77 + 1); }
@@ -675,7 +675,7 @@ private:
         group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMaster, chorusMix1, chorusMix2, chorusMix3, chorusMix4 });
         group ("Delay", { delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4 });
         group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4 });
-        group ("LFOs", { lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate });
+        group ("LFOs", { lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate, lfo6Rate, lfo7Rate, lfo8Rate });
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
                             [safeThis = juce::Component::SafePointer<MovesList> (this), source] (int result)
@@ -898,17 +898,28 @@ void ModulationPage::resized()
 {
     auto area = getLocalBounds().reduced (20, 14);
 
-    // The cards: the LFOs, a gap, the envelopes, a gap, then velocity, MIDI and the pointer.
-    auto cardRow = area.removeFromTop (cardHeight);
+    // The cards, in two rows: the LFOs, a gap, then velocity and MIDI; and under them, the envelopes, each under the
+    // LFO of the same number, a gap, then the pointer, under velocity.
+    auto cardRows = area.removeFromTop (2 * cardHeight + cardRowGap);
     area.removeFromTop (12);
     constexpr int groupGap = 16;
-    const auto cardWidth = (cardRow.getWidth() - 2 * groupGap) / numCards;
+    constexpr int perRow = numLfos + 2;
+    static_assert (numEnvelopes == numLfos, "the envelopes sit under the LFOs");
+    const auto cardWidth = (cardRows.getWidth() - groupGap) / perRow;
 
-    for (int s = 0; s < numCards; ++s)
+    const auto place = [&] (int source, int row, int column)
     {
-        const auto gapsBefore = s >= numSources ? 2 : (isEnvelope (s) ? 1 : 0);
-        cards[s]->setBounds (cardRow.getX() + s * cardWidth + gapsBefore * groupGap, cardRow.getY(), cardWidth - 6, cardHeight);
-    }
+        const auto x = cardRows.getX() + column * cardWidth + (column >= numLfos ? groupGap : 0);
+        cards[source]->setBounds (x, cardRows.getY() + row * (cardHeight + cardRowGap), cardWidth - 6, cardHeight);
+    };
+
+    for (int l = 0; l < numLfos; ++l)
+        place (l, 0, l);
+    for (int e = 0; e < numEnvelopes; ++e)
+        place (envelopeSource (e), 1, e);
+    place (velocitySource, 0, numLfos);
+    place (midiSource, 0, numLfos + 1);
+    place (pointerSource, 1, numLfos);
 
     panelArea = area;
     auto inside = area.reduced (18, 14);

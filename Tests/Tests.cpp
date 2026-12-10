@@ -577,6 +577,36 @@ namespace
     {
         using namespace Modulation;
 
+        // Eight LFOs and eight envelopes, every one with its own settings and able to move a control; and a sound saved
+        // when there were five of each keeps its envelopes, velocity and MIDI on the same ones.
+        {
+            WavefrontsProcessor processor;
+            auto& engine = processor.modulation;
+            check (engine.setAssignment (lfo8Rate, { numLfos - 1 - 1, 0.5f, 0.0f, false })
+                       && engine.setAssignment (volume, { envelopeSource (numEnvelopes - 1), 0.5f, 0.0f, false })
+                       && processor.parameters.getParameter (Engine::lfoShapeID (7)) != nullptr
+                       && processor.parameters.getParameter (Engine::envelopeAttackID (7)) != nullptr,
+                   "LFO 8 or Env 8 wasn't there to use");
+
+            const auto saved = engine.toValueTree();
+            engine.fromValueTree (saved);
+            check (engine.getAssignment (volume, motionSlot).source == envelopeSource (7)
+                       && engine.getAssignment (lfo8Rate, motionSlot).source == 6,
+                   "Env 8 or LFO 7 didn't load back as saved");
+
+            juce::ValueTree older (Engine::treeType);
+            for (const auto& [target, source] : { std::pair { "volume", 6 }, std::pair { "level1", 10 }, std::pair { "chorusRate", 11 },
+                                                  std::pair { "reverbMix1", 4 } })
+                older.appendChild (juce::ValueTree ("Assignment", { { "target", target }, { "source", source }, { "range", 0.5f } }), nullptr);
+
+            engine.fromValueTree (older);
+            check (engine.getAssignment (volume, motionSlot).source == envelopeSource (1)
+                       && engine.getAssignment (level1, velocitySlot).source == velocitySource
+                       && engine.getAssignment (chorusRate, midiSlot).source == midiSource
+                       && engine.getAssignment (reverbMix1, motionSlot).source == 4,
+                   "a sound saved with five LFOs and envelopes didn't keep its envelopes, velocity and MIDI");
+        }
+
         // An LFO on a position sweeps it through the whole table and back, with the pad holding it in the middle.
         {
             WavefrontsProcessor processor;

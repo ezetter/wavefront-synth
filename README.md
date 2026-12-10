@@ -128,9 +128,9 @@ Drag a dial up and down to turn it, and double-click it to reset it.
 
 ### Modulation
 
-Five LFOs, five envelopes, how hard each note's played (its velocity) and the controls on a MIDI controller can move the synth's controls: every dial on the Oscillators, Filters and Effects screens, each oscillator's position through its table, and the LFOs' own rates. Their settings follow EZ Wavetable's, and giving them something to move follows EZ Synth.
+Eight LFOs, eight envelopes, how hard each note's played (its velocity) and the controls on a MIDI controller can move the synth's controls: every dial on the Oscillators, Filters and Effects screens, each oscillator's position through its table, and the LFOs' own rates. Their settings follow EZ Wavetable's, and giving them something to move follows EZ Synth.
 
-The screen has a card for each across the top, LFO 1 to 5, Env 1 to 5, then Velocity, MIDI and Pointer, each with a small live picture and how many controls it moves. Click a card to open its panel below, with a large picture (a dot shows where it's got to), its settings, and the list of what it moves.
+The screen has a card for each in two rows across the top: LFO 1 to 8, then Velocity and MIDI, and under them Env 1 to 8, each under the LFO of the same number, then Pointer. Each card has a small live picture and how many controls it moves. A sound saved when there were five of each loads with its envelopes, velocity and MIDI moving what they did. Click a card to open its panel below, with a large picture (a dot shows where it's got to), its settings, and the list of what it moves.
 
 - **An LFO** swings what it moves either side of where it's set, all the time. On an oscillator's position it swings about the middle of the table instead, wherever the position's set, so at 100% range it sweeps the whole table, bottom to top (or left to right), and at 50% the middle half. Unipolar, it sweeps up from the table's bottom (or left): at 50%, the bottom half. The pointer shifts that sweep (see below).
   - **Wave:** Sine, Triangle, Saw, Ramp, Square, S&H (a new random level each cycle), or Random (a smooth glide to a new random level each cycle).
@@ -270,7 +270,7 @@ The standalone app's Options button (top left of the window) opens JUCE's audio 
 | `Source/Modulation.*` | The LFOs, envelopes, velocity, MIDI controllers and the pointer, what each control is moved by (several at once), learning controllers, and saving that with the sound |
 | `Source/ModulationEditor.*` | The editor a right-click opens: a section for each kind of source moving a control, the pointer's for a position |
 | `Source/ModulationPage.*` | The Modulation screen: the cards, each LFO's and envelope's panel, and its list |
-| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own and a share of the effect's master mix, and that sounds saved before the masters sound as they did, oscillators 3 and 4 off at the far ends of their tables as they start, and sounding once switched on, granularity's steps, tuning each oscillator on its own and how the zoom scales what moves its tune, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, the LFOs, envelopes, velocity, MIDI controllers and Learn, LFOs and envelopes moving LFOs' rates, with no loops, an LFO on a position sweeping about the table's middle, LFOs' amplitudes, centres and bases, and their phases, and resynthesis: that a short note and a burst of noise come back all but exactly, a long sound with its noise, cutting by slices and choosing a key, keeping a resynthesised table and bringing it back with a sound, that a note holds a place in it, that a saw LFO at the sample's own rate plays the sample back and a slower one stretches it, a ramp going back through it and slices played backwards, the sample's loudness going with its places, other keys, following switched off, a sound with too many cycles for a waveform each, sounds saved before there were these settings, and playing a sound for the loader (run `build/WavefrontsTests`) |
+| `Tests/Tests.cpp` | Checks every table, making, drawing again, deleting, saving and loading drawn ones, and bringing them back with a sound, straight and curved lines of points (in a file of its own, never the app's), copying every built-in table to curves and keeping a copy, finding a sample's pitch and cycles (a sine turning to a saw, with vibrato, and noise), keeping a table made from it and bringing it back with a sound, the synth's output with and without effects, that each oscillator's effect mixes are its own and a share of the effect's master mix, and that sounds saved before the masters sound as they did, oscillators 3 and 4 off at the far ends of their tables as they start, and sounding once switched on, granularity's steps, tuning each oscillator on its own and how the zoom scales what moves its tune, the filters' responses alone and together and their effect on a note, that every factory preset loads and plays, saving and loading presets and the edited dot, favorites, the LFOs, envelopes, velocity, MIDI controllers and Learn, all eight LFOs and envelopes and sounds saved when there were five, LFOs and envelopes moving LFOs' rates, with no loops, an LFO on a position sweeping about the table's middle, LFOs' amplitudes, centres and bases, and their phases, and resynthesis: that a short note and a burst of noise come back all but exactly, a long sound with its noise, cutting by slices and choosing a key, keeping a resynthesised table and bringing it back with a sound, that a note holds a place in it, that a saw LFO at the sample's own rate plays the sample back and a slower one stretches it, a ramp going back through it and slices played backwards, the sample's loudness going with its places, other keys, following switched off, a sound with too many cycles for a waveform each, sounds saved before there were these settings, and playing a sound for the loader (run `build/WavefrontsTests`) |
 | `Tools/MakeIcon.cpp`, `Resources/Icon.png` | The app's icon, the four wavefronts as the Play screen draws them, and the tool that makes it (run `build/WavefrontsIcon` from the project's folder, then build again) |
 | `Tools/Resynth.cpp` | For working on resynthesis: resynthesises a sound file, or one of thirteen sounds it makes up (a saw, a swell, vibrato, a glide, a pluck, a breathy note, a voice, hiss, a kick, a bell, a wash, tones and a long note), and says how much was kept, how close the table comes when it's swept through in the sample's own time, and how the same number of single cycles taken the Cycles way compare. Run `build/WavefrontsResynth` for how; `--made all` gives a line for each made-up sound, and `--out <folder>` writes the stretch and both versions as sound files to listen to |
 | `Source/StandaloneApp.cpp` | The standalone app, which opens MIDI inputs as they're plugged in |
@@ -314,17 +314,17 @@ All of these can be automated from a host:
 | Reverb Decay | 0.1 – 20 s |
 | Chorus, Delay and Reverb Mix | 0 – 100% (50% to begin with) |
 | Chorus, Delay and Reverb Osc 1–4 Mix | 0 – 100% of the effect's Mix (100% to begin with) |
-| LFO 1–5 Shape | Sine, Triangle, Saw, Ramp, Square, S&H, Random |
-| LFO 1–5 Rate | 0.02 – 200 Hz |
-| LFO 1–5 Retrigger, Unipolar, Sync, Start On Play | on or off |
-| LFO 1–5 Beat Rate | 1/16 – 8 per beat, used when Sync is on |
-| LFO 1–5 Phase | 0 – 359° |
-| LFO 1–5 Amplitude | 1 – 100% |
-| LFO 1–5 Centre | -100 – 100%, used when Unipolar is off |
-| LFO 1–5 Base | 0 – 100%, used when Unipolar is on |
-| Env 1–5 Attack | 1 ms – 10 s |
-| Env 1–5 Decay, Release | 5 ms – 10 s |
-| Env 1–5 Sustain | 0 – 100% |
+| LFO 1–8 Shape | Sine, Triangle, Saw, Ramp, Square, S&H, Random |
+| LFO 1–8 Rate | 0.02 – 200 Hz |
+| LFO 1–8 Retrigger, Unipolar, Sync, Start On Play | on or off |
+| LFO 1–8 Beat Rate | 1/16 – 8 per beat, used when Sync is on |
+| LFO 1–8 Phase | 0 – 359° |
+| LFO 1–8 Amplitude | 1 – 100% |
+| LFO 1–8 Centre | -100 – 100%, used when Unipolar is off |
+| LFO 1–8 Base | 0 – 100%, used when Unipolar is on |
+| Env 1–8 Attack | 1 ms – 10 s |
+| Env 1–8 Decay, Release | 5 ms – 10 s |
+| Env 1–8 Sustain | 0 – 100% |
 
 What the LFOs, envelopes, velocity and MIDI controllers move (and which controller moves each control) isn't a parameter, but it's saved with the plugin's state (and the standalone app's), so a host's project keeps it.
 

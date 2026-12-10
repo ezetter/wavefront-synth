@@ -8,7 +8,7 @@
 
 /** The LFOs and envelopes, and what each moves.
 
-    Five LFOs and five envelopes, set as in EZ Wavetable, can each move any of the synth's controls (targets), as in
+    Eight LFOs and eight envelopes, set as in EZ Wavetable, can each move any of the synth's controls (targets), as in
     EZ Synth: a control is moved by one of them at a time, by a range, either way (its polarity), and for an LFO, with
     its wave shifted by a phase for that control alone. Velocity and a MIDI controller can each move it as well, at
     the same time, each with its own range and polarity: what they all move it by adds up. And an oscillator's position
@@ -26,8 +26,8 @@
     envelope's release, rather than the usual quarter second or so. */
 namespace Modulation
 {
-    inline constexpr int numLfos = 5;
-    inline constexpr int numEnvelopes = 5;
+    inline constexpr int numLfos = 8;
+    inline constexpr int numEnvelopes = 8;
 
     /** What moves controls: the LFOs, then the envelopes, numbered in that order (the sources that run in time),
         then how hard each note's played, and a MIDI controller. */
@@ -54,7 +54,7 @@ namespace Modulation
     inline constexpr int pointerSource = numAllSources;
     inline constexpr int numCards = numAllSources + 1;
 
-    /** What can move a control at once, each in its own slot: an LFO or an envelope (one of the ten), velocity, and a
+    /** What can move a control at once, each in its own slot: an LFO or an envelope (one of the sixteen), velocity, and a
         MIDI controller. */
     enum Slot { motionSlot, velocitySlot, midiSlot, numSlots };
     constexpr int slotOf (int source) noexcept
@@ -62,7 +62,7 @@ namespace Modulation
         return source == velocitySource ? velocitySlot : source == midiSource ? midiSlot : motionSlot;
     }
 
-    /** "LFO 1" to "LFO 5", "Env 1" to "Env 5", "Velocity", "MIDI" or "Pointer". */
+    /** "LFO 1" to "LFO 8", "Env 1" to "Env 8", "Velocity", "MIDI" or "Pointer". */
     juce::String getSourceName (int source);
 
     /** A MIDI controller's number with its usual use, if it has one, such as "CC 1 (Mod wheel)". */
@@ -84,7 +84,7 @@ namespace Modulation
         chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMaster, chorusMix1, chorusMix2, chorusMix3, chorusMix4,
         delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4,
         reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4,
-        lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate,
+        lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate, lfo6Rate, lfo7Rate, lfo8Rate,
         numTargets
     };
 
@@ -102,7 +102,7 @@ namespace Modulation
         or slows down from its cycles a beat by the same amount. An LFO can't move its own rate, nor the rate of an
         LFO that moves its rate, however many LFOs round (see Engine::wouldLoop). */
     constexpr int lfoRateTarget (int lfo) noexcept          { return lfo1Rate + lfo; }
-    constexpr bool isLfoRate (int target) noexcept          { return target >= lfo1Rate && target <= lfo5Rate; }
+    constexpr bool isLfoRate (int target) noexcept          { return target >= lfo1Rate && target <= lfo8Rate; }
     constexpr int lfoOfRate (int rateTarget) noexcept       { return rateTarget - lfo1Rate; }
 
     /** The parameter a target sets. */
@@ -589,7 +589,7 @@ namespace Modulation
         // What moves each LFO's rate through the block, the order the LFOs run in, those moving others' rates first,
         // and each one's MIDI controller, smoothed.
         std::array<Movers, numLfos> rateMovers;
-        std::array<int, numLfos> lfoOrder { 0, 1, 2, 3, 4 };
+        std::array<int, numLfos> lfoOrder { 0, 1, 2, 3, 4, 5, 6, 7 };
         std::array<float, numLfos> smoothedRateControllers {};
         float controllerGlide = 0.0f;
 

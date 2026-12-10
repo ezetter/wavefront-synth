@@ -5,7 +5,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-/** The Modulation screen: a card for each of the five LFOs and five envelopes across the top, each with a small
+/** The Modulation screen: a card for each of the eight LFOs and eight envelopes in two rows across the top, the
+    envelopes under the LFOs, with velocity and MIDI after the LFOs and the pointer after the envelopes, each with a small
     picture of its wave or shape and how many controls it moves, and under them, the chosen one's panel: a large picture
     of it with a dot showing where it's got to, its settings, and the list of what it moves.
 
@@ -18,7 +19,7 @@
     What an LFO or envelope moves is set as in EZ Synth, by right-clicking a control: here, it can be given more from
     the list's "Add a modulation" menu, and each one in the list opens its editor when clicked, or stops being moved with
     its cross. A control is moved by one LFO or envelope at a time, but velocity and a MIDI controller can move it as
-    well. The last card is the pointer on the Play screen's pad, which moves only the oscillators' positions. */
+    well. The pointer's card is for the pointer on the Play screen's pad, which moves only the oscillators' positions. */
 class ModulationPage final : public juce::Component, private juce::Timer
 {
 public:

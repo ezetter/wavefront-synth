@@ -35,12 +35,12 @@ namespace
         { "reverbDelay", "Reverb Pre-delay" }, { "reverbSize", "Reverb Size" }, { "reverbDecay", "Reverb Decay" }, { "reverbMix", "Reverb Mix" },
         { "reverbMix1", "Reverb Osc 1 Mix" }, { "reverbMix2", "Reverb Osc 2 Mix" }, { "reverbMix3", "Reverb Osc 3 Mix" }, { "reverbMix4", "Reverb Osc 4 Mix" },
         { "lfo1Rate", "LFO 1 Rate" }, { "lfo2Rate", "LFO 2 Rate" }, { "lfo3Rate", "LFO 3 Rate" }, { "lfo4Rate", "LFO 4 Rate" },
-        { "lfo5Rate", "LFO 5 Rate" },
+        { "lfo5Rate", "LFO 5 Rate" }, { "lfo6Rate", "LFO 6 Rate" }, { "lfo7Rate", "LFO 7 Rate" }, { "lfo8Rate", "LFO 8 Rate" },
     } };
 
     // Each LFO and envelope starts out different, so they're ready to use as they are.
-    constexpr std::array<int, numLfos> defaultShapes { sine, triangle, saw, random, square };
-    constexpr std::array<float, numLfos> defaultRates { 0.5f, 2.0f, 5.0f, 0.2f, 8.0f };
+    constexpr std::array<int, numLfos> defaultShapes { sine, triangle, saw, random, square, sampleAndHold, ramp, sine };
+    constexpr std::array<float, numLfos> defaultRates { 0.5f, 2.0f, 5.0f, 0.2f, 8.0f, 4.0f, 1.0f, 0.1f };
 
     // How slow and fast an LFO can run, set or moved.
     constexpr float slowestRate = 0.02f, fastestRate = 200.0f;
@@ -55,6 +55,9 @@ namespace
         { 0.5f, 1.0f, 0.5f, 1.0f },         // a slow swell
         { 2.0f, 2.0f, 0.6f, 2.0f },         // slower still
         { 0.001f, 0.15f, 0.0f, 0.1f },      // a short blip, for a snap of movement with each note
+        { 0.02f, 1.5f, 0.0f, 0.5f },        // a long fall to nothing
+        { 1.0f, 0.5f, 1.0f, 3.0f },         // a swell to the top that lingers
+        { 0.005f, 3.0f, 0.2f, 1.5f },       // a slow fade from the start
     } };
 
     /** A range that runs evenly through the octaves, as rates and times feel. */
@@ -838,6 +841,10 @@ juce::ValueTree Engine::toValueTree() const
 {
     juce::ValueTree tree (treeType);
 
+    // Sources are saved by number, so how many LFOs and envelopes there were goes with them (see fromValueTree).
+    tree.setProperty ("lfos", numLfos, nullptr);
+    tree.setProperty ("envelopes", numEnvelopes, nullptr);
+
     // One for each source moving each control, as a sound saved when a control had only one moving it has.
     for (int t = 0; t < numTargets; ++t)
     for (int slot = 0; slot < numSlots; ++slot)
@@ -880,6 +887,19 @@ juce::ValueTree Engine::toValueTree() const
 
 void Engine::fromValueTree (const juce::ValueTree& tree)
 {
+    // A sound saved with fewer LFOs and envelopes (five of each, before there were eight) numbered its envelopes,
+    // velocity and MIDI from where its LFOs and envelopes ended, so each is moved to where it's numbered now.
+    const int savedLfos = tree.getProperty ("lfos", 5), savedEnvelopes = tree.getProperty ("envelopes", 5);
+    const auto sourceNow = [savedLfos, savedEnvelopes] (int saved)
+    {
+        if (saved < 0)                                  return -1;
+        if (saved < savedLfos)                          return saved < numLfos ? saved : -1;
+        if (saved < savedLfos + savedEnvelopes)         return saved - savedLfos < numEnvelopes ? envelopeSource (saved - savedLfos) : -1;
+        if (saved == savedLfos + savedEnvelopes)        return velocitySource;
+        if (saved == savedLfos + savedEnvelopes + 1)    return midiSource;
+        return -1;
+    };
+
     for (int t = 0; t < numTargets; ++t)
         for (int slot = 0; slot < numSlots; ++slot)
             clearAssignment (t, slot);
@@ -909,7 +929,7 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
         if (const auto target = findTarget (child.getProperty ("target").toString()))
         {
             Assignment assignment;
-            assignment.source = child.getProperty ("source", -1);
+            assignment.source = sourceNow (child.getProperty ("source", -1));
             assignment.range = child.getProperty ("range", 0.5f);
             assignment.phase = child.getProperty ("phase", 0.0f);
             assignment.inverted = child.getProperty ("inverted", false);

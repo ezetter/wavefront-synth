@@ -57,7 +57,7 @@ namespace
     /** One note: each oscillator that's on reading its table at the positions the controls give, sample by sample,
         each into its own pair of channels (0 and 1 for oscillator 1, 2 and 3 for oscillator 2, and so on), for its own
         effects. Switching an oscillator on or off fades it in or out over a few milliseconds, so it doesn't click.
-        Each note runs the five envelopes for itself, from its start, and moves its own positions and levels with
+        Each note runs the eight envelopes for itself, from its start, and moves its own positions and levels with
         them. Once its key's let go, each oscillator fades out over its own release (see BlockControls).
 
         An oscillator following the sample its table was resynthesised from (see Replaying) plays the table like any

@@ -22,7 +22,7 @@ ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (
     sections[midiKind].shown = true;
     sections[pointerKind].shown = isPosition (target);
 
-    // The LFO or envelope, one of the ten.
+    // The LFO or envelope, one of the sixteen.
     source.addItem ("None", noneID);
     source.addSectionHeading ("LFOs");
     for (int s = 0; s < numLfos; ++s)
