@@ -37,6 +37,26 @@ namespace
         return (float) std::sqrt (sum / size);
     }
 
+    /** The level of a band limit as it's heard. A table resynthesised from a sample is read along a curve that passes
+        not through the points it keeps but through a sixth of the one before, two thirds of that one and a sixth of
+        the next (see Wavetables::readFine); any other is read straight between its points. */
+    float heardRms (const Wavetables::Table& table, int level, int frame)
+    {
+        const auto* samples = table.frame (level, frame);
+        const auto size = Wavetables::levelSize (level);
+
+        if (table.highest.empty())
+            return rms (samples, size);
+
+        double sum = 0.0;
+        for (int i = 0; i < size; ++i)
+        {
+            const auto heard = (samples[(i + size - 1) % size] + 4.0 * samples[i] + samples[(i + 1) % size]) / 6.0;
+            sum += heard * heard;
+        }
+        return (float) std::sqrt (sum / size);
+    }
+
     /** Every table: finite, peaking at 1 in its brightest band limit, and at the same level in every band limit. */
     void checkTables()
     {
@@ -78,8 +98,8 @@ namespace
                 check (peak == 0.0f || std::abs (peak - 1.0f) < 0.01f || (Wavetables::replayOf (t) != nullptr && peak < 8.0f), name + ": frame " + juce::String (f) + " peaks at " + juce::String (peak));
 
                 // Band limits 0 and 4 should have the same level, give or take the harmonics band limit 4 drops.
-                const auto loud = rms (table.frame (0, f), Wavetables::levelSize (0));
-                const auto dull = rms (table.frame (4, f), Wavetables::levelSize (4));
+                const auto loud = heardRms (table, 0, f);
+                const auto dull = heardRms (table, 4, f);
                 check (dull <= loud * 1.05f + 1.0e-6f && (loud < 1.0e-6f || dull > loud * 0.3f),
                        name + ": band limit 4 is at " + juce::String (dull / loud) + " of band limit 0's level");
             }
