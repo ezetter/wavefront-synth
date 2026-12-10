@@ -457,13 +457,6 @@ namespace Modulation
         PointerAssignment getPointerAssignment (int osc) const noexcept;
         void setPointerAssignment (int osc, const PointerAssignment&);
 
-        /** Where an oscillator's position is set while an LFO moves it, which it swings about: the table's middle,
-            so at 100% range a bipolar LFO sweeps the whole table and at 50% its middle half; or for a unipolar one,
-            the table's bottom (or left), so it sweeps up from there. The pointer, if it's on for the position, shifts
-            that by how far it last was from the pad's middle. None if no LFO moves it (an envelope might), so it's
-            set where its control is. */
-        std::optional<float> getLfoCentre (int osc) const noexcept;
-
         /** Where the pointer was last on the pad, from 0 to 1, up it and across it, or -1 if it's never been on it. */
         void setPointer (float up, float across) noexcept
         {

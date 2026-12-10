@@ -68,12 +68,6 @@ public:
         }
     }
 
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (e.mods.isPopupMenu())
-            ModulationEditor::show (grid.processor, grid.positionTarget(), *this);
-    }
-
     void mouseEnter (const juce::MouseEvent&) override    { repaint(); }
     void mouseExit (const juce::MouseEvent&) override     { repaint(); }
     void mouseMove (const juce::MouseEvent&) override     { repaint(); }
@@ -335,7 +329,7 @@ void ShapeGrid::paint (juce::Graphics& g)
     auto text = Wavetables::nameOf (selected);
     if (! movedBy.isEmpty())
         text << "  -  moved by " << movedBy.joinIntoString (" and ");
-    text << ";  right-click a table to choose what moves it";
+    text << ";  right-click Position to choose what moves it";
 
     g.setColour (Look::dimText);
     g.setFont (::Look::font (13.0f));
@@ -793,13 +787,13 @@ void ReplayPanel::paint (juce::Graphics& g)
                       modeArea, juce::Justification::topLeft, 4, 0.9f);
 
     // What plays the sample as it was: a steady sweep from one end to the other in the sample's own time.
-    juce::String recipe ("To move through it, give the position something to move it (right-click the table).");
+    juce::String recipe ("To move through it, give the position something to move it (right-click its Position dial).");
 
     if (const auto replay = Wavetables::replayOf (juce::roundToInt (processor.parameters.getRawParameterValue (ParamIDs::shape (osc))->load())))
     {
         const auto rate = 1.0 / replay->length;
         recipe = "The sample lasts " + juce::String (replay->length, replay->length < 10.0 ? 2 : 1) + " s. To hear it as it was, sweep the whole table in that time: "
-                 "a Saw LFO at " + juce::String (rate, rate < 1.0 ? 3 : 2) + " Hz with Retrigger on, moving the position at 100% from the middle of the table. "
+                 "a Saw LFO at " + juce::String (rate, rate < 1.0 ? 3 : 2) + " Hz with Retrigger on, moving the position at 100% with Position at 50%. "
                  "Slower, faster, backwards or uneven, it follows whatever moves it.";
     }
 
@@ -881,6 +875,11 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
         addAndMakeVisible (tunes.add (new TuneControl (p, osc)));
         addChildComponent (replays.add (new ReplayButton (p, osc)));
         levels.getLast()->setModulation (p, Modulation::levelTarget (osc));
+
+        // Where it plays through its table, from its start to its end; or, while something moves it, where that
+        // moves it from (an LFO swings about it). Right-click it for what moves it.
+        addAndMakeVisible (positions.add (new Dial (p.parameters, ParamIDs::position (osc), "Osc " + juce::String (osc + 1) + " Position", colour)));
+        positions.getLast()->setModulation (p, Modulation::positionTarget (osc));
     }
     addAndMakeVisible (volume);
 
@@ -1041,6 +1040,7 @@ void OscillatorsPage::timerCallback()
         const auto alpha = on ? 1.0f : 0.4f;
         grids[osc]->setAlpha (alpha);
         levels[osc]->setAlpha (alpha);
+        positions[osc]->setAlpha (alpha);
         granularities[osc]->setAlpha (alpha);
         tunes[osc]->setAlpha (alpha);
 
@@ -1090,9 +1090,11 @@ void OscillatorsPage::resized()
         juce::Rectangle<int> cell (area.getX() + (osc % 2) * (cellWidth + gap), area.getY() + (osc / 2) * (cellHeight + gap),
                                    cellWidth, cellHeight);
 
-        // Its tables on the left, with its tune under them; on the right, whether it's on, its level, then its
-        // granularity.
-        auto column = cell.removeFromRight (150);
+        // Its tables on the left, with its tune under them; on the right, whether it's on, its level and position,
+        // then its granularity. The position goes under the level where there's room, and beside it where there isn't.
+        constexpr int stackedHeight = 32 + 2 * Dial::preferredHeight + 8 + 8 + 68 + 36;
+        const auto stacked = cell.getHeight() >= stackedHeight;
+        auto column = cell.removeFromRight (stacked ? 150 : 2 * Dial::preferredWidth);
         cell.removeFromRight (12);
         tunes[osc]->setBounds (cell.removeFromBottom (TuneControl::preferredHeight));
         cell.removeFromBottom (6);
@@ -1100,7 +1102,18 @@ void OscillatorsPage::resized()
 
         ons[osc]->setBounds (column.removeFromTop (26).withSizeKeepingCentre (70, 22));
         column.removeFromTop (6);
-        levels[osc]->setBounds (column.removeFromTop (Dial::preferredHeight).withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
+        if (stacked)
+        {
+            levels[osc]->setBounds (column.removeFromTop (Dial::preferredHeight).withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
+            column.removeFromTop (8);
+            positions[osc]->setBounds (column.removeFromTop (Dial::preferredHeight).withSizeKeepingCentre (Dial::preferredWidth, Dial::preferredHeight));
+        }
+        else
+        {
+            auto dials = column.removeFromTop (Dial::preferredHeight);
+            levels[osc]->setBounds (dials.removeFromLeft (Dial::preferredWidth));
+            positions[osc]->setBounds (dials);
+        }
         column.removeFromTop (8);
         granularities[osc]->setBounds (column.removeFromTop (68));
 

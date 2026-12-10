@@ -480,7 +480,7 @@ public:
             g.setFont (::Look::font (12.5f));
             g.drawFittedText (source == pointerSource ? "Nothing: moving across the Play screen's pad leaves every wavefront alone. Add a position below."
                             : source == midiSource ? "Nothing yet. Right-click a dial, press Learn, and move a control on your MIDI controller; or add a control below."
-                                                   : "Nothing yet. Right-click a dial, or a wavetable's tile for its position, or add a control below.",
+                                                   : "Nothing yet. Right-click a dial, or add a control below.",
                               area.removeFromTop (60).reduced (0, 4), juce::Justification::topLeft, 3, 0.9f);
             return;
         }

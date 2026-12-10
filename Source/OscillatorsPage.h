@@ -10,8 +10,8 @@
 
 /** One oscillator's choice of table: a tab for each category, and a tile for every table in the category shown, each
     with a small picture of the table. Every tile shows Copy while the pointer's over it, and a drawn table's tile, or
-    one made from a sample, Edit and Delete too. Right-clicking (or Control-clicking) a tile chooses an LFO or envelope to move
-    the oscillator's position through its table, and the chosen tile then names it. */
+    one made from a sample, Edit and Delete too. While something moves the oscillator's position through its table (chosen by
+    right-clicking its Position dial), the chosen tile names it. */
 class ShapeGrid final : public juce::Component, private juce::Timer
 {
 public:
@@ -179,7 +179,7 @@ private:
 };
 
 /** The Oscillators screen: the four oscillators in a grid, each with its table, its tune under the tables, whether
-    it's on, its level and its granularity, the volume at the right, and Randomize at the bottom left, which gives every oscillator a table chosen at random. An oscillator that's off shows faintly. Drawing a new table opens the
+    it's on, its level, its position (right-click it for what moves it) and its granularity, the volume at the right, and Randomize at the bottom left, which gives every oscillator a table chosen at random. An oscillator that's off shows faintly. Drawing a new table opens the
     drawer over all of it, and making one from a sample the sample loader. An oscillator whose table was resynthesised
     from a sample has a button under its granularity, for how it follows the sample. */
 class OscillatorsPage final : public juce::Component, private juce::Timer
@@ -197,7 +197,7 @@ private:
     WavefrontsProcessor& processor;
     juce::OwnedArray<ShapeGrid> grids;
     juce::OwnedArray<Switch> ons;
-    juce::OwnedArray<Dial> levels;
+    juce::OwnedArray<Dial> levels, positions;
     juce::OwnedArray<GranularitySlider> granularities;
     juce::OwnedArray<TuneControl> tunes;
     juce::OwnedArray<ReplayButton> replays;

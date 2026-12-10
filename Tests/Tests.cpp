@@ -1075,25 +1075,24 @@ namespace
     {
         using namespace Modulation;
 
-        // How low and high Osc 1's position goes over two seconds of a 1 Hz sine at half range, set at 90%.
-        const auto sweep = [] (bool unipolar, float pointerUp)
+        // How low and high Osc 1's position goes over two seconds of a 1 Hz sine at half range, with its Position
+        // dial set where it's given.
+        const auto sweep = [] (bool unipolar, float position)
         {
             WavefrontsProcessor processor;
             processor.prepareToPlay (48000.0, 512);
-            processor.setParameterValue (ParamIDs::position (0), 0.9f);
+            processor.setParameterValue (ParamIDs::position (0), position);
             processor.setParameterValue (Engine::lfoShapeID (0), (float) sine);
             processor.setParameterValue (Engine::lfoRateID (0), 1.0f);
             processor.setParameterValue (Engine::lfoUnipolarID (0), unipolar ? 1.0f : 0.0f);
             processor.modulation.setAssignment (position1, { 0, 0.5f, 0.0f, false });
-            if (pointerUp >= 0.0f)
-                processor.modulation.setPointer (pointerUp, 0.5f);
 
             auto lowest = 1.0f, highest = 0.0f;
             run (processor, 2 * 48000 / 512, {}, [&]
             {
-                const auto position = processor.getMovedPosition (position1);
-                lowest = juce::jmin (lowest, position);
-                highest = juce::jmax (highest, position);
+                const auto moved = processor.getMovedPosition (position1);
+                lowest = juce::jmin (lowest, moved);
+                highest = juce::jmax (highest, moved);
             });
 
             return std::pair { lowest, highest };
@@ -1104,18 +1103,17 @@ namespace
             return std::abs (got.first - low) < 0.02f && std::abs (got.second - high) < 0.02f;
         };
 
-        const auto bipolar = sweep (false, -1.0f);
-        check (near (bipolar, 0.25f, 0.75f), "a bipolar LFO at 50% swept Osc 1 from " + juce::String (bipolar.first)
-                                                 + " to " + juce::String (bipolar.second) + ", not the middle half");
+        const auto middle = sweep (false, 0.5f);
+        check (near (middle, 0.25f, 0.75f), "a bipolar LFO at 50% swept Osc 1 from " + juce::String (middle.first)
+                                                + " to " + juce::String (middle.second) + ", not the middle half");
 
-        const auto unipolar = sweep (true, -1.0f);
-        check (near (unipolar, 0.0f, 0.5f), "a unipolar LFO at 50% swept Osc 1 from " + juce::String (unipolar.first)
-                                               + " to " + juce::String (unipolar.second) + ", not the bottom half");
+        const auto lower = sweep (false, 0.3f);
+        check (near (lower, 0.05f, 0.55f), "a bipolar LFO at 50% about 30% swept Osc 1 from " + juce::String (lower.first)
+                                               + " to " + juce::String (lower.second));
 
-        // The pointer three quarters up the pad, at its 50%, shifts it a quarter up.
-        const auto pointed = sweep (false, 0.75f);
-        check (near (pointed, 0.5f, 1.0f), "the pointer shifted the LFO's sweep to " + juce::String (pointed.first)
-                                              + " to " + juce::String (pointed.second));
+        const auto unipolar = sweep (true, 0.2f);
+        check (near (unipolar, 0.2f, 0.7f), "a unipolar LFO at 50% from 20% swept Osc 1 from " + juce::String (unipolar.first)
+                                               + " to " + juce::String (unipolar.second));
     }
 
     /** An LFO's amplitude shrinks its wave, and its centre (or base, unipolar) moves it through the room left over,

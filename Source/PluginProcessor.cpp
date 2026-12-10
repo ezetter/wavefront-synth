@@ -488,8 +488,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
         const auto name = "Osc " + String (osc + 1);
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::shape (osc), 1 }, name + " Shape", Wavetables::names(),
                                                             juce::jmax (0, Wavetables::indexOf (startingTables[(size_t) osc])), shapeText));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position (osc), 1 }, name + " Position", 0.0f, 1.0f,
-                                                           osc < 2 ? 0.0f : 1.0f));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::position (osc), 1 }, name + " Position",
+                                                           NormalisableRange<float> (0.0f, 1.0f), osc < 2 ? 0.0f : 1.0f, asPercentage()));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::level (osc), 1 }, name + " Level",
                                                            NormalisableRange<float> (0.0f, 1.0f), 0.7f, asPercentage()));
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::oscOn (osc), 1 }, name + " On", osc < 2));
@@ -776,7 +776,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         controls.replayOn[(size_t) osc] = params.replay->load() >= 0.5f;
         controls.replays[(size_t) osc] = { juce::jlimit (0.0f, 1.0f, params.replayPitch->load()),
                                            juce::jlimit (0.0f, Replaying::mostNoise, params.replayNoise->load()) };
-        positions[(size_t) osc].setTargetValue (modulation.getLfoCentre (osc).value_or (params.position->load()));
+        positions[(size_t) osc].setTargetValue (params.position->load());
         levels[(size_t) osc].setTargetValue (params.level->load());
         tunes[(size_t) osc].setTargetValue (Tuning::toPosition (params.tune->load()));
     }
@@ -793,8 +793,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     volume.setTargetValue (volumeParam->load());
 
-    // Where each of the notes' own controls is set (the positions by the pad, say, or about the table's middle while
-    // an LFO moves one), and how far an LFO or MIDI controller moves it: they add, so moving across the pad with an
+    // Where each of the notes' own controls is set (the positions by their dials or the pad, say), and how far an LFO or MIDI controller moves it: they add, so moving across the pad with an
     // LFO speeds the wavefront up, and against it slows it, or turns it back. An envelope or velocity on one is left to each note to work out, on top.
     // The filters' controls, as places along their travels, aren't smoothed here, as each note's filters glide.
     std::array<juce::SmoothedValue<float>*, Modulation::volume + 1> setValues {};
@@ -1000,10 +999,6 @@ float WavefrontsProcessor::getMovedPosition (int target) const
 {
     const auto* parameter = targetParameters[(size_t) target];
     auto position = parameter->convertTo0to1 (targetValues[(size_t) target]->load());
-
-    // An LFO on a position swings it about the table's middle (or up from its bottom), not where it's set.
-    if (Modulation::isPosition (target))
-        position = modulation.getLfoCentre (Modulation::oscillatorOf (target)).value_or (position);
 
     if (! modulation.isModulated (target))
         return position;

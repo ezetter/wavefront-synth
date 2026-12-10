@@ -159,8 +159,9 @@ namespace FactoryPresets
 
     const std::vector<Recipe>& all()
     {
-        // An LFO on an oscillator's position swings it about the middle of its table (or, unipolar, up from the
-        // bottom), wherever the position's set; an envelope moves it up from where it's set.
+        // An LFO on an oscillator's position swings it about where the position's set (or, unipolar, up from there),
+        // so those it sweeps are set in the middle of their tables (or at the bottom); an envelope moves it up from
+        // where it's set.
         static const std::vector<Recipe> recipes {
             //==========================================================================================================
             // Bass: short, low and punchy, a filter or the table opening with each note, a sub kept out of it.
@@ -197,7 +198,7 @@ namespace FactoryPresets
             { "FM Growl", "Bass", [] (Sound& s)
             {
                 // A growl in time: an LFO synced at two cycles a beat, started again with each note.
-                s.oscillator (0, "FM 2:1", 0.3f, 0.75f);
+                s.oscillator (0, "FM 2:1", 0.5f, 0.75f);
                 s.oscillator (1, "Sine \xe2\x86\x92 Saw", 0.2f, 0.4f);
                 s.tune (1, -12.0f);
                 s.lfo (0, sine, 3.0f, true);
@@ -395,7 +396,7 @@ namespace FactoryPresets
                 // The first LFO's random drift speeds up and slows down with a slower LFO moving its rate.
                 s.oscillator (0, "Spectral Drift", 0.5f, 0.65f);
                 s.oscillator (1, "Spectral Clouds", 0.5f, 0.6f);
-                s.oscillator (2, "Spectral Clouds", 0.3f, 0.3f);
+                s.oscillator (2, "Spectral Clouds", 0.5f, 0.3f);
                 s.tune (2, 12.0f);
                 s.lfo (0, random, 0.15f);
                 s.lfo (1, sine, 0.07f);
@@ -412,7 +413,7 @@ namespace FactoryPresets
             { "Choir Pad", "Pads", [] (Sound& s)
             {
                 s.oscillator (0, "Choir U-O-A-E-I", 0.4f, 0.7f);
-                s.oscillator (1, "Vowels A-E-I-O-U", 0.6f, 0.5f);
+                s.oscillator (1, "Vowels A-E-I-O-U", 0.5f, 0.5f);
                 s.oscillator (2, "Throat", 0.3f, 0.4f);
                 s.tune (2, -12.0f);
                 s.envelope (1, 3.0f, 2.0f, 0.6f, 3.0f);
@@ -429,7 +430,7 @@ namespace FactoryPresets
                 // Three saws detuned for an ensemble, the filter opening as the mod wheel comes up.
                 s.oscillator (0, "Hollow \xe2\x86\x92 Full", 0.7f, 0.65f);
                 s.oscillator (1, "Saw Phase", 0.5f, 0.55f);
-                s.oscillator (2, "Saw Phase", 0.3f, 0.55f);
+                s.oscillator (2, "Saw Phase", 0.5f, 0.55f);
                 s.tune (1, 0.08f, 1.0f);
                 s.tune (2, -0.08f, 1.0f);
                 s.lfo (0, triangle, 0.25f);
@@ -629,10 +630,10 @@ namespace FactoryPresets
             { "Dark Drone", "Textures", [] (Sound& s)
             {
                 // Four oscillators, a fifth and an octave apart, drifting slowly.
-                s.oscillator (0, "Throat", 0.3f, 0.5f);
-                s.oscillator (1, "Sine Fold", 0.4f, 0.5f);
-                s.oscillator (2, "Throat", 0.6f, 0.3f);
-                s.oscillator (3, "Sine Fold", 0.2f, 0.25f);
+                s.oscillator (0, "Throat", 0.5f, 0.5f);
+                s.oscillator (1, "Sine Fold", 0.5f, 0.5f);
+                s.oscillator (2, "Throat", 0.5f, 0.3f);
+                s.oscillator (3, "Sine Fold", 0.5f, 0.25f);
                 s.tune (2, -12.0f);
                 s.tune (3, 7.0f);
                 s.lfo (0, sine, 0.05f);
