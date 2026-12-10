@@ -38,10 +38,10 @@ private:
     {
         std::unique_ptr<ShapePicker> shape;
         std::unique_ptr<Dial> rate, beatRate;           // beatRate in rate's place while it's synced
-        std::unique_ptr<Dial> amplitude, centre, base;  // base in centre's place while it's unipolar
+        std::unique_ptr<Dial> phase, amplitude, centre, base;   // base in centre's place while it's unipolar
         std::unique_ptr<Switch> retrigger, unipolar, sync, startOnPlay;
 
-        std::array<juce::Component*, 10> all() const;
+        std::array<juce::Component*, 11> all() const;
     };
 
     struct EnvelopeControls

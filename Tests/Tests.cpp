@@ -1127,6 +1127,40 @@ namespace
                "a unipolar wave isn't drawn as it moves controls");
     }
 
+    /** An LFO's phase shifts its wave for everything it moves, so a retriggered triangle can start each note at its
+        bottom; a control's own phase shifts it on top. */
+    void checkLfoPhase()
+    {
+        using namespace Modulation;
+
+        // Where a retriggered triangle on LFO 1, at its full range, has Reverb Osc 1 Mix as a note starts.
+        const auto startOf = [] (float degrees, float ownPhase)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.setParameterValue (Engine::lfoShapeID (0), (float) triangle);
+            processor.setParameterValue (Engine::lfoRateID (0), 1.0f);
+            processor.setParameterValue (Engine::lfoRetriggerID (0), 1.0f);
+            processor.setParameterValue (Engine::lfoPhaseID (0), degrees);
+            processor.modulation.setAssignment (reverbMix1, { 0, 1.0f, ownPhase, false });
+            run (processor, 30);
+
+            juce::MidiBuffer played;
+            played.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+            run (processor, 1, played);
+            return processor.modulation.getOffset (reverbMix1, 0);
+        };
+
+        const auto unshifted = startOf (0.0f, 0.0f), bottom = startOf (270.0f, 0.0f), top = startOf (90.0f, 0.0f);
+        check (std::abs (unshifted) < 0.01f, "an unshifted triangle started a note at " + juce::String (unshifted));
+        check (std::abs (bottom + 0.5f) < 0.01f, "a triangle shifted 270 degrees started a note at " + juce::String (bottom) + ", not its bottom");
+        check (std::abs (top - 0.5f) < 0.01f, "a triangle shifted 90 degrees started a note at " + juce::String (top) + ", not its top");
+
+        // A control's own phase takes a quarter back off it.
+        const auto both = startOf (90.0f, 0.25f);
+        check (std::abs (both) < 0.01f, "the LFO's phase and a control's own didn't add up: " + juce::String (both));
+    }
+
     /** LFOs and envelopes moving LFOs' rates, with no loops. */
     void checkLfoRates()
     {
@@ -2424,6 +2458,7 @@ int main()
     checkLfoRates();
     checkLfoPositions();
     checkLfoAmplitude();
+    checkLfoPhase();
     checkTempoSync();
     checkTuning();
     checkTables();

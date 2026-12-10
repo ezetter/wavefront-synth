@@ -256,6 +256,11 @@ namespace Modulation
         sample and hold and the random waves can take a new value each cycle; the seed makes each LFO's values its own. */
     float shapeValue (int shape, float phase, juce::uint32 cycle, juce::uint32 seed) noexcept;
 
+    /** The same, with the wave shifted along by a share of a cycle, either way: shifted on by a quarter, a cycle
+        starts where the wave would have been a quarter of the way through it. Shifted past the end of the cycle, the
+        random waves take the next cycle's values (or the last's, shifted back past its start). */
+    float shiftedShapeValue (int shape, float phase, juce::uint32 cycle, juce::uint32 seed, float shift) noexcept;
+
     /** How an LFO's wave is scaled and placed, for every control it moves: its amplitude, from 0.01 to 1, shrinks
         the wave towards its middle (or towards 0, unipolar), and its centre (bipolar, -1 to 1) or base (unipolar,
         0 to 1) moves it through the room that leaves, never past either end. So at an amplitude of 0.9, a bipolar
@@ -364,6 +369,10 @@ namespace Modulation
             doesn't say where it is) from the start of their cycle. Only starting counts: while the host plays on,
             looping back or jumping leaves them running smoothly. */
         void setPlaying (bool isPlaying, std::optional<double> beat) noexcept;
+
+        /** How far an LFO's wave is shifted along for everything it moves, as a share of a cycle, from 0 to 1: where
+            in its wave it starts each cycle, so when it's started again, it starts there. */
+        float getLfoPhaseShift (int lfo) const noexcept;
 
         /** How an LFO's wave is scaled and placed (see LfoScale). */
         LfoScale getLfoScale (int lfo) const noexcept;
@@ -500,6 +509,7 @@ namespace Modulation
         static juce::String lfoSyncID (int lfo)                 { return "lfo" + juce::String (lfo + 1) + "Sync"; }
         static juce::String lfoBeatRateID (int lfo)             { return "lfo" + juce::String (lfo + 1) + "BeatRate"; }
         static juce::String lfoStartOnPlayID (int lfo)          { return "lfo" + juce::String (lfo + 1) + "StartOnPlay"; }
+        static juce::String lfoPhaseID (int lfo)                { return "lfo" + juce::String (lfo + 1) + "Phase"; }
         static juce::String lfoAmplitudeID (int lfo)            { return "lfo" + juce::String (lfo + 1) + "Amplitude"; }
         static juce::String lfoCentreID (int lfo)               { return "lfo" + juce::String (lfo + 1) + "Centre"; }
         static juce::String lfoBaseID (int lfo)                 { return "lfo" + juce::String (lfo + 1) + "Base"; }
@@ -515,7 +525,7 @@ namespace Modulation
             juce::uint32 cycle = 0;
             std::atomic<float>* shape = nullptr, * rate = nullptr, * retrigger = nullptr, * unipolar = nullptr;
             std::atomic<float>* sync = nullptr, * beatRate = nullptr, * startOnPlay = nullptr;
-            std::atomic<float>* amplitude = nullptr, * centre = nullptr, * base = nullptr;
+            std::atomic<float>* amplitude = nullptr, * centre = nullptr, * base = nullptr, * phaseShift = nullptr;
         };
 
         /** An envelope's settings, and how it runs for the newest note, for what the notes share. */

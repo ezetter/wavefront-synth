@@ -101,6 +101,13 @@ juce::StringArray getBeatRateNames()
              "2 per beat", "3 per beat", "4 per beat", "6 per beat", "8 per beat" };
 }
 
+float shiftedShapeValue (int shape, float phase, juce::uint32 cycle, juce::uint32 seed, float shift) noexcept
+{
+    const auto shifted = phase + shift;
+    const auto whole = std::floor (shifted);
+    return shapeValue (shape, juce::jlimit (0.0f, 0.99999f, shifted - whole), cycle + (juce::uint32) (juce::int32) whole, seed);
+}
+
 juce::String getSourceName (int source)
 {
     if (source == velocitySource)   return "Velocity";
@@ -202,6 +209,7 @@ Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
         lfo.amplitude = parameters.getRawParameterValue (lfoAmplitudeID (i));
         lfo.centre = parameters.getRawParameterValue (lfoCentreID (i));
         lfo.base = parameters.getRawParameterValue (lfoBaseID (i));
+        lfo.phaseShift = parameters.getRawParameterValue (lfoPhaseID (i));
     }
 
     for (int i = 0; i < numEnvelopes; ++i)
@@ -243,6 +251,13 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { lfoBeatRateID (i), 1 }, name + " Beat Rate",
                                                             getBeatRateNames(), oneCycleABeat));
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoStartOnPlayID (i), 1 }, name + " Start On Play", true));
+
+        // Where in its wave it starts each cycle, in degrees.
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { lfoPhaseID (i), 1 }, name + " Phase",
+                                                           NormalisableRange<float> (0.0f, 359.0f, 1.0f), 0.0f,
+                                                           AudioParameterFloatAttributes()
+                                                               .withStringFromValueFunction ([] (float degrees, int) { return String (roundToInt (degrees)) + String (CharPointer_UTF8 ("\xc2\xb0")); })
+                                                               .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("0123456789.").getFloatValue(); })));
 
         // How much of its whole swing the wave takes, and where in what's left over it sits.
         const auto percentage = AudioParameterFloatAttributes()
@@ -318,6 +333,11 @@ void Engine::setPlaying (bool isPlaying, std::optional<double> beat) noexcept
         lfo.cycle = (juce::uint32) std::floor (periods);
         lfo.phase = (float) (periods - std::floor (periods));
     }
+}
+
+float Engine::getLfoPhaseShift (int lfo) const noexcept
+{
+    return juce::jlimit (0.0f, 359.0f, lfos[(size_t) lfo].phaseShift->load()) / 360.0f;
 }
 
 LfoScale Engine::getLfoScale (int lfo) const noexcept
@@ -399,6 +419,7 @@ void Engine::runSources (int start, int end)
         const auto rateMoved = rateMovers[(size_t) l].any();
         const auto shape = (int) lfo.shape->load();
         const auto seed = (juce::uint32) (l * 77 + 1);
+        const auto shift = getLfoPhaseShift (l);
         auto* phases = lfoPhases[(size_t) l].data();
         auto* cycles = lfoCycles[(size_t) l].data();
         auto* values = sourceValues[(size_t) l].data();
@@ -407,7 +428,7 @@ void Engine::runSources (int start, int end)
         {
             phases[i] = lfo.phase;
             cycles[i] = lfo.cycle;
-            values[i] = shapeValue (shape, lfo.phase, lfo.cycle, seed);
+            values[i] = shiftedShapeValue (shape, lfo.phase, lfo.cycle, seed, shift);
 
             // Its rate moved along the Rate dial's travel, evenly through the octaves, never past either end.
             auto step = setStep;
@@ -477,17 +498,10 @@ float Engine::lfoOutput (int lfo, int sample, float phaseShift) const noexcept
     }
     else
     {
-        // Where the wave was that share of a cycle ago.
-        auto phase = lfoPhases[(size_t) lfo][(size_t) sample] - phaseShift;
-        auto cycle = lfoCycles[(size_t) lfo][(size_t) sample];
-
-        if (phase < 0.0f)
-        {
-            phase += 1.0f;
-            --cycle;
-        }
-
-        value = shapeValue ((int) state.shape->load(), phase, cycle, (juce::uint32) (lfo * 77 + 1));
+        // Where the wave was that share of a cycle ago, shifted as it is for everything it moves.
+        value = shiftedShapeValue ((int) state.shape->load(), lfoPhases[(size_t) lfo][(size_t) sample],
+                                   lfoCycles[(size_t) lfo][(size_t) sample], (juce::uint32) (lfo * 77 + 1),
+                                   getLfoPhaseShift (lfo) - phaseShift);
     }
 
     // Scaled and placed by its amplitude and centre (or base): a share of the control's travel, from -0.5 to 0.5,

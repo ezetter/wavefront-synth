@@ -22,7 +22,7 @@ namespace
 
     /** An LFO's wave across an area, scaled and placed by its amplitude and centre: one cycle of it, or for the
         random waves, four cycles' worth, as each cycle is different. */
-    juce::Path lfoPath (juce::Rectangle<float> area, int shape, int lfo, const LfoScale& scale)
+    juce::Path lfoPath (juce::Rectangle<float> area, int shape, int lfo, const LfoScale& scale, float shift)
     {
         const auto cycles = shape >= sampleAndHold ? 4.0f : 1.0f;
         constexpr int points = 160;
@@ -32,7 +32,7 @@ namespace
         {
             const auto along = (float) i / (float) points;
             const auto through = juce::jmin (along * cycles, cycles - 0.0001f);
-            const auto value = shapeValue (shape, through - std::floor (through), (juce::uint32) through, seedOf (lfo));
+            const auto value = shiftedShapeValue (shape, through - std::floor (through), (juce::uint32) through, seedOf (lfo), shift);
             const juce::Point<float> point { area.getX() + along * area.getWidth(), yOf (area, scale.applyDrawn (value)) };
 
             if (i == 0)
@@ -283,7 +283,7 @@ namespace
         g.drawHorizontalLine (juce::roundToInt (unipolar ? area.getBottom() : area.getCentreY()), area.getX(), area.getRight());
 
         const auto scale = engine.getLfoScale (source);
-        drawGlowing (g, lfoPath (area, shape, source, scale), colour.withAlpha (shape >= sampleAndHold ? 0.55f : 1.0f), lineWidth);
+        drawGlowing (g, lfoPath (area, shape, source, scale, engine.getLfoPhaseShift (source)), colour.withAlpha (shape >= sampleAndHold ? 0.55f : 1.0f), lineWidth);
 
         const auto phase = engine.getLfoPhase (source);
         const auto value = engine.getSourceValue (source);
@@ -726,6 +726,7 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         controls.amplitude = std::make_unique<Dial> (processor.parameters, Engine::lfoAmplitudeID (l), "Amplitude", colour);
         controls.centre = std::make_unique<Dial> (processor.parameters, Engine::lfoCentreID (l), "Centre", colour);
         controls.base = std::make_unique<Dial> (processor.parameters, Engine::lfoBaseID (l), "Base", colour);
+        controls.phase = std::make_unique<Dial> (processor.parameters, Engine::lfoPhaseID (l), "Phase", colour);
         controls.unipolar->onStateChange = [this] { showLfoDials(); };
         controls.startOnPlay = std::make_unique<Switch> (processor.parameters, Engine::lfoStartOnPlayID (l), "Start on Play", colour);
         controls.startOnPlay->setTooltip ("Starts this LFO when the host starts playing: synced, lined up with the bar; "
@@ -757,10 +758,10 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
 
 ModulationPage::~ModulationPage() = default;
 
-std::array<juce::Component*, 10> ModulationPage::LfoControls::all() const
+std::array<juce::Component*, 11> ModulationPage::LfoControls::all() const
 {
-    return { shape.get(), rate.get(), beatRate.get(), amplitude.get(), centre.get(), base.get(), retrigger.get(), unipolar.get(),
-             sync.get(), startOnPlay.get() };
+    return { shape.get(), rate.get(), beatRate.get(), phase.get(), amplitude.get(), centre.get(), base.get(), retrigger.get(),
+             unipolar.get(), sync.get(), startOnPlay.get() };
 }
 
 void ModulationPage::select (int source)
@@ -944,11 +945,14 @@ void ModulationPage::resized()
     else
     {
         auto& controls = lfoControls[(size_t) selected];
-        const auto rateArea = controlsRow.removeFromLeft (Dial::preferredWidth);
+        // Four dials, a little narrower than usual so the switches fit beside them.
+        constexpr int dialWidth = 76;
+        const auto rateArea = controlsRow.removeFromLeft (dialWidth);
         controls.rate->setBounds (rateArea);
         controls.beatRate->setBounds (rateArea);
-        controls.amplitude->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
-        const auto centreArea = controlsRow.removeFromLeft (Dial::preferredWidth);
+        controls.phase->setBounds (controlsRow.removeFromLeft (dialWidth));
+        controls.amplitude->setBounds (controlsRow.removeFromLeft (dialWidth));
+        const auto centreArea = controlsRow.removeFromLeft (dialWidth);
         controls.centre->setBounds (centreArea);
         controls.base->setBounds (centreArea);
         controlsRow.removeFromLeft (16);
