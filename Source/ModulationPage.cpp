@@ -20,9 +20,9 @@ namespace
         return area.getCentreY() - value * area.getHeight() * 0.5f;
     }
 
-    /** An LFO's wave across an area: one cycle of it, or for the random waves, four cycles' worth, as each cycle is
-        different. */
-    juce::Path lfoPath (juce::Rectangle<float> area, int shape, int lfo)
+    /** An LFO's wave across an area, scaled and placed by its amplitude and centre: one cycle of it, or for the
+        random waves, four cycles' worth, as each cycle is different. */
+    juce::Path lfoPath (juce::Rectangle<float> area, int shape, int lfo, const LfoScale& scale)
     {
         const auto cycles = shape >= sampleAndHold ? 4.0f : 1.0f;
         constexpr int points = 160;
@@ -33,7 +33,7 @@ namespace
             const auto along = (float) i / (float) points;
             const auto through = juce::jmin (along * cycles, cycles - 0.0001f);
             const auto value = shapeValue (shape, through - std::floor (through), (juce::uint32) through, seedOf (lfo));
-            const juce::Point<float> point { area.getX() + along * area.getWidth(), yOf (area, value) };
+            const juce::Point<float> point { area.getX() + along * area.getWidth(), yOf (area, scale.applyDrawn (value)) };
 
             if (i == 0)
                 path.startNewSubPath (point);
@@ -282,11 +282,12 @@ namespace
         g.setColour (Look::outline.withAlpha (0.8f));
         g.drawHorizontalLine (juce::roundToInt (unipolar ? area.getBottom() : area.getCentreY()), area.getX(), area.getRight());
 
-        drawGlowing (g, lfoPath (area, shape, source), colour.withAlpha (shape >= sampleAndHold ? 0.55f : 1.0f), lineWidth);
+        const auto scale = engine.getLfoScale (source);
+        drawGlowing (g, lfoPath (area, shape, source, scale), colour.withAlpha (shape >= sampleAndHold ? 0.55f : 1.0f), lineWidth);
 
         const auto phase = engine.getLfoPhase (source);
         const auto value = engine.getSourceValue (source);
-        const auto y = yOf (area, value);
+        const auto y = yOf (area, scale.applyDrawn (value));
 
         if (shape >= sampleAndHold)
         {
@@ -721,7 +722,11 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         controls.unipolar = std::make_unique<Switch> (processor.parameters, Engine::lfoUnipolarID (l), "Unipolar", colour);
         controls.beatRate = std::make_unique<Dial> (processor.parameters, Engine::lfoBeatRateID (l), "Rate", colour);
         controls.sync = std::make_unique<Switch> (processor.parameters, Engine::lfoSyncID (l), "Sync", colour);
-        controls.sync->onStateChange = [this] { showRateDial(); };
+        controls.sync->onStateChange = [this] { showLfoDials(); };
+        controls.amplitude = std::make_unique<Dial> (processor.parameters, Engine::lfoAmplitudeID (l), "Amplitude", colour);
+        controls.centre = std::make_unique<Dial> (processor.parameters, Engine::lfoCentreID (l), "Centre", colour);
+        controls.base = std::make_unique<Dial> (processor.parameters, Engine::lfoBaseID (l), "Base", colour);
+        controls.unipolar->onStateChange = [this] { showLfoDials(); };
         controls.startOnPlay = std::make_unique<Switch> (processor.parameters, Engine::lfoStartOnPlayID (l), "Start on Play", colour);
         controls.startOnPlay->setTooltip ("Starts this LFO when the host starts playing: synced, lined up with the bar; "
                                           "otherwise from the start of its cycle.");
@@ -752,9 +757,10 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
 
 ModulationPage::~ModulationPage() = default;
 
-std::array<juce::Component*, 7> ModulationPage::LfoControls::all() const
+std::array<juce::Component*, 10> ModulationPage::LfoControls::all() const
 {
-    return { shape.get(), rate.get(), beatRate.get(), retrigger.get(), unipolar.get(), sync.get(), startOnPlay.get() };
+    return { shape.get(), rate.get(), beatRate.get(), amplitude.get(), centre.get(), base.get(), retrigger.get(), unipolar.get(),
+             sync.get(), startOnPlay.get() };
 }
 
 void ModulationPage::select (int source)
@@ -767,7 +773,7 @@ void ModulationPage::select (int source)
             child->setVisible (l == source);
     }
 
-    showRateDial();
+    showLfoDials();
 
     for (int e = 0; e < numEnvelopes; ++e)
         for (auto& dial : envelopeControls[(size_t) e].dials)
@@ -780,7 +786,7 @@ void ModulationPage::select (int source)
         card->repaint();
 }
 
-void ModulationPage::showRateDial()
+void ModulationPage::showLfoDials()
 {
     // Synced to the tempo, the Rate dial turns through the cycles a beat it can run, snapping to each. (The switch
     // calls this as it's hovered over too, so it only repaints when something's changed.)
@@ -796,6 +802,15 @@ void ModulationPage::showRateDial()
         changed = changed || controls.rate->isVisible() != (l == selected && ! synced);
         controls.rate->setVisible (l == selected && ! synced);
         controls.beatRate->setVisible (l == selected && synced);
+
+        // Unipolar, the Base dial in the Centre's place, raising the wave from the bottom.
+        if (controls.unipolar != nullptr && controls.centre != nullptr && controls.base != nullptr)
+        {
+            const auto unipolar = controls.unipolar->getToggleState();
+            changed = changed || controls.centre->isVisible() != (l == selected && ! unipolar);
+            controls.centre->setVisible (l == selected && ! unipolar);
+            controls.base->setVisible (l == selected && unipolar);
+        }
     }
 
     if (changed)
@@ -932,16 +947,23 @@ void ModulationPage::resized()
         const auto rateArea = controlsRow.removeFromLeft (Dial::preferredWidth);
         controls.rate->setBounds (rateArea);
         controls.beatRate->setBounds (rateArea);
+        controls.amplitude->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
+        const auto centreArea = controlsRow.removeFromLeft (Dial::preferredWidth);
+        controls.centre->setBounds (centreArea);
+        controls.base->setBounds (centreArea);
         controlsRow.removeFromLeft (16);
 
-        auto column = controlsRow.withTrimmedTop (18).withTrimmedBottom (14);
+        // The waves, then how it runs, then syncing it to the tempo, with the tempo it follows beside it.
+        auto column = controlsRow.withTrimmedTop (4);
         controls.shape->setBounds (column.removeFromTop (30).withWidth (juce::jmin (column.getWidth(), 480)));
-        column.removeFromTop (12);
+        column.removeFromTop (8);
         auto switches = column.removeFromTop (26);
         controls.retrigger->setBounds (switches.removeFromLeft (112));
         controls.unipolar->setBounds (switches.removeFromLeft (110));
-        controls.sync->setBounds (switches.removeFromLeft (84));
-        controls.startOnPlay->setBounds (switches.removeFromRight (138));
-        tempoArea = switches.withTrimmedRight (8);
+        controls.startOnPlay->setBounds (switches.removeFromLeft (138));
+        column.removeFromTop (8);
+        auto syncRow = column.removeFromTop (26);
+        controls.sync->setBounds (syncRow.removeFromLeft (84));
+        tempoArea = syncRow.withTrimmedLeft (4).withTrimmedRight (8);
     }
 }

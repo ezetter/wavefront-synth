@@ -256,6 +256,35 @@ namespace Modulation
         sample and hold and the random waves can take a new value each cycle; the seed makes each LFO's values its own. */
     float shapeValue (int shape, float phase, juce::uint32 cycle, juce::uint32 seed) noexcept;
 
+    /** How an LFO's wave is scaled and placed, for every control it moves: its amplitude, from 0.01 to 1, shrinks
+        the wave towards its middle (or towards 0, unipolar), and its centre (bipolar, -1 to 1) or base (unipolar,
+        0 to 1) moves it through the room that leaves, never past either end. So at an amplitude of 0.9, a bipolar
+        wave runs -0.9 to 0.9 with the centre at 0, and from -1 to 0.8 at a centre of -1; a unipolar one runs 0 to
+        0.9 at a base of 0, and 0.1 to 1 at a base of 1. At an amplitude of 1, the centre and base do nothing. */
+    struct LfoScale
+    {
+        float amplitude = 1.0f, centre = 0.0f, base = 0.0f;
+        bool unipolar = false;
+
+        /** A wave's value, from -1 to 1, scaled and placed, from -1 to 1 bipolar, or from 0 to 1 unipolar. */
+        float apply (float value) const noexcept
+        {
+            const auto room = 1.0f - amplitude;
+
+            if (unipolar)
+                return amplitude * (0.5f + 0.5f * value) + base * room;
+
+            return amplitude * value + centre * room;
+        }
+
+        /** The same, from -1 to 1 either way, as the pictures draw it: a unipolar wave from the bottom. */
+        float applyDrawn (float value) const noexcept
+        {
+            const auto scaled = apply (value);
+            return unipolar ? 2.0f * scaled - 1.0f : scaled;
+        }
+    };
+
     /** The rates an LFO synced to the tempo can run at, in cycles a beat, from one every 16 beats up to 8 a beat, as
         EZ Synth has them. At 1 a beat, a cycle lasts a quarter note in 4/4; at 1/4, a whole bar. */
     inline constexpr std::array<double, 12> beatRates { 0.0625, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0 };
@@ -335,6 +364,9 @@ namespace Modulation
             doesn't say where it is) from the start of their cycle. Only starting counts: while the host plays on,
             looping back or jumping leaves them running smoothly. */
         void setPlaying (bool isPlaying, std::optional<double> beat) noexcept;
+
+        /** How an LFO's wave is scaled and placed (see LfoScale). */
+        LfoScale getLfoScale (int lfo) const noexcept;
 
         /** Whether a looping LFO starts when the host starts playing. */
         bool isLfoStartedOnPlay (int lfo) const noexcept        { return lfos[(size_t) lfo].startOnPlay->load() >= 0.5f; }
@@ -468,6 +500,9 @@ namespace Modulation
         static juce::String lfoSyncID (int lfo)                 { return "lfo" + juce::String (lfo + 1) + "Sync"; }
         static juce::String lfoBeatRateID (int lfo)             { return "lfo" + juce::String (lfo + 1) + "BeatRate"; }
         static juce::String lfoStartOnPlayID (int lfo)          { return "lfo" + juce::String (lfo + 1) + "StartOnPlay"; }
+        static juce::String lfoAmplitudeID (int lfo)            { return "lfo" + juce::String (lfo + 1) + "Amplitude"; }
+        static juce::String lfoCentreID (int lfo)               { return "lfo" + juce::String (lfo + 1) + "Centre"; }
+        static juce::String lfoBaseID (int lfo)                 { return "lfo" + juce::String (lfo + 1) + "Base"; }
         static juce::String envelopeAttackID (int envelope)     { return "env" + juce::String (envelope + 1) + "Attack"; }
         static juce::String envelopeDecayID (int envelope)      { return "env" + juce::String (envelope + 1) + "Decay"; }
         static juce::String envelopeSustainID (int envelope)    { return "env" + juce::String (envelope + 1) + "Sustain"; }
@@ -480,6 +515,7 @@ namespace Modulation
             juce::uint32 cycle = 0;
             std::atomic<float>* shape = nullptr, * rate = nullptr, * retrigger = nullptr, * unipolar = nullptr;
             std::atomic<float>* sync = nullptr, * beatRate = nullptr, * startOnPlay = nullptr;
+            std::atomic<float>* amplitude = nullptr, * centre = nullptr, * base = nullptr;
         };
 
         /** An envelope's settings, and how it runs for the newest note, for what the notes share. */

@@ -38,9 +38,10 @@ private:
     {
         std::unique_ptr<ShapePicker> shape;
         std::unique_ptr<Dial> rate, beatRate;           // beatRate in rate's place while it's synced
+        std::unique_ptr<Dial> amplitude, centre, base;  // base in centre's place while it's unipolar
         std::unique_ptr<Switch> retrigger, unipolar, sync, startOnPlay;
 
-        std::array<juce::Component*, 7> all() const;
+        std::array<juce::Component*, 10> all() const;
     };
 
     struct EnvelopeControls
@@ -50,8 +51,9 @@ private:
 
     void select (int source);
 
-    /** Shows the chosen LFO's Rate dial in hertz, or synced to the tempo, in cycles a beat. */
-    void showRateDial();
+    /** Shows the chosen LFO's Rate dial in hertz, or synced to the tempo, in cycles a beat; and its Centre dial,
+        or unipolar, its Base. */
+    void showLfoDials();
     void timerCallback() override;
 
     WavefrontsProcessor& processor;

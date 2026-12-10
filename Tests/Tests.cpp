@@ -1068,6 +1068,65 @@ namespace
                                               + " to " + juce::String (pointed.second));
     }
 
+    /** An LFO's amplitude shrinks its wave, and its centre (or base, unipolar) moves it through the room left over,
+        never past either end. */
+    void checkLfoAmplitude()
+    {
+        using namespace Modulation;
+
+        // How low and high a square on LFO 1 moves Reverb Osc 1 Mix, at its full range, over a second.
+        const auto swing = [] (float amplitude, float centre, bool unipolar, float base)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.setParameterValue (Engine::lfoShapeID (0), (float) square);
+            processor.setParameterValue (Engine::lfoRateID (0), 4.0f);
+            processor.setParameterValue (Engine::lfoUnipolarID (0), unipolar ? 1.0f : 0.0f);
+            processor.setParameterValue (Engine::lfoAmplitudeID (0), amplitude);
+            processor.setParameterValue (Engine::lfoCentreID (0), centre);
+            processor.setParameterValue (Engine::lfoBaseID (0), base);
+            processor.modulation.setAssignment (reverbMix1, { 0, 1.0f, 0.0f, false });
+
+            auto lowest = 2.0f, highest = -2.0f;
+            run (processor, 48000 / 512, {}, [&]
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const auto offset = processor.modulation.getOffset (reverbMix1, i);
+                    lowest = juce::jmin (lowest, offset);
+                    highest = juce::jmax (highest, offset);
+                }
+            });
+
+            return std::pair { lowest, highest };
+        };
+
+        // A bipolar LFO at 100% range moves a control half its travel either way; unipolar, its whole travel up.
+        const auto expect = [&swing] (float amplitude, float centre, bool unipolar, float base, float low, float high)
+        {
+            const auto got = swing (amplitude, centre, unipolar, base);
+            check (std::abs (got.first - low) < 0.001f && std::abs (got.second - high) < 0.001f,
+                   juce::String (unipolar ? "unipolar" : "bipolar") + " at amplitude " + juce::String (amplitude) + ", centre "
+                       + juce::String (centre) + ", base " + juce::String (base) + " swung from " + juce::String (got.first)
+                       + " to " + juce::String (got.second) + ", not " + juce::String (low) + " to " + juce::String (high));
+        };
+
+        expect (1.0f, 0.0f, false, 0.0f, -0.5f, 0.5f);
+        expect (1.0f, 1.0f, false, 0.0f, -0.5f, 0.5f);      // no room to move at full amplitude
+        expect (0.9f, 0.0f, false, 0.0f, -0.45f, 0.45f);    // -0.9 to 0.9
+        expect (0.9f, 1.0f, false, 0.0f, -0.4f, 0.5f);      // -0.8 to 1, the top at the top
+        expect (0.9f, -1.0f, false, 0.0f, -0.5f, 0.4f);     // -1 to 0.8
+        expect (0.9f, 0.0f, true, 0.0f, 0.0f, 0.9f);
+        expect (0.9f, 0.0f, true, 1.0f, 0.1f, 1.0f);
+        expect (0.5f, 0.0f, true, 0.5f, 0.25f, 0.75f);
+        expect (0.5f, 1.0f, true, 0.0f, 0.0f, 0.5f);        // the centre does nothing unipolar
+
+        // The pictures draw it the same way, a unipolar wave from the bottom.
+        const LfoScale unipolar { 0.9f, 0.0f, 1.0f, true };
+        check (std::abs (unipolar.applyDrawn (-1.0f) - -0.8f) < 0.0001f && std::abs (unipolar.applyDrawn (1.0f) - 1.0f) < 0.0001f,
+               "a unipolar wave isn't drawn as it moves controls");
+    }
+
     /** LFOs and envelopes moving LFOs' rates, with no loops. */
     void checkLfoRates()
     {
@@ -2364,6 +2423,7 @@ int main()
     checkModulation();
     checkLfoRates();
     checkLfoPositions();
+    checkLfoAmplitude();
     checkTempoSync();
     checkTuning();
     checkTables();

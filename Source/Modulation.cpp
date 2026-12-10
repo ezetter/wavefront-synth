@@ -199,6 +199,9 @@ Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
         lfo.sync = parameters.getRawParameterValue (lfoSyncID (i));
         lfo.beatRate = parameters.getRawParameterValue (lfoBeatRateID (i));
         lfo.startOnPlay = parameters.getRawParameterValue (lfoStartOnPlayID (i));
+        lfo.amplitude = parameters.getRawParameterValue (lfoAmplitudeID (i));
+        lfo.centre = parameters.getRawParameterValue (lfoCentreID (i));
+        lfo.base = parameters.getRawParameterValue (lfoBaseID (i));
     }
 
     for (int i = 0; i < numEnvelopes; ++i)
@@ -240,6 +243,17 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { lfoBeatRateID (i), 1 }, name + " Beat Rate",
                                                             getBeatRateNames(), oneCycleABeat));
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { lfoStartOnPlayID (i), 1 }, name + " Start On Play", true));
+
+        // How much of its whole swing the wave takes, and where in what's left over it sits.
+        const auto percentage = AudioParameterFloatAttributes()
+                                    .withStringFromValueFunction ([] (float value, int) { return String (roundToInt (value * 100.0f)) + "%"; })
+                                    .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("-0123456789.").getFloatValue() / 100.0f; });
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { lfoAmplitudeID (i), 1 }, name + " Amplitude",
+                                                           NormalisableRange<float> (0.01f, 1.0f), 1.0f, percentage));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { lfoCentreID (i), 1 }, name + " Centre",
+                                                           NormalisableRange<float> (-1.0f, 1.0f), 0.0f, percentage));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { lfoBaseID (i), 1 }, name + " Base",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 0.0f, percentage));
     }
 
     for (int i = 0; i < numEnvelopes; ++i)
@@ -304,6 +318,13 @@ void Engine::setPlaying (bool isPlaying, std::optional<double> beat) noexcept
         lfo.cycle = (juce::uint32) std::floor (periods);
         lfo.phase = (float) (periods - std::floor (periods));
     }
+}
+
+LfoScale Engine::getLfoScale (int lfo) const noexcept
+{
+    const auto& state = lfos[(size_t) lfo];
+    return { juce::jlimit (0.01f, 1.0f, state.amplitude->load()), juce::jlimit (-1.0f, 1.0f, state.centre->load()),
+             juce::jlimit (0.0f, 1.0f, state.base->load()), state.unipolar->load() >= 0.5f };
 }
 
 double Engine::getLfoHertz (int lfo) const noexcept
@@ -469,7 +490,10 @@ float Engine::lfoOutput (int lfo, int sample, float phaseShift) const noexcept
         value = shapeValue ((int) state.shape->load(), phase, cycle, (juce::uint32) (lfo * 77 + 1));
     }
 
-    return state.unipolar->load() >= 0.5f ? 0.5f + 0.5f * value : 0.5f * value;
+    // Scaled and placed by its amplitude and centre (or base): a share of the control's travel, from -0.5 to 0.5,
+    // or 0 to 1 unipolar, before the range.
+    const auto scale = getLfoScale (lfo);
+    return scale.unipolar ? scale.apply (value) : 0.5f * scale.apply (value);
 }
 
 void Engine::process (const juce::MidiBuffer& midi, int numSamples)
