@@ -740,6 +740,23 @@ bool Engine::setAssignment (int target, const Assignment& assignment)
     return true;
 }
 
+std::optional<float> Engine::getLfoCentre (int osc) const noexcept
+{
+    const auto lfo = getAssignment (positionTarget (osc), motionSlot).source;
+
+    if (! juce::isPositiveAndBelow (lfo, numLfos))
+        return std::nullopt;
+
+    auto centre = lfos[(size_t) lfo].unipolar->load() >= 0.5f ? 0.0f : 0.5f;
+    const auto pointer = getPointerAssignment (osc);
+    const auto along = movesUpAndDown (osc) ? getPointerUp() : getPointerAcross();
+
+    if (pointer.on && along >= 0.0f)
+        centre += pointer.shiftAt (along);
+
+    return centre;
+}
+
 PointerAssignment Engine::getPointerAssignment (int osc) const noexcept
 {
     const auto& shared = pointerAssignments[(size_t) osc];

@@ -1019,6 +1019,55 @@ namespace
     }
 
     /** The filters' responses, as the Filters screen draws them, and a filter's effect on a note. */
+    /** An LFO on a position swings it about the table's middle, or up from its bottom unipolar, wherever the
+        position's set, shifted by the pointer. */
+    void checkLfoPositions()
+    {
+        using namespace Modulation;
+
+        // How low and high Osc 1's position goes over two seconds of a 1 Hz sine at half range, set at 90%.
+        const auto sweep = [] (bool unipolar, float pointerUp)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.setParameterValue (ParamIDs::position (0), 0.9f);
+            processor.setParameterValue (Engine::lfoShapeID (0), (float) sine);
+            processor.setParameterValue (Engine::lfoRateID (0), 1.0f);
+            processor.setParameterValue (Engine::lfoUnipolarID (0), unipolar ? 1.0f : 0.0f);
+            processor.modulation.setAssignment (position1, { 0, 0.5f, 0.0f, false });
+            if (pointerUp >= 0.0f)
+                processor.modulation.setPointer (pointerUp, 0.5f);
+
+            auto lowest = 1.0f, highest = 0.0f;
+            run (processor, 2 * 48000 / 512, {}, [&]
+            {
+                const auto position = processor.getMovedPosition (position1);
+                lowest = juce::jmin (lowest, position);
+                highest = juce::jmax (highest, position);
+            });
+
+            return std::pair { lowest, highest };
+        };
+
+        const auto near = [] (std::pair<float, float> got, float low, float high)
+        {
+            return std::abs (got.first - low) < 0.02f && std::abs (got.second - high) < 0.02f;
+        };
+
+        const auto bipolar = sweep (false, -1.0f);
+        check (near (bipolar, 0.25f, 0.75f), "a bipolar LFO at 50% swept Osc 1 from " + juce::String (bipolar.first)
+                                                 + " to " + juce::String (bipolar.second) + ", not the middle half");
+
+        const auto unipolar = sweep (true, -1.0f);
+        check (near (unipolar, 0.0f, 0.5f), "a unipolar LFO at 50% swept Osc 1 from " + juce::String (unipolar.first)
+                                               + " to " + juce::String (unipolar.second) + ", not the bottom half");
+
+        // The pointer three quarters up the pad, at its 50%, shifts it a quarter up.
+        const auto pointed = sweep (false, 0.75f);
+        check (near (pointed, 0.5f, 1.0f), "the pointer shifted the LFO's sweep to " + juce::String (pointed.first)
+                                              + " to " + juce::String (pointed.second));
+    }
+
     /** LFOs and envelopes moving LFOs' rates, with no loops. */
     void checkLfoRates()
     {
@@ -2314,6 +2363,7 @@ int main()
     checkGranularity();
     checkModulation();
     checkLfoRates();
+    checkLfoPositions();
     checkTempoSync();
     checkTuning();
     checkTables();
