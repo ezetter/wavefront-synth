@@ -186,7 +186,7 @@ public:
             paintPoints (g, frame, colour);
 
         g.setColour (Look::dimText);
-        g.setFont (juce::FontOptions (12.0f));
+        g.setFont (::Look::font (12.0f));
         const auto hint = ! drawer.pointsMode ? "Drag to draw. The two ends are one point, so the wave joins up as it cycles."
                         : placed.empty()      ? "Click to place a point: the line runs to it from the left edge, or click on the curve to start from there."
                                               : "Click to place the next point. Double-click, or press Return or Escape, to finish the line.";
@@ -564,15 +564,15 @@ void TableDrawer::paint (juce::Graphics& g)
     g.fillAll (Look::background);
 
     g.setColour (Look::oscColour (osc, 0.5f));
-    g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+    g.setFont (::Look::font (18.0f, juce::Font::bold));
     const auto title = editing >= 0    ? "Edit " + Wavetables::nameOf (editing)
                      : copiedFrom >= 0 ? "Copy of " + Wavetables::nameOf (copiedFrom)
                                        : juce::String ("Draw a wavetable");
     g.drawText (title, titleArea, juce::Justification::centredLeft);
 
     g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (13.0f));
-    const auto titleWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)), title);
+    g.setFont (::Look::font (13.0f));
+    const auto titleWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (::Look::font (18.0f, juce::Font::bold)), title);
     g.drawText (editing >= 0 ? juce::String ("Done changes it for every sound that uses it")
                              : "for Osc " + juce::String (osc + 1) + ", kept in Custom",
                 titleArea.withTrimmedLeft (titleWidth + 16), juce::Justification::centredLeft);
@@ -584,10 +584,10 @@ void TableDrawer::paint (juce::Graphics& g)
 
     const auto through = juce::roundToInt (100.0f * (float) shown / (float) (count - 1));
     g.setColour (Look::text);
-    g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    g.setFont (::Look::font (15.0f, juce::Font::bold));
     g.drawText ("Curve " + juce::String (shown + 1) + " of " + juce::String (count), curveLabelArea.withTrimmedBottom (16), juce::Justification::centred);
     g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (::Look::font (12.0f));
     g.drawText (juce::String (through) + "% through the table", curveLabelArea.withTrimmedTop (curveLabelArea.getHeight() - 16), juce::Justification::centred);
 
     // Every curve, small, in the order they come through the table. Click one to draw it.

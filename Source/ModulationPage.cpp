@@ -147,7 +147,7 @@ namespace
         if (label.isNotEmpty() && area.getHeight() > 60.0f)
         {
             g.setColour (Look::dimText);
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (::Look::font (12.0f));
             g.drawFittedText (label, area.removeFromBottom (18.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
             area.removeFromBottom (4.0f);
         }
@@ -201,7 +201,7 @@ namespace
                 if (large)
                 {
                     g.setColour (Look::dimText);
-                    g.setFont (juce::FontOptions (13.0f));
+                    g.setFont (::Look::font (13.0f));
                     g.drawFittedText ("Move across the Play screen's pad.", pad.toNearestInt(), juce::Justification::centred, 2, 0.9f);
                 }
                 return;
@@ -240,7 +240,7 @@ namespace
                 if (large)
                 {
                     g.setColour (Look::dimText);
-                    g.setFont (juce::FontOptions (13.0f));
+                    g.setFont (::Look::font (13.0f));
                     g.drawFittedText ("No controllers linked yet. Right-click a dial, press Learn, and move a knob, slider or pedal on your MIDI controller.",
                                       area.reduced (30.0f, 0.0f).toNearestInt(), juce::Justification::centred, 3, 0.9f);
                 }
@@ -336,13 +336,13 @@ public:
             g.setColour (colour.withAlpha (0.2f));
             g.fillRoundedRectangle (badge, 7.5f);
             g.setColour (Look::text.brighter (0.3f));
-            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+            g.setFont (::Look::font (10.5f, juce::Font::bold));
             g.drawText (juce::String (count), badge, juce::Justification::centred);
             top.removeFromRight (3.0f);
         }
 
         g.setColour (isSelected ? colour : colour.withAlpha (0.8f));
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setFont (::Look::font (13.0f, juce::Font::bold));
         g.drawFittedText (getSourceName (source), top.toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
 
         area.removeFromTop (6.0f);
@@ -419,7 +419,7 @@ public:
             g.drawRoundedRectangle (area, area.getHeight() * 0.5f, isChosen ? 1.5f : 1.0f);
 
             g.setColour (isChosen ? Look::text.brighter (0.4f) : Look::dimText);
-            g.setFont (juce::FontOptions (12.0f, isChosen ? juce::Font::bold : juce::Font::plain));
+            g.setFont (::Look::font (12.0f, isChosen ? juce::Font::bold : juce::Font::plain));
             g.drawFittedText (names[i], area.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.75f);
         }
     }
@@ -469,7 +469,7 @@ public:
 
         auto area = getLocalBounds();
         g.setColour (Look::dimText);
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.setFont (::Look::font (12.0f, juce::Font::bold));
         g.drawText ("MOVES", area.removeFromTop (22), juce::Justification::centredLeft);
 
         const auto targets = engine.getTargetsOf (source);
@@ -477,7 +477,7 @@ public:
         if (targets.isEmpty())
         {
             g.setColour (Look::dimText.withAlpha (0.8f));
-            g.setFont (juce::FontOptions (12.5f));
+            g.setFont (::Look::font (12.5f));
             g.drawFittedText (source == pointerSource ? "Nothing: moving across the Play screen's pad leaves every wavefront alone. Add a position below."
                             : source == midiSource ? "Nothing yet. Right-click a dial, press Learn, and move a control on your MIDI controller; or add a control below."
                                                    : "Nothing yet. Right-click a dial, or a wavetable's tile for its position, or add a control below.",
@@ -501,7 +501,7 @@ public:
             text.removeFromRight (22.0f);
 
             g.setColour (Look::text.brighter (0.2f));
-            g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+            g.setFont (::Look::font (13.0f, juce::Font::bold));
             g.drawText (getTargetName (target), text.removeFromTop (text.getHeight() * 0.5f), juce::Justification::bottomLeft);
 
             juce::String how;
@@ -524,7 +524,7 @@ public:
             }
 
             g.setColour (Look::dimText);
-            g.setFont (juce::FontOptions (11.5f));
+            g.setFont (::Look::font (11.5f));
             g.drawText (how, text, juce::Justification::topLeft);
 
             // The cross, to stop it moving this.
@@ -861,7 +861,7 @@ void ModulationPage::paint (juce::Graphics& g)
     g.drawVerticalLine (movesPanelArea.getX() - 14, (float) movesPanelArea.getY(), (float) movesPanelArea.getBottom());
 
     g.setColour (colour);
-    g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    g.setFont (::Look::font (20.0f, juce::Font::bold));
     g.drawText (getSourceName (selected).toUpperCase(), titleArea, juce::Justification::centredLeft);
 
     const auto description = selected == pointerSource
@@ -883,7 +883,7 @@ void ModulationPage::paint (juce::Graphics& g)
           "its wave starts again with each note; with Sync, it follows the tempo.";
 
     g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (12.5f));
+    g.setFont (::Look::font (12.5f));
     g.drawFittedText (description, descriptionArea, juce::Justification::centredLeft, 2, 0.9f);
 
     // The tempo the synced LFOs follow, beside the Sync switch.

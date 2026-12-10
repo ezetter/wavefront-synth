@@ -187,7 +187,7 @@ WavefrontsEditor::WavefrontsEditor (WavefrontsProcessor& p)
 
     setResizable (true, true);
     setResizeLimits (1060, 600, 2600, 1600);
-    setSize (1100, 720);
+    setSize (1280, 760);      // in a host; the standalone app's window starts out filling the screen
 }
 
 WavefrontsEditor::~WavefrontsEditor()
@@ -250,7 +250,7 @@ void WavefrontsEditor::paint (juce::Graphics& g)
     g.drawHorizontalLine (headerHeight - 1, 0.0f, (float) getWidth());
 
     auto title = header.reduced (18, 0);
-    g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
+    g.setFont (::Look::font (19.0f, juce::Font::bold));
     g.setGradientFill (juce::ColourGradient (Look::oscColour (0, 0.2f), (float) title.getX(), 0.0f,
                                              Look::oscColour (1, 0.6f), (float) title.getX() + 150.0f, 0.0f, false));
     g.drawText ("WAVEFRONTS", title, juce::Justification::centredLeft);

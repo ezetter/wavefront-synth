@@ -1,18 +1,17 @@
 #include "PresetBar.h"
 
+#include "Controls.h"
 #include "Favorites.h"
 
 juce::Font PresetFonts::caption()
 {
-    return juce::Font (juce::FontOptions (11.0f, juce::Font::bold)).withExtraKerningFactor (0.14f);
+    return juce::Font (::Look::font (11.0f, juce::Font::bold)).withExtraKerningFactor (0.14f);
 }
 
 juce::Font PresetFonts::body (float height)
 {
-    return juce::FontOptions (height);
+    return ::Look::font (height);
 }
-
-#include "Controls.h"
 
 PresetBar::StepButton::StepButton (int stepDirection)
     : Button (stepDirection < 0 ? "Previous preset" : "Next preset"),
@@ -232,7 +231,7 @@ void PresetBar::paint (juce::Graphics& g)
     g.fillPath (arrow);
     area.removeFromRight (6);
 
-    const auto font = juce::Font (juce::FontOptions (14.0f, juce::Font::bold));
+    const auto font = juce::Font (::Look::font (14.0f, juce::Font::bold));
     g.setFont (font);
     g.setColour (Look::text);
 

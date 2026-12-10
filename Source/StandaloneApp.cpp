@@ -46,6 +46,12 @@ namespace
             }
 
             mainWindow = std::make_unique<juce::StandaloneFilterWindow> (getApplicationName(), juce::Colour (0xff0d1117), std::move (holder));
+
+            // It starts out filling the screen it opens on, but for the menu bar and the Dock (as far as the window
+            // can grow: see the editor's resize limits).
+            if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                mainWindow->setBounds (display->userBounds.toNearestInt());
+
             mainWindow->setVisible (true);
         }
 

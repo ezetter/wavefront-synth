@@ -129,7 +129,7 @@ public:
         if (peaks.empty() || loader.audio == nullptr)
         {
             g.setColour (Look::dimText);
-            g.setFont (juce::FontOptions (14.0f));
+            g.setFont (::Look::font (14.0f));
             g.drawText (loader.loading ? "Reading the file..." : "Choose a sound file, or drop one here",
                         getLocalBounds(), juce::Justification::centred);
             return;
@@ -179,7 +179,7 @@ public:
 
         // The ends of the sample in seconds.
         g.setColour (Look::dimText);
-        g.setFont (juce::FontOptions (11.0f));
+        g.setFont (::Look::font (11.0f));
         const auto ruler = getLocalBounds().removeFromBottom (18).reduced (10, 0);
         g.drawText ("0 s", ruler, juce::Justification::centredLeft);
         g.drawText (juce::String (loader.audio->getLength(), 2) + " s", ruler, juce::Justification::centredRight);
@@ -345,6 +345,7 @@ SampleLoader::SampleLoader (WavefrontsProcessor& p) : processor (p), overview (s
     };
 
     // The table's name: the file's, until another's typed.
+    nameBox.setFont (::Look::font (15.0f));
     nameBox.setInputRestrictions (Wavetables::longestName);
     nameBox.setTextToShowWhenEmpty ("The file's name", Look::dimText);
     nameBox.setJustification (juce::Justification::centredLeft);
@@ -901,7 +902,7 @@ void SampleLoader::paint (juce::Graphics& g)
     g.fillAll (Look::background);
 
     const auto colour = Look::oscColour (osc, 0.5f);
-    const juce::FontOptions titleFont (18.0f, juce::Font::bold);
+    const auto titleFont = ::Look::font (18.0f, juce::Font::bold);
     const auto title = editing >= 0 ? "Make " + Wavetables::nameOf (editing) + " again" : juce::String ("Make a wavetable from a sample");
     g.setColour (colour);
     g.setFont (titleFont);
@@ -909,7 +910,7 @@ void SampleLoader::paint (juce::Graphics& g)
 
     // Which file, and where the table goes.
     g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (::Look::font (13.0f));
     const auto source = audio != nullptr ? audio->file.getFileName() + "  -  " : juce::String();
     g.drawFittedText (source + (editing >= 0 ? juce::String ("Make table changes it for every sound that uses it")
                                              : "for Osc " + juce::String (osc + 1) + ", kept in Sample"),

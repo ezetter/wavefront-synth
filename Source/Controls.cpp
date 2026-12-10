@@ -64,7 +64,7 @@ void Dial::Knob::mouseUp (const juce::MouseEvent& e)
 }
 
 /** Draws a dial's knob: everything but the caption and value, which the dial draws itself. */
-class Dial::Look final : public juce::LookAndFeel_V4
+class Dial::Look final : public ::Look::Feel
 {
 public:
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
@@ -252,7 +252,7 @@ void Dial::paintOverChildren (juce::Graphics& g)
     g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (dot));
 
     // What moves it, in the gap at the foot of the track.
-    g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    g.setFont (::Look::font (10.0f, juce::Font::bold));
     g.drawFittedText (shownMovers.getShortName(),
                       juce::Rectangle<float> (70.0f, 12.0f).withCentre ({ centre.x, centre.y + radius * 0.86f }).toNearestInt(),
                       juce::Justification::centred, 1, 0.6f);
@@ -270,11 +270,11 @@ void Dial::paint (juce::Graphics& g)
     auto area = getLocalBounds();
 
     g.setColour (::Look::text);
-    g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    g.setFont (::Look::font (12.5f, juce::Font::bold));
     g.drawFittedText (caption, area.removeFromTop (18), juce::Justification::centred, 1, 0.8f);
 
     g.setColour (::Look::dimText);
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (::Look::font (12.0f));
     g.drawFittedText (knob.getTextFromValue (knob.getValue()), area.removeFromBottom (18), juce::Justification::centred, 1, 0.8f);
 }
 
@@ -321,7 +321,7 @@ void Switch::paintButton (juce::Graphics& g, bool isMouseOver, bool)
     if (getButtonText().isNotEmpty())
     {
         g.setColour (on ? ::Look::text.brighter (0.3f) : ::Look::dimText);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setFont (::Look::font (13.0f, juce::Font::bold));
         g.drawText (getButtonText(), area.withTrimmedLeft (8.0f), juce::Justification::centredLeft);
     }
 }

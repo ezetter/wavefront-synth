@@ -14,6 +14,31 @@ namespace Look
     const juce::Colour dimText { 0xff8b949e };
     const juce::Colour accent { 0xff58a6ff };
 
+    /** How much larger every font in the app is than the size it's asked for: one place to make them all larger or
+        smaller. */
+    inline constexpr float fontScale = 1.12f;
+
+    /** A font of a height, at the app's scale. */
+    inline juce::FontOptions font (float height, int style = juce::Font::plain)
+    {
+        return juce::FontOptions (height * fontScale, style);
+    }
+
+    /** JUCE's own look, with the text of its buttons, boxes, menus, labels and message windows at the app's scale too.
+        The app's own looks are made from it. */
+    class Feel : public juce::LookAndFeel_V4
+    {
+    public:
+        juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
+        juce::Font getComboBoxFont (juce::ComboBox&) override;
+        juce::Font getPopupMenuFont() override;
+        juce::Font getLabelFont (juce::Label&) override;
+        juce::Font getAlertWindowTitleFont() override;
+        juce::Font getAlertWindowMessageFont() override;
+        juce::Font getAlertWindowFont() override;
+        void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;
+    };
+
     /** Each oscillator's colour, which drifts smoothly as its position moves through its table. */
     juce::Colour oscColour (int osc, float position, float brightness = 1.0f);
 

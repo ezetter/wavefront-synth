@@ -34,7 +34,7 @@ public:
         Look::drawTable (g, Wavetables::preview (index), projection, grid.osc, 0.5f, 0.0f, 0.45f, 8);
 
         g.setColour (isSelected ? Look::text.brighter (0.3f) : Look::dimText);
-        g.setFont (juce::FontOptions (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
+        g.setFont (::Look::font (12.0f, isSelected ? juce::Font::bold : juce::Font::plain));
         g.drawFittedText (Wavetables::nameOf (index), nameArea.toNearestInt(), juce::Justification::centred, 1, 0.8f);
 
         // Any table can be copied to draw on, and a drawn one drawn again or deleted, from buttons that show while the
@@ -49,7 +49,7 @@ public:
                 g.fillRoundedRectangle (area, 8.0f);
                 g.setColour (over ? Look::text.brighter (0.4f) : Look::outline.brighter (0.4f));
                 g.drawRoundedRectangle (area, 8.0f, 1.0f);
-                g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+                g.setFont (::Look::font (10.5f, juce::Font::bold));
                 g.drawText (label, area, juce::Justification::centred);
             }
         }
@@ -63,7 +63,7 @@ public:
             g.fillRoundedRectangle (badge, 8.5f);
             g.setColour (sourceColour);
             g.drawRoundedRectangle (badge, 8.5f, 1.0f);
-            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+            g.setFont (::Look::font (10.5f, juce::Font::bold));
             g.drawFittedText (grid.shownMovers.getShortName(), badge.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.5f);
         }
     }
@@ -169,7 +169,7 @@ public:
         }
 
         g.setColour (isShown ? Look::text.brighter (0.4f) : Look::dimText);
-        g.setFont (juce::FontOptions (12.0f, isShown ? juce::Font::bold : juce::Font::plain));
+        g.setFont (::Look::font (12.0f, isShown ? juce::Font::bold : juce::Font::plain));
         g.drawFittedText (getButtonText(), textArea, juce::Justification::centred, 1, 0.75f);
     }
 
@@ -211,10 +211,10 @@ public:
         g.fillPath (outline);
 
         auto area = bounds.reduced (8.0f).toNearestInt();
-        g.setFont (juce::FontOptions (30.0f));
+        g.setFont (::Look::font (30.0f));
         g.drawText (full ? "-" : "+", area.removeFromTop (area.getHeight() * 2 / 3), juce::Justification::centredBottom);
         g.setColour (full ? Look::dimText : Look::text);
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.setFont (::Look::font (12.0f, juce::Font::bold));
         g.drawFittedText (forSamples ? (full ? "All 16 made" : "Load a sample") : (full ? "All 16 drawn" : "Draw a table"),
                           area, juce::Justification::centredTop, 1, 0.8f);
     }
@@ -323,7 +323,7 @@ void ShapeGrid::paint (juce::Graphics& g)
 {
     auto header = getLocalBounds().removeFromTop (28);
     g.setColour (Look::oscColour (osc, 0.5f));
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.setFont (::Look::font (16.0f, juce::Font::bold));
     g.drawText ("OSC " + juce::String (osc + 1), header.removeFromLeft (70), juce::Justification::centredLeft);
     // What moves its position: the pointer, as it's set for it, and anything else.
     juce::StringArray movedBy;
@@ -338,7 +338,7 @@ void ShapeGrid::paint (juce::Graphics& g)
     text << ";  right-click a table to choose what moves it";
 
     g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (::Look::font (13.0f));
     g.drawFittedText (text, header, juce::Justification::centredLeft, 1, 0.8f);
 }
 
@@ -404,12 +404,12 @@ void GranularitySlider::paint (juce::Graphics& g)
     auto area = getLocalBounds();
     auto caption = area.removeFromTop (20);
     g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (::Look::font (13.0f));
     g.drawText ("Osc " + juce::String (osc + 1) + " Granularity", caption, juce::Justification::centredLeft);
 
     // What the ends mean, under the slider.
     auto ends = area.removeFromBottom (16).withTrimmedRight (64);
-    g.setFont (juce::FontOptions (11.0f));
+    g.setFont (::Look::font (11.0f));
     g.drawText ("8 steps", ends, juce::Justification::centredLeft);
     g.drawText ("Smooth", ends, juce::Justification::centredRight);
 }
@@ -433,7 +433,7 @@ namespace
 
 /** Draws the tune slider's track: a dim line, lit in the oscillator's colour from the note itself (or the end of the
     part shown nearest it) to the tune, and a round thumb; and the zoom slider as a thin line and a small thumb. */
-class TuneControl::Look final : public juce::LookAndFeel_V4
+class TuneControl::Look final : public ::Look::Feel
 {
 public:
     explicit Look (TuneControl& c) : control (c) {}
@@ -641,7 +641,7 @@ void TuneControl::paint (juce::Graphics& g)
     auto caption = captionArea;
 
     g.setColour (::Look::dimText);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (::Look::font (13.0f));
     const auto title = "Osc " + juce::String (osc + 1) + " Tune";
     g.drawText (title, caption.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), title) + 12),
                 juce::Justification::centredLeft);
@@ -654,7 +654,7 @@ void TuneControl::paint (juce::Graphics& g)
 
     // How far either side the scale reaches, beside the zoom.
     g.setColour (::Look::dimText);
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (::Look::font (12.0f));
     g.drawText ("Zoom " + Tuning::reachToText ((window.high - window.low) / 2.0f), zoomCaptionArea, juce::Justification::centredRight);
 
     const auto ticksTop = (float) tickArea.getY();
@@ -679,7 +679,7 @@ void TuneControl::paint (juce::Graphics& g)
     // A tick at each semitone: a longer, bright one at the note itself, and longer, numbered ones at the intervals
     // marked, above the note and below it. The interval the tune is on is picked out. Zoomed out too far for every
     // interval's number to fit, only the 5ths and octaves are numbered.
-    g.setFont (juce::FontOptions (10.5f));
+    g.setFont (::Look::font (10.5f));
     const auto numberedAll = pixelsPerSemitone >= 14.0f;
     const auto setWhole = Tuning::toWholeSemitones (tune);
 
@@ -782,11 +782,11 @@ void ReplayPanel::showOn (bool isOn)
 void ReplayPanel::paint (juce::Graphics& g)
 {
     g.setColour (colour);
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.setFont (::Look::font (16.0f, juce::Font::bold));
     g.drawText ("Osc " + juce::String (osc + 1) + " sample", titleArea, juce::Justification::centredLeft);
 
     g.setColour (Look::text.withAlpha (0.75f));
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (::Look::font (12.0f));
     g.drawFittedText (shownOn ? "Each place in the table plays as loud as the sample was there, following its pitch, with its noise. "
                                 "Nothing moves through it by itself: the position does, wherever it's set and moved."
                               : "Off, the table plays its waveforms alone, all as loud as each other and steady in pitch.",
@@ -862,7 +862,7 @@ void ReplayButton::paintButton (juce::Graphics& g, bool isOver, bool)
     g.drawRoundedRectangle (bounds, 6.0f, 1.0f);
 
     g.setColour (shownOn ? Look::text.brighter (0.3f) : Look::dimText);
-    g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    g.setFont (::Look::font (12.5f, juce::Font::bold));
     g.drawFittedText (shownOn ? "Follows its sample" : "Sample: tone only", getLocalBounds().reduced (6, 0), juce::Justification::centred, 1, 0.75f);
 }
 

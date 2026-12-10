@@ -277,7 +277,7 @@ void ModulationEditor::apply (int kind)
 void ModulationEditor::paint (juce::Graphics& g)
 {
     g.setColour (Look::text);
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.setFont (::Look::font (16.0f, juce::Font::bold));
     g.drawText (getTargetName (target), titleArea, juce::Justification::centredLeft);
 
     for (int kind = 0; kind < numKinds; ++kind)
@@ -290,18 +290,18 @@ void ModulationEditor::paint (juce::Graphics& g)
         g.fillRect (section.separator);
 
         g.setColour (isOn (kind) ? colourOf (kind) : Look::dimText);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setFont (::Look::font (13.0f, juce::Font::bold));
         g.drawFittedText (captionOf (kind), section.captionArea, juce::Justification::centredLeft, 1, 0.8f);
 
         g.setColour (Look::dimText);
-        g.setFont (juce::FontOptions (12.5f));
+        g.setFont (::Look::font (12.5f));
         g.drawText ("Range", section.rangeCaption, juce::Justification::centredLeft);
     }
 
     g.drawText ("Phase", phaseCaption, juce::Justification::centredLeft);
 
     g.setColour (Look::text.withAlpha (0.75f));
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (::Look::font (12.0f));
     g.drawFittedText (processor.modulation.getLearningTarget() == target
                           ? "Move a knob, slider or pedal on your MIDI controller to have it move this."
                           : "They all move it at once, adding up. One LFO or envelope at a time.",

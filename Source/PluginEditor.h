@@ -73,7 +73,7 @@ private:
     void showPresetSearch (bool);
     void timerCallback() override;
 
-    juce::LookAndFeel_V4 lookAndFeel;
+    Look::Feel lookAndFeel;
     PlayPage playPage;
     OscillatorsPage oscillatorsPage;
     FiltersPage filtersPage;

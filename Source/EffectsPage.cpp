@@ -36,7 +36,7 @@ void EffectsPage::RoomButton::paintButton (juce::Graphics& g, bool isMouseOver, 
     g.fillPath (arrow);
 
     g.setColour (Look::text);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (::Look::font (13.0f));
     g.drawFittedText (getButtonText(), area, juce::Justification::centredLeft, 1, 0.8f);
 }
 
@@ -209,11 +209,11 @@ void EffectsPage::paint (juce::Graphics& g)
         // Its name and what it does.
         auto text = section.area.reduced (20, 16).removeFromLeft (leftColumnWidth - 20);
         g.setColour (section.on ? section.colour : section.colour.withMultipliedSaturation (0.4f).withAlpha (0.7f));
-        g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+        g.setFont (::Look::font (20.0f, juce::Font::bold));
         g.drawText (section.name.toUpperCase(), text.removeFromTop (26), juce::Justification::centredLeft);
 
         g.setColour (Look::dimText);
-        g.setFont (juce::FontOptions (12.5f));
+        g.setFont (::Look::font (12.5f));
         g.drawFittedText (section.description, text.removeFromTop (34), juce::Justification::topLeft, 2, 0.9f);
 
         // A faint line setting the mixes apart from the settings.
@@ -229,7 +229,7 @@ void EffectsPage::paint (juce::Graphics& g)
     if (numSections > 1)
     {
         g.setColour (Look::dimText.withAlpha (0.6f));
-        g.setFont (juce::FontOptions (12.0f));
+        g.setFont (::Look::font (12.0f));
 
         for (int i = 0; i + 1 < numSections; ++i)
         {

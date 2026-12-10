@@ -371,10 +371,10 @@ void WaveViewport::drawLabels (juce::Graphics& g, const std::array<float, numOsc
         const auto movedBy = movers.any() ? "   moved by " + movers.getShortName() : juce::String();
         auto row = area.removeFromTop (22);
         g.setColour (Look::oscColour (osc, position));
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.setFont (Look::font (14.0f, juce::Font::bold));
         g.drawText ("OSC " + juce::String (osc + 1), row.removeFromLeft (52), juce::Justification::centredLeft);
         g.setColour (Look::text);
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Look::font (14.0f));
         g.drawText (shapes[(size_t) osc]->getCurrentValueAsText() + "   " + juce::String (juce::roundToInt (position * 100.0f)) + "%" + movedBy,
                     row, juce::Justification::centredLeft);
     }
@@ -396,7 +396,7 @@ void WaveViewport::drawLabels (juce::Graphics& g, const std::array<float, numOsc
         hint = "Move across the pad" + dash + leftAndRight.joinIntoString (", ");
 
     g.setColour (Look::dimText);
-    g.setFont (juce::FontOptions (12.5f));
+    g.setFont (Look::font (12.5f));
     g.drawText (hint, getLocalBounds().reduced (18, 14), juce::Justification::topRight);
 }
 
@@ -433,4 +433,45 @@ void WaveViewport::paintIcon (juce::Graphics& g, juce::Rectangle<float> area)
         Look::drawTable (g, Wavetables::get (table).frames(), l.projections[(size_t) osc], osc, sweep.to, 0.6f, scale, 2,
                          &trail, 1.0f);
     }
+}
+
+//==============================================================================
+namespace
+{
+    juce::Font scaled (juce::Font font)       { return font.withHeight (font.getHeight() * Look::fontScale); }
+}
+
+juce::Font Look::Feel::getTextButtonFont (juce::TextButton& b, int h)    { return scaled (LookAndFeel_V4::getTextButtonFont (b, h)); }
+juce::Font Look::Feel::getComboBoxFont (juce::ComboBox& box)             { return scaled (LookAndFeel_V4::getComboBoxFont (box)); }
+juce::Font Look::Feel::getPopupMenuFont()                                { return scaled (LookAndFeel_V4::getPopupMenuFont()); }
+juce::Font Look::Feel::getAlertWindowTitleFont()                         { return scaled (LookAndFeel_V4::getAlertWindowTitleFont()); }
+juce::Font Look::Feel::getAlertWindowMessageFont()                       { return scaled (LookAndFeel_V4::getAlertWindowMessageFont()); }
+juce::Font Look::Feel::getAlertWindowFont()                              { return scaled (LookAndFeel_V4::getAlertWindowFont()); }
+
+juce::Font Look::Feel::getLabelFont (juce::Label& label)
+{
+    // A combo box sets its label's font itself, already at the scale.
+    if (dynamic_cast<juce::ComboBox*> (label.getParentComponent()) != nullptr)
+        return label.getFont();
+
+    return scaled (label.getFont());
+}
+
+void Look::Feel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool down)
+{
+    // As JUCE draws it, with the text at the app's scale.
+    const auto boxSize = juce::jmin (15.0f, (float) button.getHeight() * 0.75f);
+    const auto tickWidth = boxSize * 1.1f;
+
+    drawTickBox (g, button, 4.0f, ((float) button.getHeight() - tickWidth) * 0.5f, tickWidth, tickWidth,
+                 button.getToggleState(), button.isEnabled(), highlighted, down);
+
+    g.setColour (button.findColour (juce::ToggleButton::textColourId));
+    g.setFont (font (boxSize));
+
+    if (! button.isEnabled())
+        g.setOpacity (0.5f);
+
+    g.drawFittedText (button.getButtonText(), button.getLocalBounds().withTrimmedLeft (juce::roundToInt (tickWidth) + 10).withTrimmedRight (2),
+                      juce::Justification::centredLeft, 10);
 }

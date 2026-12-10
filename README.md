@@ -330,6 +330,8 @@ What the LFOs, envelopes, velocity and MIDI controllers move (and which controll
 
 ### Things to tweak
 
+- **The size of the text:** `fontScale` in `Look` in `Source/WaveViewport.h`. Every font in the app, JUCE's own buttons, menus and boxes included, is drawn at that many times the size it's asked for.
+- **The window's size:** the standalone app opens filling the screen, but for the menu bar and the Dock (in `initialise` in `Source/StandaloneApp.cpp`); in a host, the plugin opens at 1280 by 760 (in the `WavefrontsEditor` constructor). Either can be resized, down to 1060 by 600.
 - **How long the ripples last:** `fadeSeconds` in `Trail::update` in `Source/WaveViewport.cpp`. It is the time a ripple takes to fade to about a third: bigger means longer ripples.
 - **The note envelope:** fixed for now, in the `Voice` constructor in `Source/PluginProcessor.cpp`, as attack, decay, sustain and release.
 - **The oscillators' colours:** `Look::oscColour` in `Source/WaveViewport.cpp`.
