@@ -60,10 +60,9 @@ namespace
         Each note runs the five envelopes for itself, from its start, and moves its own positions and levels with
         them. Once its key's let go, each oscillator fades out over its own release (see BlockControls).
 
-        An oscillator replaying a table resynthesised from a sample (see Replaying) goes through it as the sample
-        did instead: the sample's own motion takes the place of where its position's set (whatever moves the
-        position moves it from there), and the sample's own loudness the place of the note's shape, so its attack
-        is the sample's. Playing a one shot, it carries on to the sample's end whether or not its key's held. */
+        An oscillator following the sample its table was resynthesised from (see Replaying) plays the table like any
+        other, wherever its position's set and moved to, but with what the sample had at that place in it: its
+        loudness, its pitch's movement and its noise. */
     class Voice final : public juce::SynthesiserVoice
     {
     public:
@@ -84,10 +83,6 @@ namespace
                     player.prepare (newRate);
         }
 
-        /** Whether the note's replaying an oscillator's table, and where it's got to in it. */
-        bool isReplaying (int osc) const noexcept           { return isVoiceActive() && replaying[(size_t) osc] && ! players[(size_t) osc].isFinished(); }
-        float getReplayedPosition (int osc) const noexcept  { return players[(size_t) osc].getPosition(); }
-
         void startNote (int note, float velocity, juce::SynthesiserSound*, int pitchWheel) override
         {
             noteNumber = note;
@@ -102,9 +97,8 @@ namespace
             envelope.noteOn();
             releasing = false;
             fades.fill (1.0f);
-            replaying.fill (false);
 
-            // Each replay from the start of its sample, with noise of its own.
+            // Each oscillator's noise, for a table that has some, is its own.
             for (auto& player : players)
             {
                 seed = seed * 1664525u + 1013904223u;
@@ -141,7 +135,6 @@ namespace
             else
             {
                 envelope.reset();
-                replaying.fill (false);
                 clearCurrentNote();
             }
         }
@@ -218,7 +211,7 @@ namespace
 
                 // Each oscillator that's on (or fading out after being switched off), through the filters it's sent to.
                 std::array<float, numOscillators> raw {};
-                std::array<bool, numOscillators> sounding {};
+                std::array<bool, numOscillators> sounding {}, following {};
                 auto steps = increments;        // how far each moves on through its cycle this sample
 
                 for (int osc = 0; osc < numOscillators; ++osc)
@@ -228,11 +221,7 @@ namespace
                     sounding[(size_t) osc] = onGain > 0.0f;
 
                     if (! sounding[(size_t) osc])
-                    {
-                        // Switched off, it replays nothing: so there's no end of a sample for the note to wait for.
-                        replaying[(size_t) osc] = false;
                         continue;
-                    }
 
                     // Each oscillator plays at its own pitch, the note's tuned by its tune, as that's moved.
                     const auto tune = valueOf (Modulation::tuneTarget (osc));
@@ -242,18 +231,16 @@ namespace
                     const auto& table = *controls.tables[(size_t) osc];
                     const auto positionTarget = Modulation::positionTarget (osc);
                     const auto granularity = controls.granularity[(size_t) osc];
-                    replaying[(size_t) osc] = controls.replayOn[(size_t) osc] && table.replay != nullptr;
 
-                    if (replaying[(size_t) osc])
+                    if (controls.replayOn[(size_t) osc] && table.replay != nullptr)
                     {
-                        // The sample's own motion through the table, moved by whatever moves the position. The
-                        // player moves the oscillator on through its cycle itself, by the sample's own pitch.
-                        const auto moved = offsetOf (positionTarget);
+                        // Its position is a place through the sample: the table's read where the sample was in it
+                        // then, with the sample's loudness, pitch and noise there. The player moves the oscillator
+                        // on through its cycle itself, by the sample's own pitch.
                         raw[(size_t) osc] = players[(size_t) osc].next (table, controls.replays[(size_t) osc], frequencies[(size_t) osc], phases[(size_t) osc],
-                                                                        [&] (float position)
-                                                                        {
-                                                                            return Granularity::snap (Modulation::applyOffset (positionTarget, position, moved), granularity);
-                                                                        });
+                                                                        (double) valueOf (positionTarget),
+                                                                        [granularity] (float position) { return Granularity::snap (position, granularity); });
+                        following[(size_t) osc] = true;
                         steps[(size_t) osc] = 0.0;
                         continue;
                     }
@@ -293,10 +280,9 @@ namespace
                     if (! sounding[(size_t) osc])
                         continue;
 
-                    // A replay has the sample's own shape rather than the note's, and a one shot doesn't fade when
-                    // its key's let go.
-                    const auto own = ! replaying[(size_t) osc] ? shape * fades[(size_t) osc]
-                                   : (controls.replays[(size_t) osc].mode == Replaying::oneShot ? 1.0f : fades[(size_t) osc]);
+                    // Following its sample, it has the sample's own loudness at each place in place of the note's
+                    // shape, so a sample's attack is its own.
+                    const auto own = (following[(size_t) osc] ? 1.0f : shape) * fades[(size_t) osc];
                     const auto out = raw[(size_t) osc] * valueOf (Modulation::levelTarget (osc)) * loudness * own * onGains[(size_t) osc];
                     channels[osc * 2][i] += out;
                     channels[osc * 2 + 1][i] += out;
@@ -309,21 +295,15 @@ namespace
                         phases[osc] -= std::floor (phases[osc]);
                 }
 
-                // The note's over once every oscillator is: faded out after its key's let go or, replaying, at the
-                // end of its sample, which a one shot always plays to.
-                auto over = true;
+                // The note's over once every oscillator has faded out after its key's let go.
+                auto over = releasing;
 
                 for (size_t osc = 0; osc < fades.size() && over; ++osc)
-                {
-                    const auto faded = releasing && fades[osc] < 0.0003f;
-                    over = ! replaying[osc] ? faded
-                                            : players[osc].isFinished() || (faded && controls.replays[osc].mode != Replaying::oneShot);
-                }
+                    over = fades[osc] < 0.0003f;
 
                 if (over)
                 {
                     envelope.reset();
-                    replaying.fill (false);
                     clearCurrentNote();
                     break;
                 }
@@ -393,9 +373,8 @@ namespace
         std::array<int, numOscillators> levels {};
         std::array<float, numOscillators> shownTunes { 0.5f, 0.5f, 0.5f, 0.5f };
 
-        // Each oscillator's replay of its table, and whether it's replaying it now.
+        // Each oscillator's player of its table's sample.
         std::array<Replaying::Player, numOscillators> players;
-        std::array<bool, numOscillators> replaying {};
         juce::uint32 seed = nextSeed();
 
         static juce::uint32 nextSeed() noexcept
@@ -427,8 +406,6 @@ WavefrontsProcessor::WavefrontsProcessor()
                                     parameters.getRawParameterValue (ParamIDs::tune (osc)),
                                     parameters.getRawParameterValue (ParamIDs::tuneZoom (osc)),
                                     parameters.getRawParameterValue (ParamIDs::replay (osc)),
-                                    parameters.getRawParameterValue (ParamIDs::replayMode (osc)),
-                                    parameters.getRawParameterValue (ParamIDs::replaySpeed (osc)),
                                     parameters.getRawParameterValue (ParamIDs::replayPitch (osc)),
                                     parameters.getRawParameterValue (ParamIDs::replayNoise (osc)) };
 
@@ -593,18 +570,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout WavefrontsProcessor::createL
                                                          Granularity::fewest, Granularity::smooth, Granularity::smooth, attributes));
     }
 
-    // How each oscillator plays a table resynthesised from a sample: replaying it as the sample went, once through,
-    // to begin with. Its speed is spread evenly by ratio, as its pitch would be, with the sample's own in the middle.
+    // How each oscillator plays a table resynthesised from a sample: with the sample's own loudness, pitch and noise
+    // at each place in it, to begin with.
     for (int osc = 0; osc < numOscillators; ++osc)
     {
         const auto name = "Osc " + String (osc + 1) + " Replay";
-        NormalisableRange<float> speedRange (Replaying::slowest, Replaying::fastest);
-        speedRange.setSkewForCentre (1.0f);
-
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::replay (osc), 1 }, name, true));
-        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::replayMode (osc), 1 }, name + " Mode",
-                                                            Replaying::modeNames(), (int) Replaying::once));
-        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::replaySpeed (osc), 1 }, name + " Speed", speedRange, 1.0f, asPercentage()));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::replayPitch (osc), 1 }, name + " Pitch",
                                                            NormalisableRange<float> (0.0f, 1.0f), 1.0f, asPercentage()));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::replayNoise (osc), 1 }, name + " Noise",
@@ -740,8 +711,6 @@ void WavefrontsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     effectsBuffer.setSize (2 * numOscillators, samplesPerBlock);
     modulation.prepare (sampleRate, samplesPerBlock);
 
-    for (auto& position : replayedPositions)
-        position.store (-1.0f);
 }
 
 void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -805,9 +774,7 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         controls.granularity[(size_t) osc] = (int) params.granularity->load();
         controls.on[(size_t) osc] = params.on->load() >= 0.5f;
         controls.replayOn[(size_t) osc] = params.replay->load() >= 0.5f;
-        controls.replays[(size_t) osc] = { juce::jlimit (0, (int) Replaying::numModes - 1, juce::roundToInt (params.replayMode->load())),
-                                           juce::jlimit (Replaying::slowest, Replaying::fastest, params.replaySpeed->load()),
-                                           juce::jlimit (0.0f, 1.0f, params.replayPitch->load()),
+        controls.replays[(size_t) osc] = { juce::jlimit (0.0f, 1.0f, params.replayPitch->load()),
                                            juce::jlimit (0.0f, Replaying::mostNoise, params.replayNoise->load()) };
         positions[(size_t) osc].setTargetValue (params.position->load());
         levels[(size_t) osc].setTargetValue (params.level->load());
@@ -879,19 +846,6 @@ void WavefrontsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     effectsBuffer.clear (0, numSamples);
     juce::AudioBuffer<float> voices (effectsBuffer.getArrayOfWritePointers(), 2 * numOscillators, numSamples);
     synth.renderNextBlock (voices, midi, 0, numSamples);
-
-    // Where the newest note replaying each oscillator's table has got to in it, for showing.
-    for (int osc = 0; osc < numOscillators; ++osc)
-    {
-        const Voice* newest = nullptr;
-
-        for (int v = 0; v < synth.getNumVoices(); ++v)
-            if (const auto* voice = static_cast<const Voice*> (synth.getVoice (v)); voice->isReplaying (osc))
-                if (newest == nullptr || newest->wasStartedBefore (*voice))
-                    newest = voice;
-
-        replayedPositions[(size_t) osc].store (newest != nullptr ? newest->getReplayedPosition (osc) : -1.0f, std::memory_order_relaxed);
-    }
 
     // Then each oscillator through its own chain of effects: chorus, delay, reverb. The effects' settings are shared,
     // but each oscillator has its own mix of each. The delay syncs to the host's tempo if it has one.
@@ -1031,11 +985,15 @@ std::array<bool, numOscillators> WavefrontsProcessor::getFilterSends (int f) con
 
 float WavefrontsProcessor::getPlayedPosition (int osc) const
 {
-    if (const auto replayed = replayedPositions[(size_t) osc].load (std::memory_order_relaxed); replayed >= 0.0f)
-        return replayed;
+    auto position = getMovedPosition (Modulation::positionTarget (osc));
 
-    return Granularity::snap (getMovedPosition (Modulation::positionTarget (osc)),
-                              (int) oscParams[(size_t) osc].granularity->load());
+    // Following its table's sample, its position is a place through the sample: the table's played where the sample
+    // was in it then.
+    if (oscParams[(size_t) osc].replay->load() >= 0.5f)
+        if (const auto replay = Wavetables::replayOf (juce::roundToInt (oscParams[(size_t) osc].shape->load())))
+            position = replay->at ((double) position * replay->length).position;
+
+    return Granularity::snap (position, (int) oscParams[(size_t) osc].granularity->load());
 }
 
 float WavefrontsProcessor::getMovedPosition (int target) const

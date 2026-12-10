@@ -185,21 +185,17 @@ namespace Replaying
             return out;
 
         const auto& replay = *table.replay;
-        auto playing = settings;
-        playing.mode = once;
-
         Player player;
         player.prepare (sampleRate);
         player.start (0x2545f491u);
         auto phase = 0.0;
         const auto key = replay.rootFrequency();
-        out.reserve ((size_t) (replay.length / juce::jmax (0.01f, playing.speed) * sampleRate) + 16);
+        const auto count = (size_t) std::ceil (replay.length * sampleRate);
+        out.reserve (count);
 
-        // No further than the sample goes at this speed, whatever happens.
-        const auto most = (size_t) (replay.length / juce::jmax (0.01f, playing.speed) * sampleRate * 1.01) + 64;
-
-        while (! player.isFinished() && out.size() < most)
-            out.push_back (player.next (table, playing, key, phase, [] (float position) { return position; }));
+        for (size_t n = 0; n < count; ++n)
+            out.push_back (player.next (table, settings, key, phase, (double) n / (replay.length * sampleRate),
+                                        [] (float position) { return position; }));
 
         return out;
     }

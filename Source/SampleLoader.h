@@ -16,13 +16,13 @@
     the stretch is cut into the table's waveforms: Auto, by its pitch if it has one, and into slices if it has none
     or they keep more of it; Pitch; or Slices. Key is the key that plays it as it was: the one nearest its pitch,
     unless another's typed (clear it, and it's found again). Under them it says what was found, how much of the
-    stretch the table keeps, and how close its replay comes to the sample.
+    stretch the table keeps, and how close the table, swept through in the sample's own time, comes to the sample.
 
     Cycles takes single cycles evenly through the stretch, as many as Waveforms says, 1 to 128: a line marks each one
     on the sample, and it says what pitch they were found at (or, for a sound with no steady pitch, that it's cut
     into slices). That makes a table to sweep through by hand, crossfading from each cycle to the next.
 
-    Play sample plays the stretch through the synth's output, and Play table the replay of a resynthesised table, to
+    Play sample plays the stretch through the synth's output, and Play table a resynthesised table swept through in the sample's own time, to
     hear them side by side. The table itself shows below.
 
     Make table keeps it in the Sample category (or, when a table made from a sample is being made again, in its
@@ -76,7 +76,7 @@ private:
     void showWay();
     juce::String describeResult() const;
 
-    // Playing the stretch, or the table's replay of it, through the synth's output.
+    // Playing the stretch, or the table swept through in its time, through the synth's output.
     enum Audition { nothing, theSample, theTable };
     void audition (Audition);
     void stopAudition();

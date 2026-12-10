@@ -12,9 +12,9 @@
     and the noise that its waveforms don't hold.
 
     The tracks have a point every step seconds, from the start of the stretch the table was made from to its end, and
-    are read straight between their points. A note replaying it moves through the table by the position track, plays
-    at the pitch the frequency track gives (the key that plays it as it was is rootNote), and is as loud as the level
-    track says. The table's waveforms were worked out against exactly these tracks, read exactly this way, which is
+    are read straight between their points. An oscillator's position is a place through that stretch: a note plays
+    the table where the position track has it then, at the pitch the frequency track gives (the key that plays it as
+    it was is rootNote), as loud as the level track says, and nothing moves it through the stretch but the position. The table's waveforms were worked out against exactly these tracks, read exactly this way, which is
     what lets a short sound come back all but sample for sample.
 
     The noise is what the waveforms leave out: the hiss and breath between a pitched sound's harmonics, and whatever

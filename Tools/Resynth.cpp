@@ -9,7 +9,6 @@
 
     --slices or --pitched   cut it that way, rather than whichever comes closer
     --root <note>           the key that plays it as it was
-    --speed <x>             replay it this many times as fast
     --brief                 a line for the sound, as --made all gives
     --where                 where the replay's waveform is off: by frequency, and by time
     --top <hertz>           compare nothing above this (20000 unless it's given, which is all a table keeps)
@@ -324,7 +323,6 @@ struct Wanted
     Resynthesis::Way way = Resynthesis::Way::closest;
     bool brief = false, where = false;
     int root = -1;
-    float speed = 1.0f;
     juce::File out;
 };
 
@@ -350,7 +348,6 @@ int run (const SampleAnalysis::Audio& audio, double start, double end, const juc
     // The table as it's kept, which is the one a note plays: packed and unpacked, which rounds its waveforms a little.
     const auto table = Wavetables::makeTable (Wavetables::sampledFromXml (*Wavetables::sampledToXml (result.table, "Table")));
     Replaying::Settings settings;
-    settings.speed = wanted.speed;
     const auto replayed = Replaying::render (*table, rate, settings);
 
     auto silent = settings;
@@ -484,7 +481,6 @@ int main (int argc, char* argv[])
     wanted.brief = take ("--brief", false).isNotEmpty();
     wanted.where = take ("--where", false).isNotEmpty();
     if (const auto root = take ("--root", true); root.isNotEmpty())    wanted.root = root.getIntValue();
-    if (const auto speed = take ("--speed", true); speed.isNotEmpty()) wanted.speed = speed.getFloatValue();
     if (const auto top = take ("--top", true); top.isNotEmpty())       highestCompared = top.getDoubleValue();
     if (const auto out = take ("--out", true); out.isNotEmpty())       wanted.out = juce::File::getCurrentWorkingDirectory().getChildFile (out);
     made = take ("--made", true);
@@ -519,7 +515,7 @@ int main (int argc, char* argv[])
 
     if (arguments.isEmpty())
     {
-        std::cout << "WavefrontsResynth <file> [start end] [--slices | --pitched] [--root <note>] [--speed <x>] [--brief] [--where]"
+        std::cout << "WavefrontsResynth <file> [start end] [--slices | --pitched] [--root <note>] [--brief] [--where]"
                      " [--top <hertz>] [--out <folder>]\n"
                      "WavefrontsResynth --made <name or all> [the same options]\n\nMade-up sounds:\n";
 

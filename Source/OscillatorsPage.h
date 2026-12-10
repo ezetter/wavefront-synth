@@ -54,7 +54,6 @@ private:
     const int osc;
     Modulation::Movers shownMovers;             // what moves the position, as last drawn
     Modulation::PointerAssignment shownPointer;
-    bool shownReplaying = false;                // whether it replays its table as the sample went through it
     const juce::String parameterID;
     juce::OwnedArray<Tile> tiles;               // one for every table, shown when its category is
     juce::OwnedArray<CategoryTab> tabs;
@@ -136,10 +135,10 @@ private:
     juce::Rectangle<int> captionArea, zoomCaptionArea, tickArea;
 };
 
-/** How an oscillator replays a table resynthesised from a sample, in a bubble opened from its Replay button: whether
-    it replays it at all (off, the table plays like any other, from its position); what it does at the sample's end,
-    Once, One shot, Loop or Back and forth; and dials for how fast it goes through the sample, how much of the sample's
-    own movement in pitch the note follows, and how much of the sample's noise is mixed in. */
+/** How an oscillator plays a table resynthesised from a sample, in a bubble opened from its button: whether each
+    place in the table plays with what the sample had there (off, it plays its waveforms alone, like any other
+    table), with dials for how much of the sample's own movement in pitch it follows and how much of the sample's
+    noise is mixed in; and what to move the position with to hear the sample as it was. */
 class ReplayPanel final : public juce::Component
 {
 public:
@@ -149,29 +148,26 @@ public:
     void resized() override;
 
 private:
-    void showMode (int mode);
     void showOn (bool on);
 
+    WavefrontsProcessor& processor;
     const int osc;
     const juce::Colour colour;
     Switch on;
-    juce::OwnedArray<juce::TextButton> modes;
-    Dial speed, pitch, noise;
-    int shownMode = 0;
+    Dial pitch, noise;
     bool shownOn = true;
-    juce::ParameterAttachment modeAttachment, onAttachment;
+    juce::ParameterAttachment onAttachment;
     juce::Rectangle<int> titleArea, modeArea, noteArea;
 };
 
-/** An oscillator's Replay button, which shows under its granularity while its table is one resynthesised from a
-    sample: lit while the oscillator replays it, and saying what the replay does at the sample's end. Clicking it
-    opens the ReplayPanel. */
+/** An oscillator's sample button, which shows under its granularity while its table is one resynthesised from a
+    sample: lit while the oscillator follows the sample. Clicking it opens the ReplayPanel. */
 class ReplayButton final : public juce::Button
 {
 public:
     ReplayButton (WavefrontsProcessor&, int osc);
 
-    /** Looks at how the replay's set, and draws itself again if that's changed. */
+    /** Looks at how it's set, and draws itself again if that's changed. */
     void refresh();
 
     void paintButton (juce::Graphics&, bool isMouseOver, bool isButtonDown) override;
@@ -179,14 +175,13 @@ public:
 private:
     WavefrontsProcessor& processor;
     const int osc;
-    bool shownOn = false;
-    int shownMode = -1;
+    bool shownOn = false, drawn = false;
 };
 
 /** The Oscillators screen: the four oscillators in a grid, each with its table, its tune under the tables, whether
     it's on, its level and its granularity, the volume at the right, and Randomize at the bottom left, which gives every oscillator a table chosen at random. An oscillator that's off shows faintly. Drawing a new table opens the
     drawer over all of it, and making one from a sample the sample loader. An oscillator whose table was resynthesised
-    from a sample has a Replay button under its granularity, for how it plays the sample back. */
+    from a sample has a button under its granularity, for how it follows the sample. */
 class OscillatorsPage final : public juce::Component, private juce::Timer
 {
 public:

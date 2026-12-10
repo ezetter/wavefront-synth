@@ -711,7 +711,7 @@ juce::String SampleLoader::describeResult() const
     else
         text << all << " kept up to " << juce::String (resynthesis.held / 1000.0, 1) << " kHz, with what's above kept as noise.";
 
-    return text + " Its replay comes " + juce::String (100.0 * resynthesis.closeness, 1) + "% close to the sample.";
+    return text + " Swept through in the sample's own time, it comes " + juce::String (100.0 * resynthesis.closeness, 1) + "% close to the sample.";
 }
 
 //======================================================================================================================
@@ -968,7 +968,7 @@ void SampleLoader::paint (juce::Graphics& g)
     g.setColour (Look::dimText);
     g.drawText (count == 0 ? juce::String ("The table")
                            : "The table: " + juce::String (count) + (count == 1 ? " waveform" : " waveforms")
-                                 + (showsResynthesis ? ", fitted to the whole stretch, which a note goes through as the sample did"
+                                 + (showsResynthesis ? ", fitted to the whole stretch: swept through in the sample's own time, they play it back"
                                                      : ", crossfading from each to the next"),
                 tableCaption, juce::Justification::centredLeft);
 

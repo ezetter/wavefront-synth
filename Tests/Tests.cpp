@@ -74,7 +74,8 @@ namespace
                 const auto* brightest = table.frame (0, f);
                 const auto range = juce::FloatVectorOperations::findMinAndMax (brightest, Wavetables::frameSize);
                 const auto peak = juce::jmax (range.getEnd(), -range.getStart());
-                check (peak == 0.0f || std::abs (peak - 1.0f) < 0.01f, name + ": frame " + juce::String (f) + " peaks at " + juce::String (peak));
+                // One resynthesised from a sample keeps its frames at their own heights.
+                check (peak == 0.0f || std::abs (peak - 1.0f) < 0.01f || (Wavetables::replayOf (t) != nullptr && peak < 8.0f), name + ": frame " + juce::String (f) + " peaks at " + juce::String (peak));
 
                 // Band limits 0 and 4 should have the same level, give or take the harmonics band limit 4 drops.
                 const auto loud = rms (table.frame (0, f), Wavetables::levelSize (0));
@@ -1721,20 +1722,31 @@ static void checkResynthesis()
                "a burst of noise's replay is only " + juce::String (burstOff, 1) + " dB off the sample, closeness " + juce::String (sliced.closeness));
         std::cout << "Resynthesis: a note's replay is " << juce::String (noteOff, 1) << " dB off its sample, a burst of noise's " << juce::String (burstOff, 1) << " dB\n";
 
-        // Slices are a sample's own stretches, so a key an octave up plays through them in half the time.
-        Replaying::Player player;
-        player.prepare (rate);
-        player.start (1);
-        auto phase = 0.0;
-        auto samples = 0;
-
-        while (! player.isFinished() && samples < 100000)
+        // Slices are the sample's own stretches: swept back through at the sample's own pace, they play it backwards
+        // (give or take the sample or two it takes to tell which way it's going).
         {
-            player.next (*burstTable, bare, 2.0 * sliced.table.replay->rootFrequency(), phase, [] (float position) { return position; });
-            ++samples;
-        }
+            const auto forwards = Resynthesis::stretchOf (burst, 0.0, burstSeconds, stretchRate);
+            const auto count = (int) forwards.size();
+            Replaying::Player player;
+            player.prepare (rate);
+            player.start (1);
+            auto phase = 0.0;
+            std::vector<float> back ((size_t) count);
 
-        check (std::abs (samples - 0.5 * burstSeconds * rate) < 4.0, "slices an octave up took " + juce::String (samples) + " samples");
+            for (int n = 0; n < count; ++n)
+                back[(size_t) (count - 1 - n)] = player.next (*burstTable, bare, sliced.table.replay->rootFrequency(), phase,
+                                                              1.0 - (double) n / (burstSeconds * rate), [] (float position) { return position; });
+
+            auto best = -100.0;
+
+            for (int shift = 0; shift <= 4; ++shift)
+            {
+                const std::vector<float> from (forwards.begin() + shift, forwards.end()), to (back.begin(), back.end() - shift);
+                best = juce::jmax (best, decibelsOff (from, to));
+            }
+
+            check (best > 25.0, "a burst of noise swept backwards is only " + juce::String (best, 1) + " dB off the sample backwards");
+        }
     }
 
     //==================================================================================================================
@@ -1819,10 +1831,21 @@ static void checkResynthesis()
     }
 
     //==================================================================================================================
-    // A note replays it. With nothing else sounding, what comes out is the replay itself, as loud as the oscillator's
-    // level and the volume make it.
+    // Notes play it. With nothing else sounding, what comes out is the oscillator alone, as loud as its level and the
+    // volume make it.
     const auto& kept = Wavetables::get (index);
     const auto reference = Replaying::render (kept, rate, bare);
+    const auto gain = 0.7 * 0.7 * 0.7 * 0.25;           // its level, the volume squared, and the headroom
+
+    // An LFO sweeping the position across the whole table, from its middle: a saw rises, and a ramp falls.
+    const auto sweeping = [] (WavefrontsProcessor& processor, int shape, double hertz)
+    {
+        processor.setParameterValue (ParamIDs::position1, 0.5f);
+        processor.setParameterValue (Modulation::Engine::lfoShapeID (0), (float) shape);
+        processor.setParameterValue (Modulation::Engine::lfoRateID (0), (float) hertz);
+        processor.setParameterValue (Modulation::Engine::lfoRetriggerID (0), 1.0f);
+        processor.modulation.setAssignment (Modulation::positionTarget (0), { 0, 1.0f, 0.0f, false });
+    };
 
     const auto playing = [&] (const std::function<void (WavefrontsProcessor&)>& setUp, int key, double held, double seconds,
                               const std::function<void (WavefrontsProcessor&, double)>& during = {})
@@ -1858,98 +1881,70 @@ static void checkResynthesis()
         return out;
     };
 
-    // Once through, with the key held: the sample, then nothing. The oscillator's position follows the replay while
-    // it lasts, and goes back to where it's set.
-    auto ownMidway = -1.0f;
+    // Nothing goes through the sample by itself. With its position held still, a note holds that moment of the
+    // sample for as long as its key's held, and fades when it's let go.
     {
-        auto midway = -1.0f, after = -1.0f;
-        const auto out = playing ({}, 57, 1.0, 0.6, [&] (WavefrontsProcessor& processor, double seconds)
-        {
-            if (seconds > 0.11 && midway < 0.0f)
-                midway = processor.getPlayedPosition (0);
-            if (seconds > 0.4)
-                after = processor.getPlayedPosition (0);
-        });
+        auto shown = -1.0f;
+        const auto out = playing ([] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::position1, 0.5f); }, 57, 0.6, 1.4,
+                                  [&] (WavefrontsProcessor& processor, double) { shown = processor.getPlayedPosition (0); });
+        const auto pitch = pitchIn (out, 0.3, 0.6);
+        check (energyOf (out, 0.4, 0.6) > 0.5 * energyOf (out, 0.05, 0.25) && energyOf (out, 0.05, 0.25) > 0.0,
+               "a note with its position held still doesn't keep sounding while its key's held");
+        check (std::abs (pitch - 220.0) < 2.0, "a note holding a place in its sample plays at " + juce::String (pitch) + " Hz");
+        check (energyOf (out, 1.2, 1.4) < 1.0e-9, "a note holding a place in its sample doesn't fade once its key's let go");
+        check (std::abs (shown - 0.5f) < 0.02f, "a position held midway shows at " + juce::String (shown));
+    }
 
-        const auto gain = 0.7 * 0.7 * 0.7 * 0.25;       // its level, the volume squared, and the headroom
+    // A saw LFO sweeping the whole table in the sample's own time plays the sample as it was, and then again, for as
+    // long as the key's held.
+    {
+        const auto out = playing ([&] (WavefrontsProcessor& processor) { sweeping (processor, Modulation::saw, 1.0 / noteSeconds); }, 57, 1.0, 0.6);
         const auto off = decibelsOff (reference, out, gain);
-        check (off > 40.0, "a note's replay is only " + juce::String (off, 1) + " dB off the table's own");
-        check (energyOf (out, 0.3, 0.6) < 1.0e-12, "a replay once through carries on after its sample's end");
-        check (midway > 0.3f && midway < 0.7f && juce::exactlyEqual (after, 0.0f),
-               "a replay's position is " + juce::String (midway) + " midway and " + juce::String (after) + " after");
-        ownMidway = midway;
+        check (off > 30.0, "a steady sweep in the sample's own time is only " + juce::String (off, 1) + " dB off the sample's own sound");
+
+        const auto again = energyOf (out, noteSeconds + 0.05, noteSeconds + 0.2) / energyOf (out, 0.05, 0.2);
+        check (std::abs (again - 1.0) < 0.05, "a sweep's second time through is " + juce::String (again) + " times as loud as its first");
+        std::cout << "Resynthesis: a saw LFO at the sample's own rate plays it back " << juce::String (off, 1) << " dB off\n";
     }
 
-    // What moves the oscillator's position moves the replay from where the sample has it: an LFO's square wave at
-    // its full range, half the table one way or the other, so it no longer plays as the sample did.
+    // At half the rate it takes twice as long, at the same pitch; and an octave up it takes as long, at twice the pitch.
     {
-        auto midway = -1.0f;
-        const auto out = playing ([] (WavefrontsProcessor& processor)
+        const auto slow = playing ([&] (WavefrontsProcessor& processor) { sweeping (processor, Modulation::saw, 0.5 / noteSeconds); }, 57, 1.0, 0.5);
+        const auto pitch = pitchIn (slow, 0.1, 0.4);
+        check (decibelsOff (reference, slow, gain) < 20.0, "a sweep at half the rate plays as the sample did");
+        const auto later = energyOf (slow, 0.3, 0.45) / energyOf (reference, 0.15, 0.225) / (gain * gain);
+        check (later > 1.6 && later < 2.4, "a sweep at half the rate has " + juce::String (later) + " times the sample's energy over twice the time");
+        check (std::abs (pitch - 220.0) < 4.0, "a sweep at half the rate plays at " + juce::String (pitch) + " Hz");
+
+        const auto high = playing ([&] (WavefrontsProcessor& processor) { sweeping (processor, Modulation::saw, 1.0 / noteSeconds); }, 69, 1.0, 0.25);
+        const auto highPitch = pitchIn (high, 0.03, 0.22);
+        check (std::abs (highPitch - 440.0) < 8.0, "a sweep an octave up plays at " + juce::String (highPitch) + " Hz");
+    }
+
+    // A ramp LFO goes back through it: from the sample's end to its start.
+    {
+        std::vector<float> shown;
+        playing ([&] (WavefrontsProcessor& processor) { sweeping (processor, Modulation::ramp, 1.0 / noteSeconds); }, 57, 1.0, 0.2,
+                 [&] (WavefrontsProcessor& processor, double) { shown.push_back (processor.getPlayedPosition (0)); });
+        check (shown.size() > 8 && shown[1] > 0.8f && shown[8] < shown[1] - 0.3f && std::is_sorted (shown.begin() + 1, shown.begin() + 9, std::greater<float>()),
+               "a ramp LFO doesn't go back through the table");
+    }
+
+    // The sample's own loudness goes with each place in it: swept through its quiet start and end, a note's quieter
+    // there than midway; and with following switched off, it's as loud all the way.
+    {
+        const auto followed = playing ([&] (WavefrontsProcessor& processor) { sweeping (processor, Modulation::saw, 1.0 / noteSeconds); }, 57, 1.0, 0.25);
+        const auto bare2 = playing ([&] (WavefrontsProcessor& processor)
         {
-            processor.setParameterValue (Modulation::Engine::lfoShapeID (0), 4.0f);
-            processor.setParameterValue (Modulation::Engine::lfoRateID (0), 0.5f);
-            processor.modulation.setAssignment (Modulation::positionTarget (0), { 0, 1.0f, 0.0f, false });
-        }, 57, 1.0, 0.3, [&] (WavefrontsProcessor& processor, double seconds)
-        {
-            if (seconds > 0.11 && midway < 0.0f)
-                midway = processor.getPlayedPosition (0);
-        });
-
-        check (std::abs (midway - juce::jmin (1.0f, ownMidway + 0.5f)) < 0.01f || std::abs (midway - juce::jmax (0.0f, ownMidway - 0.5f)) < 0.01f,
-               "an LFO at its full range moved a replay's position from " + juce::String (ownMidway) + " to " + juce::String (midway));
-        check (decibelsOff (reference, out, 0.7 * 0.7 * 0.7 * 0.25) < 20.0, "an LFO moving a replay's position left it playing as the sample did");
+            sweeping (processor, Modulation::saw, 1.0 / noteSeconds);
+            processor.setParameterValue (ParamIDs::replay (0), 0.0f);
+        }, 57, 1.0, 0.25);
+        const auto edges = [&] (const std::vector<float>& out) { return energyOf (out, 0.2485, 0.2498) / energyOf (out, 0.1, 0.1013); };
+        check (edges (followed) < 0.05 && edges (bare2) > 0.2,
+               "the sample's loudness doesn't go with its places: its end against its middle is " + juce::String (edges (followed)) + " followed, " + juce::String (edges (bare2)) + " not");
     }
 
-    // Looping, it carries on for as long as the key's held; back and forth, it does too.
-    for (const auto mode : { Replaying::loop, Replaying::backAndForth })
-    {
-        const auto out = playing ([mode] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replayMode (0), (float) mode); }, 57, 1.0, 0.6);
-        check (energyOf (out, 0.3, 0.5) > 0.2 * energyOf (out, 0.05, 0.25), "a replay set to " + Replaying::modeNames()[mode] + " stops at its sample's end");
-    }
-
-    // The key let go at once: a one shot plays right through all the same, where once through fades out.
-    {
-        const auto oneShot = playing ([] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replayMode (0), (float) Replaying::oneShot); }, 57, 0.02, 0.6);
-        const auto once = playing ({}, 57, 0.02, 0.6);
-        const auto gain = 0.7 * 0.7 * 0.7 * 0.25;
-        check (decibelsOff (reference, oneShot, gain) > 40.0, "a one shot doesn't play through once its key's let go");
-        check (energyOf (once, 0.12, 0.24) < 0.5 * energyOf (oneShot, 0.12, 0.24), "a replay once through doesn't fade when its key's let go");
-        check (energyOf (oneShot, 0.3, 0.6) < 1.0e-12, "a one shot carries on after its sample's end");
-    }
-
-    // A one shot whose oscillator's switched off has no end of its sample to wait for: with its key let go, its
-    // note fades and is over like any other, so there's nothing left of it when the oscillator's switched on again.
-    {
-        const auto out = playing ([] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replayMode (0), (float) Replaying::oneShot); },
-                                  57, 0.02, 1.4, [] (WavefrontsProcessor& processor, double seconds)
-        {
-            if (seconds > 0.05 && seconds < 1.0)
-                processor.setParameterValue (ParamIDs::oscOn (0), 0.0f);
-            else if (seconds >= 1.0)
-                processor.setParameterValue (ParamIDs::oscOn (0), 1.0f);
-        });
-
-        check (energyOf (out, 0.02, 0.05) > 0.0 && energyOf (out, 1.05, 1.4) < 1.0e-12,
-               "a one shot whose oscillator was switched off is still waiting for its sample's end long after");
-    }
-
-    // Twice as fast, it's over in half the time, at the same pitch.
-    {
-        const auto out = playing ([] (WavefrontsProcessor& processor) { processor.setParameterValue (ParamIDs::replaySpeed (0), 2.0f); }, 57, 1.0, 0.4);
-        const auto pitch = pitchIn (out, 0.02, 0.11);
-        check (energyOf (out, 0.14, 0.4) < 1.0e-12 && energyOf (out, 0.02, 0.11) > 0.0, "a replay at twice the speed isn't over in half the time");
-        check (std::abs (pitch - 220.0) < 4.0, "a replay at twice the speed plays at " + juce::String (pitch) + " Hz");
-    }
-
-    // An octave up, it takes as long as it did, at twice the pitch.
-    {
-        const auto out = playing ({}, 69, 1.0, 0.4);
-        const auto pitch = pitchIn (out, 0.03, 0.22);
-        check (energyOf (out, 0.2, 0.24) > 0.0 && energyOf (out, 0.27, 0.4) < 1.0e-12, "a pitched replay an octave up doesn't last as long as its sample");
-        check (std::abs (pitch - 440.0) < 8.0, "a replay an octave up plays at " + juce::String (pitch) + " Hz");
-    }
-
-    // With its replay switched off, it plays as any other table: for as long as the key's held, from its position.
+    // With following switched off, it plays as any other table: for as long as the key's held, from its position.
     {
         const auto out = playing ([] (WavefrontsProcessor& processor)
         {
@@ -2006,8 +2001,7 @@ static void checkResynthesis()
         const auto isOne = [&] (const juce::String& id) { return std::abs (valueOf (id) - 1.0f) < 1.0e-4f; };
 
         for (int osc = 0; osc < numOscillators; ++osc)
-            check (valueOf (ParamIDs::replay (osc)) >= 0.5f && juce::roundToInt (valueOf (ParamIDs::replayMode (osc))) == Replaying::once
-                       && isOne (ParamIDs::replaySpeed (osc)) && isOne (ParamIDs::replayPitch (osc)) && isOne (ParamIDs::replayNoise (osc)),
+            check (valueOf (ParamIDs::replay (osc)) >= 0.5f && isOne (ParamIDs::replayPitch (osc)) && isOne (ParamIDs::replayNoise (osc)),
                    "oscillator " + juce::String (osc + 1) + "'s replay doesn't start as the sample was");
 
         juce::MemoryBlock state;
@@ -2030,11 +2024,10 @@ static void checkResynthesis()
 
         juce::MemoryBlock older;
         juce::AudioProcessor::copyXmlToBinary (*xml, older);
-        processor.setParameterValue (ParamIDs::replaySpeed (2), 2.0f);
-        processor.setParameterValue (ParamIDs::replayMode (2), (float) Replaying::loop);
+        processor.setParameterValue (ParamIDs::replayNoise (2), 2.0f);
+        processor.setParameterValue (ParamIDs::replay (2), 0.0f);
         processor.setStateInformation (older.getData(), (int) older.getSize());
-        check (removed == 5 * numOscillators && isOne (ParamIDs::replaySpeed (2))
-                   && juce::roundToInt (valueOf (ParamIDs::replayMode (2))) == Replaying::once,
+        check (removed == 3 * numOscillators && isOne (ParamIDs::replayNoise (2)) && valueOf (ParamIDs::replay (2)) >= 0.5f,
                "a sound saved before the replay settings doesn't get them as they start (" + juce::String (removed) + " taken out)");
     }
 
