@@ -187,7 +187,7 @@ namespace Modulation
     /** Whether a target sets how loud a note is: an oscillator's level, or the volume. */
     constexpr bool isLoudness (int target) noexcept         { return (target >= level1 && target <= level4) || target == volume; }
 
-    /** The curves an envelope's attack and decay take, each set by a Curve dial from -1 (convex: bowed out above the
+    /** The curves an envelope's attack, decay and release take, each set by a Curve dial from -1 (convex: bowed out above the
         straight line from where it starts to where it ends) through 0 (the straight line) to 1 (concave: bowed in
         below it).
 
@@ -204,10 +204,11 @@ namespace Modulation
             start, so its share of the way fallen bends down. */
         inline float attackBendOf (float curve) noexcept    { return -curve * steepest; }
         inline float decayBendOf (float curve) noexcept     { return curve * steepest; }
+        inline float releaseBendOf (float curve) noexcept   { return curve * steepest; }
 
         /** The dials' defaults: the attack as it always was, aiming past the top (at 1.3) so it rises nearly straight;
-            the decay falling away quickly, then slowly. */
-        inline constexpr float defaultAttack = -0.1466f, defaultDecay = 0.5f;
+            the decay and release falling away quickly, then slowly. */
+        inline constexpr float defaultAttack = -0.1466f, defaultDecay = 0.5f, defaultRelease = 0.5f;
 
         /** Too little bent to tell from straight. */
         inline bool isStraight (float bend) noexcept        { return std::abs (bend) < 0.001f; }
@@ -247,20 +248,20 @@ namespace Modulation
         };
     }
 
-    /** How far an envelope moves each sample, at its settings, as EZ Wavetable's envelopes do: the attack and decay
-        each over the time it's set to, along its curve, and the release falling away in a curve over about its time. */
+    /** How far an envelope moves each sample, at its settings, as EZ Wavetable's envelopes do: the attack, decay and
+        release each over the time it's set to, along its curve. */
     struct EnvelopeSteps
     {
-        Curves::Step attack, decay;
-        float releaseFactor = 1.0f, sustain = 0.0f;
+        Curves::Step attack, decay, release;
+        float sustain = 0.0f;
     };
 
     /** An envelope as it runs through one note (or the newest note, for what the notes share). */
     struct EnvelopeState
     {
         float level = 0.0f;
-        float share = 0.0f;     // how far through the attack or decay it's got, from 0 to 1
-        float from = 0.0f;      // the level the attack started from
+        float share = 0.0f;     // how far through the attack, decay or release it's got, from 0 to 1
+        float from = 0.0f;      // the level the attack or release started from
         int stage = 0;          // 0 resting, 1 attack, 2 decay and sustain, 3 release
 
         void start (bool fromNothing) noexcept
@@ -275,7 +276,11 @@ namespace Modulation
         void release() noexcept
         {
             if (stage == 1 || stage == 2)
+            {
+                from = level;
+                share = 0.0f;
                 stage = 3;
+            }
         }
 
         float tick (const EnvelopeSteps& steps) noexcept
@@ -303,9 +308,11 @@ namespace Modulation
                     level = steps.sustain + (1.0f - steps.sustain) * (1.0f - share);
                     break;
 
+                // Falling from wherever it was let go to nothing.
                 case 3:
-                    level *= steps.releaseFactor;
-                    if (level < 0.0003f)
+                    share = steps.release.next (share);
+                    level = from * (1.0f - juce::jmin (1.0f, share));
+                    if (share >= 1.0f || level < 0.0003f)
                     {
                         level = 0.0f;
                         stage = 0;
@@ -584,6 +591,7 @@ namespace Modulation
         static juce::String envelopeReleaseID (int envelope)    { return "env" + juce::String (envelope + 1) + "Release"; }
         static juce::String envelopeAttackCurveID (int envelope)    { return "env" + juce::String (envelope + 1) + "AttackCurve"; }
         static juce::String envelopeDecayCurveID (int envelope)     { return "env" + juce::String (envelope + 1) + "DecayCurve"; }
+        static juce::String envelopeReleaseCurveID (int envelope)   { return "env" + juce::String (envelope + 1) + "ReleaseCurve"; }
 
     private:
         struct Lfo
@@ -600,7 +608,7 @@ namespace Modulation
         {
             EnvelopeState newest;
             std::atomic<float>* attack = nullptr, * decay = nullptr, * sustain = nullptr, * release = nullptr;
-            std::atomic<float>* attackCurve = nullptr, * decayCurve = nullptr;
+            std::atomic<float>* attackCurve = nullptr, * decayCurve = nullptr, * releaseCurve = nullptr;
         };
 
         struct SharedAssignment

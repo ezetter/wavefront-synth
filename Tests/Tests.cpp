@@ -1319,10 +1319,59 @@ namespace
             check (worst < 0.01f, "at the curves' defaults, an envelope's " + juce::String (worst) + " off how it always ran");
         }
 
+        // The release: from wherever it's let go, to nothing over its time, along its curve; at its default, as it
+        // always fell.
+        const auto release = [&] (float curve)
+        {
+            constexpr float releaseTime = 0.3f, letGo = 0.6f;
+            EnvelopeSteps steps;
+            steps.attack = Curves::Step::of (0.0f, 1.0f);
+            steps.decay = Curves::Step::of (0.0f, 1.0f);
+            steps.release = Curves::Step::of (Curves::releaseBendOf (curve), releaseTime * rate);
+            steps.sustain = letGo;
+
+            EnvelopeState envelope;
+            envelope.start (true);
+            for (int i = 0; i < 10; ++i)
+                envelope.tick (steps);
+            envelope.release();
+
+            float half = 0.0f, took = 0.0f, worstFromBefore = 0.0f, before = letGo;
+            const auto factor = std::exp (-5.0f / (releaseTime * rate));
+
+            for (int i = 1; i <= (int) (releaseTime * rate) + 200; ++i)
+            {
+                const auto level = envelope.tick (steps);
+                before *= factor;
+                worstFromBefore = juce::jmax (worstFromBefore, std::abs (level - before));
+                if (i == (int) (releaseTime * rate / 2.0f))
+                    half = level / letGo;
+                if (envelope.stage == 0 && took <= 0.0f)
+                    took = (float) i / rate;
+            }
+
+            return std::tuple { half, took, worstFromBefore };
+        };
+
+        for (const auto curve : { -1.0f, -0.4f, 0.0f, 0.4f, 1.0f })
+        {
+            const auto [half, took, offBefore] = release (curve);
+            const auto right = curve < 0.0f ? half > 0.55f : curve > 0.0f ? half < 0.45f : std::abs (half - 0.5f) < 0.01f;
+            check (right && took > 0.0f && took <= 0.3f + 0.001f,
+                   "at a curve of " + juce::String (curve) + " the release has " + juce::String (half) + " left halfway, and took "
+                       + juce::String (took) + " s");
+        }
+
+        {
+            const auto [half, took, offBefore] = release (Curves::defaultRelease);
+            check (offBefore < 0.01f, "at its curve's default, a release is " + juce::String (offBefore) + " off how it always fell");
+        }
+
         WavefrontsProcessor processor;
         const auto text = [&] (const juce::String& id, float value) { return processor.parameters.getParameter (id)->getText (value * 0.5f + 0.5f, 20); };
         check (text (Engine::envelopeAttackCurveID (0), 0.0f) == "Linear" && text (Engine::envelopeAttackCurveID (0), -0.4f) == "Convex 40%"
-                   && text (Engine::envelopeDecayCurveID (7), 1.0f) == "Concave 100%",
+                   && text (Engine::envelopeDecayCurveID (7), 1.0f) == "Concave 100%"
+                   && text (Engine::envelopeReleaseCurveID (3), 0.5f) == "Concave 50%",
                "the curves read " + text (Engine::envelopeAttackCurveID (0), 0.0f) + ", " + text (Engine::envelopeAttackCurveID (0), -0.4f)
                    + " and " + text (Engine::envelopeDecayCurveID (7), 1.0f));
     }

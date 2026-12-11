@@ -48,7 +48,7 @@ namespace
         dial, so a long stage looks long without a 10-second attack squeezing everything else away. */
     struct EnvelopeShape
     {
-        float attack, decay, sustainWidth = 0.55f, release, sustain, attackBend, decayBend;
+        float attack, decay, sustainWidth = 0.55f, release, sustain, attackBend, decayBend, releaseBend;
 
         EnvelopeShape (WavefrontsProcessor& p, int envelope)
             : attack (0.12f + 0.88f * normalised (p, Engine::envelopeAttackID (envelope))),
@@ -56,7 +56,8 @@ namespace
               release (0.12f + 0.88f * normalised (p, Engine::envelopeReleaseID (envelope))),
               sustain (raw (p, Engine::envelopeSustainID (envelope))),
               attackBend (Curves::attackBendOf (raw (p, Engine::envelopeAttackCurveID (envelope)))),
-              decayBend (Curves::decayBendOf (raw (p, Engine::envelopeDecayCurveID (envelope))))
+              decayBend (Curves::decayBendOf (raw (p, Engine::envelopeDecayCurveID (envelope)))),
+              releaseBend (Curves::releaseBendOf (raw (p, Engine::envelopeReleaseCurveID (envelope))))
         {}
 
         float total() const     { return attack + decay + sustainWidth + release; }
@@ -73,7 +74,7 @@ namespace
             if (x < sustainWidth)
                 return sustain;
             x -= sustainWidth;
-            return sustain * std::exp (-5.0f * juce::jmin (x, release) / release);
+            return sustain * (1.0f - Curves::at (juce::jmin (x, release) / release, releaseBend));
         }
 
         /** Where across the shape a level at a stage is, worked back from the curves. */
@@ -96,8 +97,8 @@ namespace
                 case 3:
                 {
                     const auto from = sustain > 0.01f ? sustain : 1.0f;
-                    const auto share = -std::log (juce::jmax (0.0001f, level / from)) / 5.0f;
-                    return attack + decay + sustainWidth + release * juce::jlimit (0.0f, 1.0f, share);
+                    const auto fallen = juce::jlimit (0.0f, 1.0f, 1.0f - level / from);
+                    return attack + decay + sustainWidth + release * juce::jlimit (0.0f, 1.0f, Curves::timeOf (fallen, releaseBend));
                 }
                 default:
                     return std::nullopt;
@@ -749,6 +750,8 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         controls.dials[5] = std::make_unique<Dial> (processor.parameters, Engine::envelopeDecayCurveID (e), "Decay Curve", colour);
         controls.dials[4]->setLitFromMiddle (true);
         controls.dials[5]->setLitFromMiddle (true);
+        controls.dials[6] = std::make_unique<Dial> (processor.parameters, Engine::envelopeReleaseCurveID (e), "Release Curve", colour);
+        controls.dials[6]->setLitFromMiddle (true);
 
         for (auto& dial : controls.dials)
             addChildComponent (*dial);
@@ -951,12 +954,13 @@ void ModulationPage::resized()
 
     if (isEnvelope (selected))
     {
-        // Each curve beside its stage's time: Attack and its curve, Decay and its curve, then Sustain and Release.
+        // Each curve beside its stage's time: Attack and its curve, Decay and its curve, Sustain, then Release and
+        // its curve.
         auto& controls = envelopeControls[(size_t) (selected - numLfos)];
-        for (const auto index : { 0, 4, 1, 5, 2, 3 })
+        for (const auto index : { 0, 4, 1, 5, 2, 3, 6 })
         {
             controls.dials[(size_t) index]->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
-            controlsRow.removeFromLeft (index == 4 || index == 5 ? 26 : 12);
+            controlsRow.removeFromLeft (index == 4 || index == 5 || index == 2 ? 26 : 12);
         }
     }
     else

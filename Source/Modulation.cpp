@@ -224,6 +224,7 @@ Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
         envelope.release = parameters.getRawParameterValue (envelopeReleaseID (i));
         envelope.attackCurve = parameters.getRawParameterValue (envelopeAttackCurveID (i));
         envelope.decayCurve = parameters.getRawParameterValue (envelopeDecayCurveID (i));
+        envelope.releaseCurve = parameters.getRawParameterValue (envelopeReleaseCurveID (i));
     }
 
     for (int osc = 0; osc < numOscillators; ++osc)
@@ -306,9 +307,10 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { envelopeReleaseID (i), 1 }, name + " Release",
                                                            exponentialRange (0.005f, 10.0f), defaults.release, timeAttributes));
 
-        // How the attack and decay curve: convex to the left, straight in the middle, concave to the right.
+        // How the attack, decay and release curve: convex to the left, straight in the middle, concave to the right.
         for (const auto& [id, what, initial] : { std::tuple { envelopeAttackCurveID (i), " Attack Curve", Curves::defaultAttack },
-                                                 std::tuple { envelopeDecayCurveID (i), " Decay Curve", Curves::defaultDecay } })
+                                                 std::tuple { envelopeDecayCurveID (i), " Decay Curve", Curves::defaultDecay },
+                                                 std::tuple { envelopeReleaseCurveID (i), " Release Curve", Curves::defaultRelease } })
             layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name + what, NormalisableRange<float> (-1.0f, 1.0f), initial,
                                                                AudioParameterFloatAttributes().withStringFromValueFunction (curveText)
                                                                                               .withValueFromStringFunction (curveValue)));
@@ -548,7 +550,7 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         auto& steps = envelopeSteps[(size_t) e];
         steps.attack = Curves::Step::of (Curves::attackBendOf (envelope.attackCurve->load()), envelope.attack->load() / dt);
         steps.decay = Curves::Step::of (Curves::decayBendOf (envelope.decayCurve->load()), envelope.decay->load() / dt);
-        steps.releaseFactor = std::exp (-dt * 5.0f / envelope.release->load());
+        steps.release = Curves::Step::of (Curves::releaseBendOf (envelope.releaseCurve->load()), envelope.release->load() / dt);
         steps.sustain = envelope.sustain->load();
     }
 

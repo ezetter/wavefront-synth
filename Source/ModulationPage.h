@@ -47,7 +47,7 @@ private:
 
     struct EnvelopeControls
     {
-        std::array<std::unique_ptr<Dial>, 6> dials;     // attack, decay, sustain, release, attack curve, decay curve
+        std::array<std::unique_ptr<Dial>, 7> dials;     // attack, decay, sustain, release, and the attack, decay and release curves
     };
 
     void select (int source);
