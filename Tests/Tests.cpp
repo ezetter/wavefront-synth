@@ -1119,6 +1119,64 @@ namespace
                                                + " to " + juce::String (unipolar.second));
     }
 
+    /** Each new note starts the envelopes' attack from nothing, so a position an envelope moves goes back to where
+        it's set and sweeps out again: after a pause, with none (one note ending as the next begins), and with notes
+        overlapping. */
+    void checkEnvelopeRestarts()
+    {
+        using namespace Modulation;
+
+        // How far the position's moved just after the second note starts, and how far it had got just before.
+        const auto restart = [] (bool overlapping, int pauseBlocks)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.setParameterValue (ParamIDs::position (0), 0.0f);
+            processor.setParameterValue (Engine::envelopeAttackID (0), 0.5f);      // a tenth of a second
+            processor.setParameterValue (Engine::envelopeSustainID (0), 1.0f);
+            processor.setParameterValue (Engine::envelopeReleaseID (0), 1.0f);     // ten seconds
+            processor.modulation.setAssignment (position1, { envelopeSource (0), 1.0f, 0.0f, false });
+
+            juce::AudioBuffer<float> buffer (2, 512), small (2, 32);
+            const auto play = [&] (juce::AudioBuffer<float>& b, std::initializer_list<juce::MidiMessage> messages)
+            {
+                juce::MidiBuffer midi;
+                for (const auto& m : messages)
+                    midi.addEvent (m, 0);
+                processor.processBlock (b, midi);
+            };
+
+            play (buffer, { juce::MidiMessage::noteOn (1, 60, 1.0f) });
+            for (int b = 0; b < 40; ++b)
+                play (buffer, {});
+
+            if (! overlapping && pauseBlocks > 0)
+            {
+                play (buffer, { juce::MidiMessage::noteOff (1, 60) });
+                for (int b = 0; b < pauseBlocks; ++b)
+                    play (buffer, {});
+            }
+
+            const auto before = processor.getMovedPosition (position1);
+
+            // With no pause, the note before ends on the very sample this one starts.
+            if (! overlapping && pauseBlocks == 0)
+                play (small, { juce::MidiMessage::noteOff (1, 60), juce::MidiMessage::noteOn (1, 62, 1.0f) });
+            else
+                play (small, { juce::MidiMessage::noteOn (1, 62, 1.0f) });
+            return std::pair { before, processor.getMovedPosition (position1) };
+        };
+
+        for (const auto& [name, overlapping, pause] : { std::tuple { "after a pause", false, 2 },
+                                                        std::tuple { "with no pause", false, 0 },
+                                                        std::tuple { "overlapping", true, 0 } })
+        {
+            const auto [before, after] = restart (overlapping, pause);
+            check (before > 0.5f && after < 0.05f, juce::String ("a note ") + name + " doesn't start its envelope again: the position went from "
+                                                     + juce::String (before) + " to " + juce::String (after));
+        }
+    }
+
     /** Some hosts send empty blocks between real ones, to pass on parameter changes. An envelope or LFO moving a
         position still shows where it's moved it, rather than where the position's set, whatever the last block was. */
     void checkEmptyBlocks()
@@ -2644,6 +2702,7 @@ int main()
     checkLfoRates();
     checkLfoPositions();
     checkEmptyBlocks();
+    checkEnvelopeRestarts();
     checkLfoAmplitude();
     checkLfoPhase();
     checkTempoSync();

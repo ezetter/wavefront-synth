@@ -363,9 +363,11 @@ double Engine::getLfoHertz (int lfo) const noexcept
 
 void Engine::noteStarted()
 {
-    // The newest note's envelopes start again from wherever they are, so what the notes share never jumps.
+    // The newest note's envelopes start their attack again from nothing, as each note's own do, even when the note
+    // before is still held or ended just as this one began: what they move (and the screens show) goes back to where
+    // it's set and sweeps out again with every note.
     for (auto& envelope : envelopes)
-        envelope.newest.start (false);
+        envelope.newest.start (true);
 
     for (auto& lfo : lfos)
     {
