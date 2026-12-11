@@ -1520,6 +1520,18 @@ std::shared_ptr<const Replay> replayOf (int index)
     return ! table.cycles.empty() && table.isResynthesised() ? table.replay : nullptr;
 }
 
+bool isImported (int index)
+{
+    if (! isSampled (index))
+        return false;
+
+    auto& store = sampledStore();
+    const std::lock_guard guard (store.lock);
+    store.loadIfNeeded();
+    const auto& table = store.tables[(size_t) (index - firstSampled())];
+    return ! table.cycles.empty() && table.isImported();
+}
+
 juce::String nameOf (int index)
 {
     if (isSampled (index))
@@ -1630,6 +1642,8 @@ std::unique_ptr<juce::XmlElement> sampledToXml (const Sampled& sampled, const ju
     if (sampled.name.isNotEmpty())
         xml->setAttribute ("name", sampled.name);
     xml->setAttribute ("data", cyclesToText (sampled.cycles));
+    if (sampled.isImported())
+        xml->setAttribute ("frameSize", sampled.frameSize);
 
     if (sampled.isResynthesised())
     {
@@ -1649,6 +1663,7 @@ Sampled sampledFromXml (const juce::XmlElement& xml)
     sampled.start = xml.getDoubleAttribute ("start");
     sampled.end = xml.getDoubleAttribute ("end");
     sampled.name = xml.getStringAttribute ("name").trim().substring (0, longestName);
+    sampled.frameSize = juce::jmax (0, xml.getIntAttribute ("frameSize", 0));
 
     // One resynthesised: its cycles' heights and how the sample played, or neither if either's missing or damaged.
     if (const auto* replay = xml.getChildByName ("Replay"))

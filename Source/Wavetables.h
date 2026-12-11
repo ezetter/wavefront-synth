@@ -252,6 +252,9 @@ namespace Wavetables
         std::shared_ptr<const Replay> replay;       // resynthesised: how the sample played
         int way = 0;                                // resynthesised: how it was to be cut into cycles (a Resynthesis::Way)
         int rootNote = -1;                          // resynthesised: the key chosen to play it as it was, or -1 if it was left to be found
+        int frameSize = 0;                          // read from another synth's wavetable file (see WavetableFile): its cycles' length there, or 0
+
+        bool isImported() const noexcept            { return frameSize > 0; }
 
         bool isResynthesised() const noexcept       { return replay != nullptr && gains.size() == cycles.size(); }
 
@@ -281,6 +284,10 @@ namespace Wavetables
     /** How the sample played that a table was resynthesised from, or nothing for any other table: quick to ask,
         where sampledOf copies every cycle. */
     std::shared_ptr<const Replay> replayOf (int index);
+
+    /** Whether a sample slot holds a table read from another synth's wavetable file (see WavetableFile), which can't
+        be opened in the sample loader to change it. */
+    bool isImported (int index);
 
     /** Keeps a table made from a sample in the first free sample slot, and gives its index, or -1 if all are taken. */
     int addSampled (const Sampled&);

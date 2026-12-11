@@ -54,6 +54,7 @@ target_sources(Wavefronts
         Source/Replay.cpp
         Source/Replaying.cpp
         Source/SampleLoader.cpp
+        Source/WavetableFile.cpp
         Source/Favorites.cpp
         Source/PresetBar.cpp
         Source/PresetSearch.cpp

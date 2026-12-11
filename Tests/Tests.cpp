@@ -12,6 +12,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/TableDrawer.h"
 #include "../Source/Wavetables.h"
+#include "../Source/WavetableFile.h"
 
 #include <iostream>
 #include <map>
@@ -1590,6 +1591,100 @@ namespace
 
     /** Making tables from samples: a pitched sound's cycles found and lined up, a sound with no pitch sliced, and
         the tables kept, saved with a sound, and brought back. */
+    /** Another synth's wavetable file read into a sample slot: its frame length found, each frame's harmonics kept
+        in their own places, a long one cut down to 128 cycles, and the table saved with its frame length. */
+    void checkImport()
+    {
+        // A wavetable file of frames of a frameSize each: frame f is harmonic (f % 8) + 1, at a height rising with f.
+        const auto write = [] (const juce::File& file, int frameSize, int frames)
+        {
+            juce::AudioBuffer<float> buffer (1, frameSize * frames);
+            for (int f = 0; f < frames; ++f)
+                for (int n = 0; n < frameSize; ++n)
+                    buffer.setSample (0, f * frameSize + n, (float) ((0.2 + 0.6 * f / juce::jmax (1, frames - 1))
+                                                                      * std::sin (juce::MathConstants<double>::twoPi * (f % 8 + 1) * n / frameSize)));
+            file.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+            const auto options = juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (32);
+            if (auto writer = wav.createWriterFor (stream, options))
+                writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+        };
+
+        // How much of each harmonic a cycle holds.
+        const auto harmonic = [] (const Wavetables::Cycle& cycle, int k)
+        {
+            std::complex<double> sum;
+            for (int n = 0; n < Wavetables::cycleSize; ++n)
+                sum += (double) cycle[(size_t) n] * std::polar (1.0, -juce::MathConstants<double>::twoPi * k * n / Wavetables::cycleSize);
+            return std::abs (sum) * 2.0 / Wavetables::cycleSize;
+        };
+
+        const juce::TemporaryFile file (".wav");
+        write (file.getFile(), 2048, 16);
+        const auto read = WavetableFile::read (file.getFile());
+        const auto& cycles = read.table.cycles;
+        check (read.error.isEmpty() && cycles.size() == 16 && read.framesInFile == 16 && read.table.frameSize == 2048 && read.table.isImported(),
+               "a wavetable file of 16 frames of 2048 came in as " + juce::String ((int) cycles.size()) + " cycles: " + read.error);
+
+        if (cycles.size() == 16)
+        {
+            auto inPlace = true;
+            for (int f = 0; f < 16; ++f)
+                inPlace = inPlace && harmonic (cycles[(size_t) f], f % 8 + 1) > 0.1 && harmonic (cycles[(size_t) f], (f + 1) % 8 + 1) < 1.0e-3;
+            check (inPlace, "an imported frame's harmonic moved");
+            check (std::abs (harmonic (cycles.back(), 8) - 1.0) < 0.01 && std::abs (harmonic (cycles.front(), 1) - 0.25) < 0.01,
+                   "imported frames didn't keep their heights against the tallest");
+        }
+
+        // A long one keeps 128 frames, from its first to its last.
+        const juce::TemporaryFile longFile (".wav");
+        write (longFile.getFile(), 2048, 256);
+        const auto longRead = WavetableFile::read (longFile.getFile());
+        check (longRead.table.cycles.size() == 128 && longRead.framesInFile == 256
+                   && harmonic (longRead.table.cycles.back(), 255 % 8 + 1) > 0.5,
+               "a wavetable file of 256 frames didn't keep 128, last to last");
+
+        // Shorter frames, and the length a Serum or Surge file gives.
+        const juce::TemporaryFile shortFile (".wav");
+        write (shortFile.getFile(), 256, 3);
+        const auto shortRead = WavetableFile::read (shortFile.getFile());
+        check (shortRead.table.frameSize == 256 && shortRead.table.cycles.size() == 3 && harmonic (shortRead.table.cycles[2], 3) > 0.5,
+               "a file of 3 frames of 256 came in with frames of " + juce::String (shortRead.table.frameSize));
+
+        const auto chunked = [] (const char* id, std::initializer_list<juce::uint8> body)
+        {
+            juce::MemoryOutputStream out;
+            out.write ("RIFF\0\0\0\0WAVE", 12);
+            out.write (id, 4);
+            out.writeInt ((int) body.size());
+            for (auto b : body) out.writeByte ((char) b);
+            out.write ("data\0\0\0\0", 8);
+            return out.getMemoryBlock();
+        };
+        check (WavetableFile::frameSizeOf (chunked ("clm ", { '<', '!', '>', '1', '0', '2', '4', ' ', '0', '0' }), 4096) == 1024,
+               "Serum's chunk didn't give its frame length");
+        check (WavetableFile::frameSizeOf (chunked ("srge", { 1, 0, 0, 0, 0, 2, 0, 0 }), 4096) == 512, "Surge's chunk didn't give its frame length");
+        check (WavetableFile::frameSizeOf ({}, 6144) == 2048 && WavetableFile::frameSizeOf ({}, 3000) == 3000 && WavetableFile::frameSizeOf ({}, 5000) == 0,
+               "a wavetable file's frame length wasn't guessed as it should be");
+
+        const juce::TemporaryFile notSound (".wav");
+        notSound.getFile().replaceWithText ("not a sound");
+        check (! WavetableFile::read (notSound.getFile()).error.isEmpty(), "a file that isn't a sound was read as a wavetable");
+
+        // Kept in a sample slot, with no Edit (it can't open in the loader), and saved with its frame length.
+        const juce::TemporaryFile sampledFile (".xml");
+        Wavetables::useSampledFile (sampledFile.getFile());
+        const auto index = Wavetables::addSampled (read.table);
+        check (Wavetables::isImported (index) && Wavetables::nameOf (index) == file.getFile().getFileNameWithoutExtension(),
+               "an imported table wasn't kept as one, by its file's name");
+        const auto xml = Wavetables::sampledToXml (Wavetables::sampledOf (index), "Table");
+        const auto back = Wavetables::sampledFromXml (*xml);
+        check (back.frameSize == 2048 && back.cycles.size() == 16 && ! back.isResynthesised(), "an imported table didn't save as one");
+        Wavetables::deleteSampled (index);
+        check (! Wavetables::isImported (index), "a deleted imported table still counted as one");
+    }
+
     void checkSamples()
     {
         constexpr double rate = 48000.0, pitch = 220.0, seconds = 2.0;
@@ -2516,6 +2611,7 @@ int main()
     checkPresets();
     checkCopying();
     checkSamples();
+    checkImport();
     checkResynthesis();
 
     std::cout << (failures == 0 ? "All checks passed\n" : juce::String (failures) + " checks failed\n");

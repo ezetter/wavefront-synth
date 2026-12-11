@@ -1,6 +1,7 @@
 #include "OscillatorsPage.h"
 #include "Controls.h"
 #include "ModulationEditor.h"
+#include "WavetableFile.h"
 #include "WaveViewport.h"
 #include "Wavetables.h"
 
@@ -100,10 +101,13 @@ private:
 
     enum Action { editAction, copyAction, deleteAction };
 
-    /** The buttons the tile shows: Copy alone on a built-in table, and Edit, Copy and Delete on a drawn one or one
-        made from a sample. */
+    /** The buttons the tile shows: Copy alone on a built-in table, Edit, Copy and Delete on a drawn one or one
+        made from a sample, and Copy and Delete on one read from another synth's wavetable file. */
     std::vector<std::pair<Action, const char*>> buttons() const
     {
+        if (Wavetables::isImported (index))
+            return { { copyAction, "Copy" }, { deleteAction, "Delete" } };
+
         if (Wavetables::isCustom (index) || Wavetables::isSampled (index))
             return { { editAction, "Edit" }, { copyAction, "Copy" }, { deleteAction, "Delete" } };
 
@@ -177,10 +181,13 @@ private:
 class ShapeGrid::DrawTile final : public juce::Component
 {
 public:
-    DrawTile (ShapeGrid& g, bool samples) : grid (g), forSamples (samples)
+    enum Kind { draw, sample, import };
+
+    DrawTile (ShapeGrid& g, Kind k) : grid (g), kind (k), forSamples (k != draw)
     {
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        setTitle (forSamples ? "Make a wavetable from a sample" : "Draw a wavetable");
+        setTitle (kind == draw ? "Draw a wavetable" : kind == sample ? "Make a wavetable from a sample"
+                                                                     : "Import a wavetable from another synth's file");
     }
 
     bool isFull() const
@@ -209,7 +216,8 @@ public:
         g.drawText (full ? "-" : "+", area.removeFromTop (area.getHeight() * 2 / 3), juce::Justification::centredBottom);
         g.setColour (full ? Look::dimText : Look::text);
         g.setFont (::Look::font (12.0f, juce::Font::bold));
-        g.drawFittedText (forSamples ? (full ? "All 16 made" : "Load a sample") : (full ? "All 16 drawn" : "Draw a table"),
+        g.drawFittedText (full ? (forSamples ? "All 16 made" : "All 16 drawn")
+                               : (kind == draw ? "Draw a table" : kind == sample ? "Load a sample" : "Import a wavetable"),
                           area, juce::Justification::centredTop, 1, 0.8f);
     }
 
@@ -220,12 +228,14 @@ public:
         if (! e.mouseWasClicked() || isFull())
             return;
 
-        if (forSamples && grid.onLoadSample)    grid.onLoadSample (grid.osc);
-        if (! forSamples && grid.onDraw)        grid.onDraw (grid.osc);
+        if (kind == sample && grid.onLoadSample)    grid.onLoadSample (grid.osc);
+        if (kind == import && grid.onImport)        grid.onImport (grid.osc);
+        if (kind == draw && grid.onDraw)            grid.onDraw (grid.osc);
     }
 
 private:
     ShapeGrid& grid;
+    const Kind kind;
     const bool forSamples;
 };
 
@@ -247,10 +257,12 @@ ShapeGrid::ShapeGrid (WavefrontsProcessor& p, int oscIndex)
     for (int i = 0; i < Wavetables::numTables(); ++i)
         addChildComponent (tiles.add (new Tile (*this, i)));
 
-    drawTile = std::make_unique<DrawTile> (*this, false);
+    drawTile = std::make_unique<DrawTile> (*this, DrawTile::draw);
     addChildComponent (*drawTile);
-    sampleTile = std::make_unique<DrawTile> (*this, true);
+    sampleTile = std::make_unique<DrawTile> (*this, DrawTile::sample);
     addChildComponent (*sampleTile);
+    importTile = std::make_unique<DrawTile> (*this, DrawTile::import);
+    addChildComponent (*importTile);
     shownCustomVersion = Wavetables::customVersion();
 
     attachment.sendInitialUpdate();
@@ -302,6 +314,7 @@ void ShapeGrid::showCategory (int category)
 
     drawTile->setVisible (Wavetables::categories()[category] == "Custom");
     sampleTile->setVisible (Wavetables::categories()[category] == "Sample");
+    importTile->setVisible (Wavetables::categories()[category] == "Sample");
 
     resized();
     repaint();
@@ -352,11 +365,14 @@ void ShapeGrid::resized()
         tabs[i]->setBounds (left, tabRow.getY(), right - left, tabRow.getHeight());
     }
 
-    // The tiles keep one size whatever the category, sized for the biggest one.
+    // The tiles keep one size whatever the category, sized for the biggest one, counting the tiles that add one.
     constexpr int columns = 5;
     int mostTables = 1;
     for (int c = 0; c < tabs.size(); ++c)
-        mostTables = juce::jmax (mostTables, Wavetables::tablesIn (c).size());
+    {
+        const auto& name = Wavetables::categories()[c];
+        mostTables = juce::jmax (mostTables, Wavetables::tablesIn (c).size() + (name == "Sample" ? 2 : name == "Custom" ? 1 : 0));
+    }
 
     const auto rows = (mostTables + columns - 1) / columns;
     const auto tileWidth = area.getWidth() / columns;
@@ -372,9 +388,12 @@ void ShapeGrid::resized()
         ++place;
     }
 
-    for (auto* tile : { drawTile.get(), sampleTile.get() })
+    for (auto* tile : { drawTile.get(), sampleTile.get(), importTile.get() })
         if (tile->isVisible())
+        {
             tile->setBounds (area.getX() + (place % columns) * tileWidth, area.getY() + (place / columns) * tileHeight, tileWidth, tileHeight);
+            ++place;
+        }
 }
 
 GranularitySlider::GranularitySlider (WavefrontsProcessor& p, int oscIndex)
@@ -936,6 +955,10 @@ OscillatorsPage::OscillatorsPage (WavefrontsProcessor& p)
             loader.start (osc);
         };
 
+    // A table read from another synth's wavetable file goes straight into a sample slot, chosen for the oscillator.
+    for (auto* grid : grids)
+        grid->onImport = [this] (int osc) { importWavetable (osc); };
+
     loader.onFinish = [this] (const Wavetables::Sampled& sampled)
     {
         if (! sampled.cycles.empty())
@@ -1029,6 +1052,38 @@ void OscillatorsPage::randomize()
     auto& random = juce::Random::getSystemRandom();
     for (int osc = 0; osc < numOscillators; ++osc)
         processor.setParameterValue (ParamIDs::shape (osc), (float) available[random.nextInt (available.size())]);
+}
+
+void OscillatorsPage::importWavetable (int osc)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import a wavetable", importFolder, WavetableFile::filePatterns);
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe = juce::Component::SafePointer (this), osc] (const juce::FileChooser& chosen)
+    {
+        const auto file = chosen.getResult();
+        if (safe == nullptr || file == juce::File())
+            return;
+
+        safe->importFolder = file.getParentDirectory();
+        const auto read = WavetableFile::read (file);
+
+        if (read.table.cycles.empty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + file.getFileName(), read.error);
+            return;
+        }
+
+        const auto index = Wavetables::addSampled (read.table);
+        if (index < 0)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + file.getFileName(),
+                                                    "All 16 sample slots are taken: delete one to make room.");
+            return;
+        }
+
+        safe->grids[osc]->select (index);
+    });
 }
 
 void OscillatorsPage::timerCallback()

@@ -10,7 +10,7 @@
 
 /** One oscillator's choice of table: a tab for each category, and a tile for every table in the category shown, each
     with a small picture of the table. Every tile shows Copy while the pointer's over it, and a drawn table's tile, or
-    one made from a sample, Edit and Delete too. While something moves the oscillator's position through its table (chosen by
+    one made from a sample, Edit and Delete too (Delete alone on one read from another synth's wavetable file). While something moves the oscillator's position through its table (chosen by
     right-clicking its Position dial), the chosen tile names it. */
 class ShapeGrid final : public juce::Component, private juce::Timer
 {
@@ -23,6 +23,10 @@ public:
 
     /** Called when the Sample category's Load tile is clicked, to make a table from a sample for this oscillator. */
     std::function<void (int osc)> onLoadSample;
+
+    /** Called when the Sample category's Import tile is clicked, to read a table from another synth's wavetable file
+        for this oscillator. */
+    std::function<void (int osc)> onImport;
 
     /** Called when a drawn table's (or one made from a sample's) Edit is clicked. */
     std::function<void (int osc, int table)> onEdit;
@@ -58,7 +62,8 @@ private:
     juce::OwnedArray<Tile> tiles;               // one for every table, shown when its category is
     juce::OwnedArray<CategoryTab> tabs;
     std::unique_ptr<DrawTile> drawTile;         // last in the Custom category
-    std::unique_ptr<DrawTile> sampleTile;       // last in the Sample category
+    std::unique_ptr<DrawTile> sampleTile;       // last in the Sample category but one
+    std::unique_ptr<DrawTile> importTile;       // last in the Sample category
     int shownCustomVersion = 0;
     juce::ParameterAttachment attachment;
     int selected = 0;
@@ -194,6 +199,9 @@ private:
     void timerCallback() override;
     void randomize();
 
+    /** Asks for another synth's wavetable file, and reads it into a sample slot for an oscillator (see WavetableFile). */
+    void importWavetable (int osc);
+
     WavefrontsProcessor& processor;
     juce::OwnedArray<ShapeGrid> grids;
     juce::OwnedArray<Switch> ons;
@@ -203,6 +211,8 @@ private:
     juce::OwnedArray<ReplayButton> replays;
     Dial volume;
     juce::TextButton randomizeButton { "Randomize" };
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::File importFolder { juce::File::getSpecialLocation (juce::File::userHomeDirectory) };
     TableDrawer drawer;
     SampleLoader loader;
     int dividerX = 0, dividerY = 0, gridBottom = 0;
