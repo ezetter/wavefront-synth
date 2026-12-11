@@ -858,6 +858,7 @@ juce::ValueTree Engine::toValueTree() const
 
     // Sources are saved by number, so how many LFOs and envelopes there were goes with them (see fromValueTree).
     tree.setProperty ("lfos", numLfos, nullptr);
+    tree.setProperty ("pointerStartsOff", true, nullptr);
     tree.setProperty ("envelopes", numEnvelopes, nullptr);
 
     // One for each source moving each control, as a sound saved when a control had only one moving it has.
@@ -919,8 +920,15 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
         for (int slot = 0; slot < numSlots; ++slot)
             clearAssignment (t, slot);
 
+    // The pointer as it started when the sound was saved: off now, but on in a sound saved before it started off.
+    const auto pointerStartsOff = (bool) tree.getProperty ("pointerStartsOff", false);
+    const auto pointerStart = [pointerStartsOff] (int osc)
+    {
+        return pointerStartsOff ? PointerAssignment::startingFor (osc) : PointerAssignment::startedOnFor (osc);
+    };
+
     for (int osc = 0; osc < numOscillators; ++osc)
-        setPointerAssignment (osc, PointerAssignment::startingFor (osc));
+        setPointerAssignment (osc, pointerStart (osc));
 
     for (const auto& child : tree)
     {
@@ -931,7 +939,7 @@ void Engine::fromValueTree (const juce::ValueTree& tree)
             if (target.has_value() && isPosition (*target))
             {
                 const auto osc = oscillatorOf (*target);
-                auto pointer = PointerAssignment::startingFor (osc);
+                auto pointer = pointerStart (osc);
                 pointer.on = child.getProperty ("on", pointer.on);
                 pointer.range = child.getProperty ("range", pointer.range);
                 pointer.inverted = child.getProperty ("inverted", pointer.inverted);

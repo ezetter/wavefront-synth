@@ -1025,17 +1025,24 @@ namespace
                                                           + juce::String (hard) + ", soft " + juce::String (soft));
         }
 
-        // The pointer: on for both positions at 50% as it starts, following the pointer across the pad as it always
-        // has; at 100% twice as fast, bouncing off the ends; inverted the other way; and kept alongside an LFO.
+        // The pointer: off for every position as it starts, at 50% once it's on, following the pointer across the pad
+        // as it always has; at 100% twice as fast, bouncing off the ends; inverted the other way; and kept alongside an
+        // LFO.
         {
             WavefrontsProcessor processor;
             auto& engine = processor.modulation;
             check (engine.getPointerAssignment (0) == PointerAssignment {} && engine.getPointerAssignment (1) == PointerAssignment {}
-                       && engine.getPointerAssignment (0).on, "the pointer didn't start on both positions at 50%");
-            check (engine.getPointerAssignment (2) == PointerAssignment { true, 0.5f, true } && engine.getPointerAssignment (3) == PointerAssignment { true, 0.5f, true },
-                   "the pointer didn't start inverted for oscillators 3 and 4");
+                       && ! engine.getPointerAssignment (0).on, "the pointer didn't start off for both positions, at 50%");
+            check (engine.getPointerAssignment (2) == PointerAssignment { false, 0.5f, true } && engine.getPointerAssignment (3) == PointerAssignment { false, 0.5f, true },
+                   "the pointer didn't start off, and inverted, for oscillators 3 and 4");
+            check (engine.getTargetsOf (pointerSource).isEmpty(), "the Pointer card's list wasn't empty as it starts");
+
+            for (int osc = 0; osc < numOscillators; ++osc)
+                engine.setPointerAssignment (osc, PointerAssignment::startedOnFor (osc));
             check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position2, position3, position4 },
-                   "the Pointer card's list wasn't every position");
+                   "the Pointer card's list wasn't every position with the pointer on for all of them");
+            for (int osc = 0; osc < numOscillators; ++osc)
+                engine.setPointerAssignment (osc, PointerAssignment::startingFor (osc));
 
             for (const auto along : { 0.0f, 0.2f, 0.5f, 0.83f, 1.0f })
                 check (std::abs (PointerAssignment {}.positionAt (along) - along) < 1.0e-6f, "at 50% the pointer didn't follow the pad at " + juce::String (along));
@@ -1052,21 +1059,74 @@ namespace
 
             // A sound that's never changed it saves nothing for it, and one that has keeps it.
             check (! engine.toValueTree().getChildWithName ("Pointer").isValid(), "the pointer as it starts was saved");
-            engine.setPointerAssignment (1, { false, 0.5f, false });
+            engine.setPointerAssignment (1, { false, 0.4f, false });
             engine.setPointerAssignment (0, { true, 0.8f, true });
-            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position3, position4 }, "turning the pointer off left Osc 2 in the Pointer card's list");
+            engine.setPointerAssignment (2, PointerAssignment::startedOnFor (2));
+            check (engine.getTargetsOf (pointerSource) == juce::Array<int> { position1, position3 }, "the Pointer card's list wasn't the positions it's on for");
 
             juce::MemoryBlock state;
             processor.getStateInformation (state);
             WavefrontsProcessor loaded;
             loaded.setStateInformation (state.getData(), (int) state.getSize());
             check (loaded.modulation.getPointerAssignment (0) == PointerAssignment { true, 0.8f, true }
-                       && ! loaded.modulation.getPointerAssignment (1).on, "the pointer's settings weren't loaded with the sound");
+                       && ! loaded.modulation.getPointerAssignment (1).on && loaded.modulation.getPointerAssignment (2).on
+                       && ! loaded.modulation.getPointerAssignment (3).on, "the pointer's settings weren't loaded with the sound");
             check (loaded.modulation.getAssignment (position1, motionSlot).source == 0, "the LFO beside the pointer wasn't loaded");
 
-            // Loading a sound saved before the pointer could be changed puts it back as it starts.
+            // A sound saved before the pointer started off kept nothing for a pointer left as it started, on: it reads
+            // back on, as it was saved. One saved since reads back off.
             loaded.modulation.fromValueTree (juce::ValueTree (Engine::treeType));
-            check (loaded.modulation.getPointerAssignment (0) == PointerAssignment {}, "an older sound didn't put the pointer back as it starts");
+            check (loaded.modulation.getPointerAssignment (0) == PointerAssignment::startedOnFor (0)
+                       && loaded.modulation.getPointerAssignment (3) == PointerAssignment::startedOnFor (3),
+                   "an older sound didn't put the pointer back on, as it started then");
+
+            juce::ValueTree older (Engine::treeType);
+            juce::ValueTree offThen ("Pointer");
+            offThen.setProperty ("target", getParameterID (position2), nullptr);
+            offThen.setProperty ("on", false, nullptr);
+            older.appendChild (offThen, nullptr);
+            loaded.modulation.fromValueTree (older);
+            check (loaded.modulation.getPointerAssignment (0).on && ! loaded.modulation.getPointerAssignment (1).on,
+                   "an older sound with the pointer off for Osc 2 didn't read back that way");
+
+            loaded.modulation.fromValueTree (WavefrontsProcessor().modulation.toValueTree());
+            check (! loaded.modulation.getPointerAssignment (0).on, "a sound saved now with the pointer as it starts didn't read back off");
+        }
+
+        // Init and every factory preset have the pointer off; a preset saved with it on has it on when it's chosen.
+        {
+            WavefrontsProcessor processor;
+            const auto anyOn = [&]
+            {
+                for (int osc = 0; osc < numOscillators; ++osc)
+                    if (processor.modulation.getPointerAssignment (osc).on)
+                        return true;
+                return false;
+            };
+
+            for (int osc = 0; osc < numOscillators; ++osc)
+                processor.modulation.setPointerAssignment (osc, PointerAssignment::startedOnFor (osc));
+            processor.loadInitPreset();
+            check (! anyOn(), "Init has the pointer on");
+
+            juce::StringArray onIn;
+            for (const auto& recipe : FactoryPresets::all())
+            {
+                processor.modulation.setPointerAssignment (0, PointerAssignment::startedOnFor (0));
+                processor.loadFactoryPreset (recipe.name);
+                if (anyOn())
+                    onIn.add (recipe.name);
+            }
+            check (onIn.isEmpty(), "factory presets with the pointer on: " + onIn.joinIntoString (", "));
+
+            const juce::TemporaryFile presetFile (WavefrontsProcessor::presetExtension);
+            processor.loadFactoryPreset (FactoryPresets::all().front().name);
+            processor.modulation.setPointerAssignment (1, PointerAssignment::startedOnFor (1));
+            check (processor.savePreset (presetFile.getFile()), "a preset with the pointer on couldn't be saved");
+            processor.loadInitPreset();
+            check (processor.loadPreset (presetFile.getFile()) && processor.modulation.getPointerAssignment (1).on
+                       && ! processor.modulation.getPointerAssignment (0).on,
+                   "a preset saved with the pointer on for Osc 2 didn't have it on, and only there, when chosen");
         }
 
         std::cout << "Modulation: checked\n";

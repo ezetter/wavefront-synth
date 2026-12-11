@@ -141,7 +141,7 @@ namespace Modulation
         Inverted, it runs the other way. Off, the pointer leaves the position alone. */
     struct PointerAssignment
     {
-        bool on = true;
+        bool on = false;
         float range = 0.5f;
         bool inverted = false;
 
@@ -151,9 +151,14 @@ namespace Modulation
         }
         bool operator!= (const PointerAssignment& other) const noexcept   { return ! (*this == other); }
 
-        /** How it starts for an oscillator: on at 50%, running the other way for oscillators 3 and 4, so each starts
-            on the opposite side of its table from 1 or 2, and keeps opposite it as the pointer moves. */
-        static PointerAssignment startingFor (int osc) noexcept     { return { true, 0.5f, osc >= 2 }; }
+        /** How it starts for an oscillator: off, so the pointer moves nothing until it's switched on in a position's
+            editor; then at 50%, running the other way for oscillators 3 and 4, so each starts on the opposite side of
+            its table from 1 or 2, and keeps opposite it as the pointer moves. */
+        static PointerAssignment startingFor (int osc) noexcept     { return { false, 0.5f, osc >= 2 }; }
+
+        /** How it started before it started off: on. A sound saved then, which only kept the pointer where it had
+            been changed from this, reads back as it was saved. */
+        static PointerAssignment startedOnFor (int osc) noexcept    { return { true, 0.5f, osc >= 2 }; }
 
         /** Where the pointer, along the pad from 0 to 1 (up for oscillators 1 and 3, across for 2 and 4), sets the
             position. */

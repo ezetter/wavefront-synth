@@ -398,6 +398,8 @@ void WaveViewport::drawLabels (juce::Graphics& g, const std::array<float, numOsc
         hint = "Move up and down the pad" + dash + upAndDown.joinIntoString (", ");
     else if (! leftAndRight.isEmpty())
         hint = "Move across the pad" + dash + leftAndRight.joinIntoString (", ");
+    else
+        hint = "Right-click an oscillator's Position dial and switch on Pointer to move it from the pad";
 
     g.setColour (Look::dimText);
     g.setFont (Look::font (12.5f));
