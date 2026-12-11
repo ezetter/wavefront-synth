@@ -222,6 +222,8 @@ Engine::Engine (juce::AudioProcessorValueTreeState& parameters)
         envelope.decay = parameters.getRawParameterValue (envelopeDecayID (i));
         envelope.sustain = parameters.getRawParameterValue (envelopeSustainID (i));
         envelope.release = parameters.getRawParameterValue (envelopeReleaseID (i));
+        envelope.attackCurve = parameters.getRawParameterValue (envelopeAttackCurveID (i));
+        envelope.decayCurve = parameters.getRawParameterValue (envelopeDecayCurveID (i));
     }
 
     for (int osc = 0; osc < numOscillators; ++osc)
@@ -235,6 +237,19 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
     const auto timeAttributes = AudioParameterFloatAttributes()
                                     .withStringFromValueFunction ([] (float seconds, int) { return formatTime (seconds); })
                                     .withValueFromStringFunction (parseTime);
+
+    // A curve as how far it bends, and which way: "Convex 40%", "Linear" or "Concave 40%".
+    const auto curveText = [] (float curve, int)
+    {
+        const auto percent = roundToInt (std::abs (curve) * 100.0f);
+        return percent == 0 ? String ("Linear") : (curve < 0.0f ? "Convex " : "Concave ") + String (percent) + "%";
+    };
+
+    const auto curveValue = [] (const String& text)
+    {
+        const auto amount = jlimit (0.0f, 1.0f, text.retainCharacters ("0123456789.").getFloatValue() / 100.0f);
+        return text.containsIgnoreCase ("convex") || text.trimStart().startsWithChar ('-') ? -amount : amount;
+    };
 
     for (int i = 0; i < numLfos; ++i)
     {
@@ -290,6 +305,13 @@ void Engine::addParameters (juce::AudioProcessorValueTreeState::ParameterLayout&
                                                                .withValueFromStringFunction ([] (const String& text) { return text.retainCharacters ("0123456789.").getFloatValue() / 100.0f; })));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { envelopeReleaseID (i), 1 }, name + " Release",
                                                            exponentialRange (0.005f, 10.0f), defaults.release, timeAttributes));
+
+        // How the attack and decay curve: convex to the left, straight in the middle, concave to the right.
+        for (const auto& [id, what, initial] : { std::tuple { envelopeAttackCurveID (i), " Attack Curve", Curves::defaultAttack },
+                                                 std::tuple { envelopeDecayCurveID (i), " Decay Curve", Curves::defaultDecay } })
+            layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name + what, NormalisableRange<float> (-1.0f, 1.0f), initial,
+                                                               AudioParameterFloatAttributes().withStringFromValueFunction (curveText)
+                                                                                              .withValueFromStringFunction (curveValue)));
     }
 }
 
@@ -524,8 +546,8 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
     {
         const auto& envelope = envelopes[(size_t) e];
         auto& steps = envelopeSteps[(size_t) e];
-        steps.attackStep = 1.0f - std::exp (-dt * 1.466f / envelope.attack->load());
-        steps.decayFactor = std::exp (-dt * 5.0f / envelope.decay->load());
+        steps.attack = Curves::Step::of (Curves::attackBendOf (envelope.attackCurve->load()), envelope.attack->load() / dt);
+        steps.decay = Curves::Step::of (Curves::decayBendOf (envelope.decayCurve->load()), envelope.decay->load() / dt);
         steps.releaseFactor = std::exp (-dt * 5.0f / envelope.release->load());
         steps.sustain = envelope.sustain->load();
     }

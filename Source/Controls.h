@@ -35,6 +35,10 @@ public:
 
     void setColour (juce::Colour);
 
+    /** Lights the track from its middle out to the value, for a control whose middle is where it does nothing, such
+        as an envelope's curve (straight in the middle), rather than from its start. */
+    void setLitFromMiddle (bool);
+
     /** Lets an LFO or envelope move the dial's control, which is one of Modulation's targets. */
     void setModulation (WavefrontsProcessor&, int target);
 

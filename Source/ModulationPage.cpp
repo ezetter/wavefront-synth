@@ -48,13 +48,15 @@ namespace
         dial, so a long stage looks long without a 10-second attack squeezing everything else away. */
     struct EnvelopeShape
     {
-        float attack, decay, sustainWidth = 0.55f, release, sustain;
+        float attack, decay, sustainWidth = 0.55f, release, sustain, attackBend, decayBend;
 
         EnvelopeShape (WavefrontsProcessor& p, int envelope)
             : attack (0.12f + 0.88f * normalised (p, Engine::envelopeAttackID (envelope))),
               decay (0.12f + 0.88f * normalised (p, Engine::envelopeDecayID (envelope))),
               release (0.12f + 0.88f * normalised (p, Engine::envelopeReleaseID (envelope))),
-              sustain (raw (p, Engine::envelopeSustainID (envelope)))
+              sustain (raw (p, Engine::envelopeSustainID (envelope))),
+              attackBend (Curves::attackBendOf (raw (p, Engine::envelopeAttackCurveID (envelope)))),
+              decayBend (Curves::decayBendOf (raw (p, Engine::envelopeDecayCurveID (envelope))))
         {}
 
         float total() const     { return attack + decay + sustainWidth + release; }
@@ -63,10 +65,10 @@ namespace
         float levelAt (float x) const
         {
             if (x < attack)
-                return juce::jmin (1.0f, 1.3f * (1.0f - std::exp (-1.466f * x / attack)));
+                return Curves::at (x / attack, attackBend);
             x -= attack;
             if (x < decay)
-                return sustain + (1.0f - sustain) * std::exp (-5.0f * x / decay);
+                return sustain + (1.0f - sustain) * (1.0f - Curves::at (x / decay, decayBend));
             x -= decay;
             if (x < sustainWidth)
                 return sustain;
@@ -81,8 +83,7 @@ namespace
             {
                 case 1:
                 {
-                    const auto share = -std::log (juce::jmax (0.0001f, 1.0f - level / 1.3f)) / 1.466f;
-                    return attack * juce::jlimit (0.0f, 1.0f, share);
+                    return attack * juce::jlimit (0.0f, 1.0f, Curves::timeOf (juce::jlimit (0.0f, 1.0f, level), attackBend));
                 }
                 case 2:
                 {
@@ -90,7 +91,7 @@ namespace
                     const auto above = (level - sustain) / juce::jmax (0.0001f, 1.0f - sustain);
                     if (above < 0.01f)
                         return attack + decay + sustainWidth * 0.5f;
-                    return attack + decay * juce::jlimit (0.0f, 1.0f, -std::log (above) / 5.0f);
+                    return attack + decay * juce::jlimit (0.0f, 1.0f, Curves::timeOf (juce::jlimit (0.0f, 1.0f, 1.0f - above), decayBend));
                 }
                 case 3:
                 {
@@ -744,6 +745,10 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         controls.dials[1] = std::make_unique<Dial> (processor.parameters, Engine::envelopeDecayID (e), "Decay", colour);
         controls.dials[2] = std::make_unique<Dial> (processor.parameters, Engine::envelopeSustainID (e), "Sustain", colour);
         controls.dials[3] = std::make_unique<Dial> (processor.parameters, Engine::envelopeReleaseID (e), "Release", colour);
+        controls.dials[4] = std::make_unique<Dial> (processor.parameters, Engine::envelopeAttackCurveID (e), "Attack Curve", colour);
+        controls.dials[5] = std::make_unique<Dial> (processor.parameters, Engine::envelopeDecayCurveID (e), "Decay Curve", colour);
+        controls.dials[4]->setLitFromMiddle (true);
+        controls.dials[5]->setLitFromMiddle (true);
 
         for (auto& dial : controls.dials)
             addChildComponent (*dial);
@@ -946,11 +951,12 @@ void ModulationPage::resized()
 
     if (isEnvelope (selected))
     {
+        // Each curve beside its stage's time: Attack and its curve, Decay and its curve, then Sustain and Release.
         auto& controls = envelopeControls[(size_t) (selected - numLfos)];
-        for (auto& dial : controls.dials)
+        for (const auto index : { 0, 4, 1, 5, 2, 3 })
         {
-            dial->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
-            controlsRow.removeFromLeft (12);
+            controls.dials[(size_t) index]->setBounds (controlsRow.removeFromLeft (Dial::preferredWidth));
+            controlsRow.removeFromLeft (index == 4 || index == 5 ? 26 : 12);
         }
     }
     else

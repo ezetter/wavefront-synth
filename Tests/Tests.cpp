@@ -1227,6 +1227,106 @@ namespace
         check (moved >= 0.75f && moved < 0.77f, "an envelope's attack with its base at 75% starts from " + juce::String (moved));
     }
 
+    /** The attack's and decay's curves: straight in the middle of their dials, convex (bowed out, above the straight
+        line) to the left, concave (bowed in, below it) to the right. Each still takes its time, and at the dials'
+        defaults the envelope runs as it always has. */
+    void checkEnvelopeCurves()
+    {
+        using namespace Modulation;
+        constexpr float rate = 48000.0f, attackTime = 0.2f, decayTime = 0.4f, sustain = 0.25f;
+
+        // The level halfway through the attack and the decay, and how long the attack took, in seconds.
+        const auto run = [&] (float attackCurve, float decayCurve)
+        {
+            EnvelopeSteps steps;
+            steps.attack = Curves::Step::of (Curves::attackBendOf (attackCurve), attackTime * rate);
+            steps.decay = Curves::Step::of (Curves::decayBendOf (decayCurve), decayTime * rate);
+            steps.sustain = sustain;
+
+            EnvelopeState envelope;
+            envelope.start (true);
+            float halfAttack = 0.0f, halfDecay = 0.0f, attackTook = 0.0f;
+            std::vector<float> levels;
+
+            for (int i = 1; i <= (int) ((attackTime + decayTime) * rate) + 200; ++i)
+            {
+                const auto level = envelope.tick (steps);
+                levels.push_back (level);
+                if (i == (int) (attackTime * rate / 2.0f))
+                    halfAttack = level;
+                if (envelope.stage == 2 && attackTook <= 0.0f)
+                    attackTook = (float) i / rate;
+                if (attackTook > 0.0f && i == (int) (attackTook * rate + decayTime * rate / 2.0f))
+                    halfDecay = level;
+            }
+
+            return std::tuple { halfAttack, halfDecay, attackTook, levels.back() };
+        };
+
+        const auto halfway = sustain + 0.5f * (1.0f - sustain);
+
+        {
+            const auto [attack, decay, took, end] = run (0.0f, 0.0f);
+            check (std::abs (attack - 0.5f) < 0.01f && std::abs (decay - halfway) < 0.01f && std::abs (took - attackTime) < 0.001f
+                       && std::abs (end - sustain) < 0.001f,
+                   "straight curves are at " + juce::String (attack) + " halfway through the attack and " + juce::String (decay)
+                       + " halfway through the decay; the attack took " + juce::String (took) + " s and it settled at " + juce::String (end));
+        }
+
+        for (const auto curve : { -1.0f, -0.4f, 0.4f, 1.0f })
+        {
+            const auto [attack, decay, took, end] = run (curve, curve);
+            const auto convex = curve < 0.0f;
+            check ((convex ? attack > 0.55f : attack < 0.45f) && (convex ? decay > halfway + 0.03f : decay < halfway - 0.03f)
+                       && std::abs (took - attackTime) < 0.002f && std::abs (end - sustain) < 0.001f,
+                   "at a curve of " + juce::String (curve) + " the attack is at " + juce::String (attack) + " halfway, the decay at "
+                       + juce::String (decay) + "; the attack took " + juce::String (took) + " s and it settled at " + juce::String (end));
+        }
+
+        // At the defaults, as it always ran: the attack aiming at 1.3, the decay falling away five time constants.
+        {
+            EnvelopeSteps steps;
+            steps.attack = Curves::Step::of (Curves::attackBendOf (Curves::defaultAttack), attackTime * rate);
+            steps.decay = Curves::Step::of (Curves::decayBendOf (Curves::defaultDecay), decayTime * rate);
+            steps.sustain = sustain;
+            EnvelopeState envelope;
+            envelope.start (true);
+
+            const auto attackStep = 1.0f - std::exp (-1.466f / (attackTime * rate));
+            const auto decayFactor = std::exp (-5.0f / (decayTime * rate));
+            float before = 0.0f, worst = 0.0f;
+            int stage = 1;
+
+            for (int i = 0; i < (int) ((attackTime + decayTime) * rate); ++i)
+            {
+                if (stage == 1)
+                {
+                    before += (1.3f - before) * attackStep;
+                    if (before >= 1.0f)
+                    {
+                        before = 1.0f;
+                        stage = 2;
+                    }
+                }
+                else
+                {
+                    before = sustain + (before - sustain) * decayFactor;
+                }
+
+                worst = juce::jmax (worst, std::abs (envelope.tick (steps) - before));
+            }
+
+            check (worst < 0.01f, "at the curves' defaults, an envelope's " + juce::String (worst) + " off how it always ran");
+        }
+
+        WavefrontsProcessor processor;
+        const auto text = [&] (const juce::String& id, float value) { return processor.parameters.getParameter (id)->getText (value * 0.5f + 0.5f, 20); };
+        check (text (Engine::envelopeAttackCurveID (0), 0.0f) == "Linear" && text (Engine::envelopeAttackCurveID (0), -0.4f) == "Convex 40%"
+                   && text (Engine::envelopeDecayCurveID (7), 1.0f) == "Concave 100%",
+               "the curves read " + text (Engine::envelopeAttackCurveID (0), 0.0f) + ", " + text (Engine::envelopeAttackCurveID (0), -0.4f)
+                   + " and " + text (Engine::envelopeDecayCurveID (7), 1.0f));
+    }
+
     /** Some hosts send empty blocks between real ones, to pass on parameter changes. An envelope or LFO moving a
         position still shows where it's moved it, rather than where the position's set, whatever the last block was. */
     void checkEmptyBlocks()
@@ -2754,6 +2854,7 @@ int main()
     checkEmptyBlocks();
     checkEnvelopeRestarts();
     checkEnvelopeBase();
+    checkEnvelopeCurves();
     checkLfoAmplitude();
     checkLfoPhase();
     checkTempoSync();

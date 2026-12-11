@@ -121,22 +121,28 @@ public:
         g.setColour (::Look::outline.brighter (0.1f));
         g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        if (position > 0.001f)
+        // Lit from its start, or for a dial lit from its middle, from there either way.
+        const auto fromMiddle = (bool) slider.getProperties().getWithDefault ("litFromMiddle", false);
+        const auto lowest = fromMiddle ? juce::jmin (0.5f, position) : 0.0f;
+        const auto highest = fromMiddle ? juce::jmax (0.5f, position) : position;
+
+        if (highest - lowest > 0.001f)
         {
             // In short pieces, each its own colour along the whole track's sweep, so the colours stay where they are
             // on the track as the value moves.
-            const auto pieces = juce::jmax (2, juce::roundToInt (position * 64.0f));
+            const auto pieces = juce::jmax (2, juce::roundToInt ((highest - lowest) * 64.0f));
             const auto colourAt = [&] (float share) { return ::Look::shadeAround (fill, share); };
 
             for (const auto [thickness, alpha] : { std::pair { 8.0f, 0.22f }, std::pair { 3.0f, 1.0f } })
             {
                 for (int i = 0; i < pieces; ++i)
                 {
-                    const auto from = position * (float) i / (float) pieces, to = position * (float) (i + 1) / (float) pieces;
+                    const auto from = lowest + (highest - lowest) * (float) i / (float) pieces;
+                    const auto to = lowest + (highest - lowest) * (float) (i + 1) / (float) pieces;
                     juce::Path piece;
                     piece.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f,
                                          startAngle + from * (endAngle - startAngle),
-                                         startAngle + juce::jmin (position, to + 0.004f) * (endAngle - startAngle), true);
+                                         startAngle + juce::jmin (highest, to + 0.004f) * (endAngle - startAngle), true);
                     const auto end = i == 0 || i == pieces - 1;
                     g.setColour (colourAt ((from + to) * 0.5f).withAlpha (alpha));
                     g.strokePath (piece, juce::PathStrokeType (thickness, juce::PathStrokeType::curved,
@@ -263,6 +269,12 @@ void Dial::setColour (juce::Colour c)
     colour = c;
     knob.setColour (juce::Slider::rotarySliderFillColourId, colour);
     repaint();
+}
+
+void Dial::setLitFromMiddle (bool fromMiddle)
+{
+    knob.getProperties().set ("litFromMiddle", fromMiddle);
+    knob.repaint();
 }
 
 void Dial::paint (juce::Graphics& g)
