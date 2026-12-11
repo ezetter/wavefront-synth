@@ -11,7 +11,8 @@ namespace
     constexpr int noneID = 1;
     constexpr int idOf (int source)     { return source + 2; }
 
-    /** The rows each section takes: a heading with what moves it, then its range and polarity; an LFO's phase too. */
+    /** The rows each section takes: a heading with what moves it, then its range and polarity; an LFO's phase, or an
+        envelope's base, too. */
     constexpr int rowsOf (int kind)     { return kind == 0 ? 3 : 2; }
 }
 
@@ -40,6 +41,33 @@ ModulationEditor::ModulationEditor (WavefrontsProcessor& p, int t) : processor (
     phase.setDoubleClickReturnValue (true, 0.0);
     phase.onValueChange = [this] { apply (motionKind); };
     addAndMakeVisible (phase);
+
+    // An envelope's base: where its attack starts, from the start of the control's travel (0) to its end (100), the
+    // end of the table for a position. It's the control's own setting, moved here as by its dial.
+    base.setSliderStyle (juce::Slider::LinearHorizontal);
+    base.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 22);
+    base.setRange (0.0, 100.0, 1.0);
+    base.setTextValueSuffix ("%");
+    base.setDoubleClickReturnValue (true, 0.0);
+    base.onDragStart = [this] { processor.getTargetParameter (target).beginChangeGesture(); };
+    base.onDragEnd = [this] { processor.getTargetParameter (target).endChangeGesture(); };
+    base.onValueChange = [this]
+    {
+        auto& parameter = processor.getTargetParameter (target);
+        const auto value = (float) base.getValue() / 100.0f;
+
+        if (! juce::approximatelyEqual (parameter.getValue(), value))
+        {
+            // Typed in, or set by a double-click: a gesture of its own.
+            const auto dragging = base.isMouseButtonDown();
+            if (! dragging)
+                parameter.beginChangeGesture();
+            parameter.setValueNotifyingHost (value);
+            if (! dragging)
+                parameter.endChangeGesture();
+        }
+    };
+    addChildComponent (base);
 
     // Which MIDI controller, by number (IDs are the number plus 1), or learned from the next one moved.
     for (int cc = 0; cc < 128; ++cc)
@@ -113,9 +141,22 @@ ModulationEditor::~ModulationEditor()
 
 void ModulationEditor::timerCallback()
 {
-    // A controller learned shows as it's learned.
+    // A controller learned shows as it's learned, and the base follows the control's dial as it's turned.
     if (const auto version = processor.modulation.getVersion(); version != shownVersion)
         showAssignments();
+    else if (! base.isMouseButtonDown())
+        showBase();
+}
+
+bool ModulationEditor::isEnvelopeChosen() const
+{
+    const auto motion = processor.modulation.getAssignment (target, motionSlot);
+    return motion.isActive() && isEnvelope (motion.source);
+}
+
+void ModulationEditor::showBase()
+{
+    base.setValue (processor.getTargetParameter (target).getValue() * 100.0, juce::dontSendNotification);
 }
 
 void ModulationEditor::show (WavefrontsProcessor& p, int target, juce::Component& pointAt, std::optional<juce::Rectangle<int>> areaOfIt)
@@ -173,6 +214,12 @@ void ModulationEditor::showAssignments()
     source.setSelectedId (motion.isActive() ? idOf (motion.source) : noneID, juce::dontSendNotification);
     phase.setValue (motion.phase * 360.0, juce::dontSendNotification);
     phase.setEnabled (motion.isActive() && motion.source < numLfos);
+
+    // An envelope has no phase, but a base in its place.
+    const auto envelope = isEnvelopeChosen();
+    phase.setVisible (! envelope);
+    base.setVisible (envelope);
+    showBase();
 
     // An LFO can't move its own rate, nor that of one moving its rate, however many LFOs round.
     for (int s = 0; s < numLfos; ++s)
@@ -298,7 +345,7 @@ void ModulationEditor::paint (juce::Graphics& g)
         g.drawText ("Range", section.rangeCaption, juce::Justification::centredLeft);
     }
 
-    g.drawText ("Phase", phaseCaption, juce::Justification::centredLeft);
+    g.drawText (isEnvelopeChosen() ? "Base" : "Phase", phaseCaption, juce::Justification::centredLeft);
 
     g.setColour (Look::text.withAlpha (0.75f));
     g.setFont (::Look::font (12.0f));
@@ -364,6 +411,7 @@ void ModulationEditor::resized()
             auto phaseRow = nextRow();
             phaseCaption = phaseRow.removeFromLeft (captionWidth).withTrimmedLeft (12);
             phase.setBounds (phaseRow.withTrimmedRight (polarityWidth + 8));
+            base.setBounds (phase.getBounds());
         }
 
         area.removeFromTop (4);

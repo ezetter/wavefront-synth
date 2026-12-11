@@ -5,6 +5,7 @@
 #include "../Source/FactoryPresets.h"
 #include "../Source/Favorites.h"
 #include "../Source/FiltersPage.h"
+#include "../Source/ModulationEditor.h"
 #include "../Source/PresetBar.h"
 #include "../Source/Replaying.h"
 #include "../Source/Resynthesis.h"
@@ -1175,6 +1176,55 @@ namespace
             check (before > 0.5f && after < 0.05f, juce::String ("a note ") + name + " doesn't start its envelope again: the position went from "
                                                      + juce::String (before) + " to " + juce::String (after));
         }
+    }
+
+    /** An envelope on a position has a Base in its editor where an LFO has a Phase: where its attack starts, which is
+        the position's own setting, so setting either sets the other. And the attack starts from there. */
+    void checkEnvelopeBase()
+    {
+        using namespace Modulation;
+
+        WavefrontsProcessor processor;
+        processor.prepareToPlay (48000.0, 512);
+        processor.setParameterValue (ParamIDs::position (0), 0.3f);
+
+        const auto shownSlider = [] (ModulationEditor& editor, double end, double doubleClick) -> juce::Slider*
+        {
+            for (auto* child : editor.getChildren())
+                if (auto* slider = dynamic_cast<juce::Slider*> (child); slider != nullptr && slider->isVisible()
+                        && juce::exactlyEqual (slider->getRange().getEnd(), end) && juce::exactlyEqual (slider->getDoubleClickReturnValue(), doubleClick))
+                    return slider;
+            return nullptr;
+        };
+
+        processor.modulation.setAssignment (position1, { 0, 0.5f, 0.0f, false });
+        {
+            ModulationEditor withLfo (processor, position1);
+            check (shownSlider (withLfo, 359.0, 0.0) != nullptr && shownSlider (withLfo, 100.0, 0.0) == nullptr,
+                   "an LFO's editor doesn't show its phase in place of a base");
+        }
+
+        processor.modulation.setAssignment (position1, { envelopeSource (0), 0.5f, 0.0f, false });
+        ModulationEditor withEnvelope (processor, position1);
+        auto* base = shownSlider (withEnvelope, 100.0, 0.0);
+        check (base != nullptr && shownSlider (withEnvelope, 359.0, 0.0) == nullptr, "an envelope's editor doesn't show a base in place of its phase");
+
+        if (base == nullptr)
+            return;
+
+        check (juce::approximatelyEqual (base->getValue(), 30.0), "an envelope's base shows " + juce::String (base->getValue()) + ", not the position's 30%");
+        base->setValue (75.0, juce::sendNotificationSync);
+        const auto set = processor.getTargetParameter (position1).getValue();
+        check (std::abs (set - 0.75f) < 0.001f, "setting an envelope's base to 75% sets its position to " + juce::String (set));
+
+        // Its attack starts from there: just after a note starts, the position's barely moved from the base.
+        juce::AudioBuffer<float> small (2, 16);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+        processor.setParameterValue (Engine::envelopeAttackID (0), 0.5f);
+        processor.processBlock (small, midi);
+        const auto moved = processor.getMovedPosition (position1);
+        check (moved >= 0.75f && moved < 0.77f, "an envelope's attack with its base at 75% starts from " + juce::String (moved));
     }
 
     /** Some hosts send empty blocks between real ones, to pass on parameter changes. An envelope or LFO moving a
@@ -2703,6 +2753,7 @@ int main()
     checkLfoPositions();
     checkEmptyBlocks();
     checkEnvelopeRestarts();
+    checkEnvelopeBase();
     checkLfoAmplitude();
     checkLfoPhase();
     checkTempoSync();

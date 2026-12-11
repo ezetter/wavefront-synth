@@ -189,6 +189,9 @@ public:
         plus how far an LFO or envelope has moved it. */
     float getMovedPosition (int target) const;
 
+    /** The parameter a target sets: where it's set, which an LFO swings about and an envelope's attack starts from. */
+    juce::RangedAudioParameter& getTargetParameter (int target) const    { return *targetParameters[(size_t) target]; }
+
     /** Where an oscillator (numbered from 0) is playing in its table, from 0 to 1: its moved position, snapped to a
         frame when its granularity isn't smooth. For an oscillator following its table's sample, the moved position
         is a place through the sample, and this is where the sample was in the table then. */

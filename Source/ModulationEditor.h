@@ -7,8 +7,9 @@
 /** Sets what moves a control, as EZ Synth's does, opened in a bubble pointing at the control when it's right-clicked.
     A section for each kind of source, all of which can move it at once, their moves adding up:
 
-    - an LFO or envelope, one of the ten chosen from a menu, with its range, polarity and, for an LFO, how far its
-      wave's shifted for this control (its phase);
+    - an LFO or envelope, one of the sixteen chosen from a menu, with its range, polarity and, for an LFO, how far its
+      wave's shifted for this control (its phase), or for an envelope, where its attack starts (its base: the control's
+      own setting, such as an oscillator's Position dial, which moves with it);
     - velocity, on or off, with its range and polarity;
     - a MIDI controller, on or off, which one (chosen from a menu, or learned by pressing Learn and moving it), with its
       range and polarity;
@@ -42,6 +43,8 @@ private:
     };
 
     void showAssignments();
+    void showBase();
+    bool isEnvelopeChosen() const;
     void apply (int kind);
     void timerCallback() override;
     juce::String captionOf (int kind) const;
@@ -55,7 +58,7 @@ private:
 
     juce::ComboBox source, controller;
     juce::TextButton learn { "Learn" };
-    juce::Slider phase;
+    juce::Slider phase, base;
     int shownVersion = -1;
     juce::Rectangle<int> titleArea, phaseCaption, noteArea;
 };
