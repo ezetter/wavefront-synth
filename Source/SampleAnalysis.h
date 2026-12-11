@@ -43,7 +43,7 @@ namespace SampleAnalysis
         double pitch = 0.0;                     // the typical pitch found, in hertz, or 0 if none was steady
     };
 
-    /** Takes count cycles (1 to 128) evenly from start to end (in seconds): the first at the start, the last ending
+    /** Takes count cycles (1 to 256) evenly from start to end (in seconds): the first at the start, the last ending
         at the end. */
     Result analyse (const Audio&, double start, double end, int count);
 

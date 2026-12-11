@@ -116,9 +116,13 @@ void drawTable (juce::Graphics& g, const Wavetables::Frames& table, const Projec
     // From the back of the table to the front, so nearer frames are drawn over farther ones.
     for (int f = last; f >= 0; --f)
     {
-        // With a trail, only the frames the wavefront has passed show, in the colour it had then, fading away.
+        // With a trail, only the frames the wavefront has passed show, in the colour it had then, fading away: one
+        // for every 128th of the table, however many frames it has, so the ripples stay as far apart.
         if (trail != nullptr)
         {
+            if (f % juce::jmax (1, table.count / 128) != 0)
+                continue;
+
             const auto strength = trail->strength[(size_t) f];
 
             if (strength > 0.01f)

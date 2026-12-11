@@ -14,7 +14,7 @@
     is kept beside them. (The loudness is averaged over a cycle or two, so that it moves slowly: one that wavered as
     fast as the sound itself would put into the frames, all the way up, what the sound never had.)
 
-    Then the table's 128 frames are worked out all together, as the frames whose crossfades, played back in step
+    Then the table's 256 frames are worked out all together, as the frames whose crossfades, played back in step
     with the sample, come nearest to it (a least-squares fit: every point of every cycle counts, not just a cycle here
     and there, and a cycle or so either side of the stretch counts too, so the table's end frames join on to what
     was there). How much of the sample that keeps goes by how many cycles it has:

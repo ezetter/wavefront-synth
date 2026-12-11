@@ -17,7 +17,7 @@
 namespace Wavetables
 {
     constexpr int frameSize = 2048;                 // samples in one cycle, in the brightest band limit
-    constexpr int numFrames = 128;                  // frames from one end of a table to the other
+    constexpr int numFrames = 256;                  // frames from one end of a table to the other
     constexpr int numLevels = 11;                   // band limits: 1024, 512, ... 1 harmonics
     constexpr int maxHarmonics = frameSize / 2;
     constexpr int displayPoints = 256;              // points per frame for drawing
@@ -226,13 +226,13 @@ namespace Wavetables
 
     //==================================================================================================================
     /** Tables made from samples, kept in the Sample category, after the drawn ones: Sample 1 to Sample 16. Each is a
-        few single cycles (1 to 128) taken from a sample, spread evenly through the table from its first frame to its
+        few single cycles (1 to 256) taken from a sample, spread evenly through the table from its first frame to its
         last, and the frames between them crossfade from one to the next. A slot that hasn't been loaded is silent
         and isn't shown. Like the drawn tables, they're kept in a file for every sound and every instance of the
         synth, and a sound saved with one brings it along. */
     constexpr int numSampled = 16;
     constexpr int cycleSize = 1024;                 // points in one cycle taken from a sample: up to 511 harmonics
-    constexpr int mostCycles = 128;
+    constexpr int mostCycles = numFrames;
 
     /** One cycle taken from a sample, peaking at no more than 1. */
     using Cycle = std::array<float, cycleSize>;

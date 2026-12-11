@@ -827,7 +827,7 @@ namespace
 
     //==================================================================================================================
     // The tables made from samples, and the file they're kept in. Each cycle is kept as 16-bit numbers, which is
-    // plenty for a cycle peaking at 1, and keeps a table of 128 cycles to a quarter of a megabyte.
+    // plenty for a cycle peaking at 1, and keeps a table of 256 cycles to half a megabyte.
 
     juce::String cyclesToText (const std::vector<Cycle>& cycles)
     {

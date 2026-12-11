@@ -18,7 +18,7 @@
     unless another's typed (clear it, and it's found again). Under them it says what was found, how much of the
     stretch the table keeps, and how close the table, swept through in the sample's own time, comes to the sample.
 
-    Cycles takes single cycles evenly through the stretch, as many as Waveforms says, 1 to 128: a line marks each one
+    Cycles takes single cycles evenly through the stretch, as many as Waveforms says, 1 to 256: a line marks each one
     on the sample, and it says what pitch they were found at (or, for a sound with no steady pitch, that it's cut
     into slices). That makes a table to sweep through by hand, crossfading from each cycle to the next.
 

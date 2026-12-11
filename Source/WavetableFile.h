@@ -11,7 +11,7 @@
     long (in a chunk of their own); any other is taken to have 2048 samples to a cycle, the usual length, or failing
     that 1024, 4096, 512 or 256, whichever divides it evenly, and a file no longer than 4096 samples that none do is
     taken as one cycle. Each cycle is redrawn at the table's own cycle length, keeping every harmonic it can hold (up
-    to 511), and a file with more than 128 cycles keeps 128 spread evenly through it; the table then crossfades from
+    to 511), and a file with more than 256 cycles keeps 256 spread evenly through it; the table then crossfades from
     each to the next, as it does for cycles taken from a sample. The cycles keep their heights against each other. */
 namespace WavetableFile
 {

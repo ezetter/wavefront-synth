@@ -506,7 +506,9 @@ namespace
         // The steps spread evenly from the first frame to the last, and Smooth leaves the position alone.
         check (juce::exactlyEqual (Granularity::snap (0.0f, 8), 0.0f) && juce::exactlyEqual (Granularity::snap (1.0f, 8), 1.0f),
                "8 steps don't reach both ends of the table");
-        check (juce::exactlyEqual (Granularity::snap (0.3f, 8), 36.0f / 127.0f), "a position doesn't snap to its step's frame");
+        constexpr auto lastFrame = (float) (Wavetables::numFrames - 1);
+        check (juce::exactlyEqual (Granularity::snap (0.3f, 8), (float) juce::roundToInt (2.0f * lastFrame / 7.0f) / lastFrame),
+               "a position doesn't snap to its step's frame");
         check (juce::exactlyEqual (Granularity::snap (0.3f, Granularity::smooth), 0.3f), "Smooth moves the position");
 
         for (const auto steps : { 8, 13, 64, 128 })
@@ -1592,7 +1594,7 @@ namespace
     /** Making tables from samples: a pitched sound's cycles found and lined up, a sound with no pitch sliced, and
         the tables kept, saved with a sound, and brought back. */
     /** Another synth's wavetable file read into a sample slot: its frame length found, each frame's harmonics kept
-        in their own places, a long one cut down to 128 cycles, and the table saved with its frame length. */
+        in their own places, a long one cut down to 256 cycles, and the table saved with its frame length. */
     void checkImport()
     {
         // A wavetable file of frames of a frameSize each: frame f is harmonic (f % 8) + 1, at a height rising with f.
@@ -1637,13 +1639,19 @@ namespace
                    "imported frames didn't keep their heights against the tallest");
         }
 
-        // A long one keeps 128 frames, from its first to its last.
+        // One of 256 frames keeps every one; a longer one keeps 256, from its first to its last.
+        const juce::TemporaryFile fullFile (".wav");
+        write (fullFile.getFile(), 2048, 256);
+        const auto fullRead = WavetableFile::read (fullFile.getFile());
+        check (fullRead.table.cycles.size() == 256 && harmonic (fullRead.table.cycles[101], 101 % 8 + 1) > 0.3,
+               "a wavetable file of 256 frames didn't keep every one");
+
         const juce::TemporaryFile longFile (".wav");
-        write (longFile.getFile(), 2048, 256);
+        write (longFile.getFile(), 1024, 515);
         const auto longRead = WavetableFile::read (longFile.getFile());
-        check (longRead.table.cycles.size() == 128 && longRead.framesInFile == 256
-                   && harmonic (longRead.table.cycles.back(), 255 % 8 + 1) > 0.5,
-               "a wavetable file of 256 frames didn't keep 128, last to last");
+        check (longRead.table.cycles.size() == 256 && longRead.framesInFile == 515
+                   && harmonic (longRead.table.cycles.back(), 514 % 8 + 1) > 0.5,
+               "a wavetable file of 515 frames didn't keep 256, last to last");
 
         // Shorter frames, and the length a Serum or Surge file gives.
         const juce::TemporaryFile shortFile (".wav");
@@ -2035,10 +2043,10 @@ static void checkResynthesis()
     }
 
     //==================================================================================================================
-    // Six seconds of noise up to 16 kHz or so: too long for its waveforms to hold the top of it, which is kept as
+    // Twelve seconds of noise up to 16 kHz or so: too long for its waveforms to hold the top of it, which is kept as
     // noise, made afresh. Loudness tells whether it's all there.
     {
-        constexpr double washSeconds = 6.0;
+        constexpr double washSeconds = 12.0;
         auto wash = soundOf (washSeconds, [] (double) { return 0.0; });
         juce::Random random (5);
         std::array<double, 4> stages {};
@@ -2062,9 +2070,9 @@ static void checkResynthesis()
         {
             const auto washTable = Wavetables::makeTable (washed.table);
             const auto original = Resynthesis::stretchOf (wash, 0.0, washSeconds, stretchRate);
-            const auto all = energyOf (original, 0.5, 5.5);
-            const auto withNoise = energyOf (Replaying::render (*washTable, rate), 0.5, 5.5) / all;
-            const auto without = energyOf (Replaying::render (*washTable, rate, bare), 0.5, 5.5) / all;
+            const auto all = energyOf (original, 0.5, washSeconds - 0.5);
+            const auto withNoise = energyOf (Replaying::render (*washTable, rate), 0.5, washSeconds - 0.5) / all;
+            const auto without = energyOf (Replaying::render (*washTable, rate, bare), 0.5, washSeconds - 0.5) / all;
             check (withNoise > 0.8 && withNoise < 1.25 && without < 0.85 * withNoise && washed.closeness > 0.9,
                    "a long wash of noise comes back with " + juce::String (withNoise) + " of its loudness, " + juce::String (without)
                        + " without its noise, closeness " + juce::String (washed.closeness));
@@ -2242,7 +2250,7 @@ static void checkResynthesis()
     }
 
     //==================================================================================================================
-    // A higher note of 220 cycles: too many for a waveform each, so they're kept three to a waveform, and a note
+    // A higher note of 220 cycles: too many for a waveform each, so they're kept two to a waveform, and a note
     // playing the table as any other still plays in tune.
     {
         const auto high = soundOf (noteSeconds, [&] (double t)
@@ -2251,9 +2259,9 @@ static void checkResynthesis()
         });
 
         auto severalEach = Resynthesis::analyse (high, 0.0, noteSeconds);
-        check (severalEach.table.isResynthesised() && severalEach.whole && severalEach.table.replay->cycles == 3
+        check (severalEach.table.isResynthesised() && severalEach.whole && severalEach.table.replay->cycles == 2
                    && severalEach.table.replay->rootNote == 81 && std::abs (severalEach.pitch - 880.0) < 6.0,
-               "a note of 220 cycles isn't kept three to a waveform: its pitch " + juce::String (severalEach.pitch) + ", "
+               "a note of 220 cycles isn't kept two to a waveform: its pitch " + juce::String (severalEach.pitch) + ", "
                    + juce::String (severalEach.table.isResynthesised() ? severalEach.table.replay->cycles : 0) + " to a waveform");
 
         if (severalEach.table.isResynthesised())
@@ -2272,7 +2280,7 @@ static void checkResynthesis()
             }, 81, 1.0, 0.5);
 
             const auto pitch = pitchIn (out, 0.2, 0.5);
-            check (std::abs (pitch - 880.0) < 8.0, "a table with three cycles to a waveform, played as any other, plays at " + juce::String (pitch) + " Hz");
+            check (std::abs (pitch - 880.0) < 8.0, "a table with two cycles to a waveform, played as any other, plays at " + juce::String (pitch) + " Hz");
         }
     }
 
