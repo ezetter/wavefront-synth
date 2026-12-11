@@ -1119,6 +1119,41 @@ namespace
                                                + " to " + juce::String (unipolar.second));
     }
 
+    /** Some hosts send empty blocks between real ones, to pass on parameter changes. An envelope or LFO moving a
+        position still shows where it's moved it, rather than where the position's set, whatever the last block was. */
+    void checkEmptyBlocks()
+    {
+        using namespace Modulation;
+
+        const auto highest = [] (int source)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.setParameterValue (ParamIDs::position (0), 0.2f);
+            processor.modulation.setAssignment (position1, { source, 0.5f, 0.0f, false });
+
+            juce::AudioBuffer<float> buffer (2, 512), empty (2, 0);
+            auto most = 0.0f;
+
+            for (int b = 0; b < 100; ++b)
+            {
+                juce::MidiBuffer midi, none;
+                if (b == 0)
+                    midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+
+                processor.processBlock (buffer, midi);
+                processor.processBlock (empty, none);
+                most = juce::jmax (most, processor.getMovedPosition (position1));
+            }
+
+            return most;
+        };
+
+        const auto byEnvelope = highest (envelopeSource (0)), byLfo = highest (0);
+        check (byEnvelope > 0.5f && byLfo > 0.35f, "with empty blocks between, an envelope moved a position to "
+                                                     + juce::String (byEnvelope) + " and an LFO to " + juce::String (byLfo) + " as shown");
+    }
+
     /** An LFO's amplitude shrinks its wave, and its centre (or base, unipolar) moves it through the room left over,
         never past either end. */
     void checkLfoAmplitude()
@@ -2608,6 +2643,7 @@ int main()
     checkModulation();
     checkLfoRates();
     checkLfoPositions();
+    checkEmptyBlocks();
     checkLfoAmplitude();
     checkLfoPhase();
     checkTempoSync();

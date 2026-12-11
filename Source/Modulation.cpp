@@ -623,6 +623,12 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
         blockByVelocity[(size_t) t] = velocity.isActive();
         blockVelocityScales[(size_t) t] = scaleOf (velocity);
 
+        // An empty block, which some hosts send between real ones to pass on parameter changes, plays nothing and
+        // moves nothing: where each control was last moved to (as the screens show it) stays as the last real block
+        // left it, rather than falling back to where it's set.
+        if (numSamples <= 0)
+            continue;
+
         constexpr float jumpSize = 0.02f;
         auto& lastOffset = lastOffsets[(size_t) t];
 
