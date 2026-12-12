@@ -36,6 +36,8 @@ namespace
         { "reverbMix1", "Reverb Osc 1 Mix" }, { "reverbMix2", "Reverb Osc 2 Mix" }, { "reverbMix3", "Reverb Osc 3 Mix" }, { "reverbMix4", "Reverb Osc 4 Mix" },
         { "lfo1Rate", "LFO 1 Rate" }, { "lfo2Rate", "LFO 2 Rate" }, { "lfo3Rate", "LFO 3 Rate" }, { "lfo4Rate", "LFO 4 Rate" },
         { "lfo5Rate", "LFO 5 Rate" }, { "lfo6Rate", "LFO 6 Rate" }, { "lfo7Rate", "LFO 7 Rate" }, { "lfo8Rate", "LFO 8 Rate" },
+        { "lfo1Phase", "LFO 1 Phase" }, { "lfo2Phase", "LFO 2 Phase" }, { "lfo3Phase", "LFO 3 Phase" }, { "lfo4Phase", "LFO 4 Phase" },
+        { "lfo5Phase", "LFO 5 Phase" }, { "lfo6Phase", "LFO 6 Phase" }, { "lfo7Phase", "LFO 7 Phase" }, { "lfo8Phase", "LFO 8 Phase" },
     } };
 
     // Each LFO and envelope starts out different, so they're ready to use as they are.
@@ -327,6 +329,7 @@ void Engine::prepare (double newSampleRate, int maximumBlockSize)
 
     for (auto& list : lfoPhases)        list.assign (size, 0.0f);
     for (auto& list : lfoCycles)        list.assign (size, 0);
+    for (auto& list : lfoShifts)        list.assign (size, 0.0f);
     for (auto& list : sourceValues)     list.assign (size, 0.0f);
     for (auto& list : offsets)          list.assign (size, 0.0f);
     for (auto& list : commonOffsets)    list.assign (size, 0.0f);
@@ -446,24 +449,33 @@ void Engine::runSources (int start, int end)
 
         const auto setStep = (float) (hertz * dt);
         const auto rateMoved = rateMovers[(size_t) l].any();
+        const auto phaseMoved = phaseMovers[(size_t) l].any();
         const auto shape = (int) lfo.shape->load();
         const auto seed = (juce::uint32) (l * 77 + 1);
         const auto shift = getLfoPhaseShift (l);
         auto* phases = lfoPhases[(size_t) l].data();
         auto* cycles = lfoCycles[(size_t) l].data();
+        auto* shifts = lfoShifts[(size_t) l].data();
         auto* values = sourceValues[(size_t) l].data();
 
         for (int i = start; i < end; ++i)
         {
+            // Its phase moved along, a whole cycle across the Phase dial's travel.
+            auto shiftNow = shift;
+            if (phaseMoved)
+                shiftNow += lfoControlOffsetAt (lfoPhaseTarget (l), phaseMovers[(size_t) l], smoothedPhaseControllers[(size_t) l], i);
+
             phases[i] = lfo.phase;
             cycles[i] = lfo.cycle;
-            values[i] = shiftedShapeValue (shape, lfo.phase, lfo.cycle, seed, shift);
+            shifts[i] = shiftNow;
+            values[i] = shiftedShapeValue (shape, lfo.phase, lfo.cycle, seed, shiftNow);
 
             // Its rate moved along the Rate dial's travel, evenly through the octaves, never past either end.
             auto step = setStep;
             if (rateMoved)
                 step = (float) (juce::jlimit ((double) slowestRate, (double) fastestRate,
-                                              hertz * std::exp ((double) rateOffsetAt (l, i) * octaves)) * dt);
+                                              hertz * std::exp ((double) lfoControlOffsetAt (lfoRateTarget (l), rateMovers[(size_t) l],
+                                                                                             smoothedRateControllers[(size_t) l], i) * octaves)) * dt);
 
             lfo.phase += step;
             if (lfo.phase >= 1.0f)
@@ -475,19 +487,51 @@ void Engine::runSources (int start, int end)
     }
 }
 
-int Engine::lfoMovingRateOf (int lfo) const noexcept
+std::array<int, 2> Engine::lfosMoving (int lfo) const noexcept
 {
-    const auto source = assignments[(size_t) lfoRateTarget (lfo)][(size_t) motionSlot].source.load();
-    return juce::isPositiveAndBelow (source, numLfos) ? source : -1;
+    const auto movingOf = [this] (int target)
+    {
+        const auto source = assignments[(size_t) target][(size_t) motionSlot].source.load();
+        return juce::isPositiveAndBelow (source, numLfos) ? source : -1;
+    };
+
+    return { movingOf (lfoRateTarget (lfo)), movingOf (lfoPhaseTarget (lfo)) };
 }
 
-float Engine::rateOffsetAt (int lfo, int sample) noexcept
+bool Engine::isMovedBy (int lfo, int by) const noexcept
 {
-    const auto& movers = rateMovers[(size_t) lfo];
+    // Back through what moves each one, as far as there are LFOs (any further would be a loop already).
+    std::array<bool, numLfos> seen {};
+    std::array<int, numLfos * 2> waiting {};
+    int numWaiting = 0;
+
+    for (const auto moving : lfosMoving (lfo))
+        if (moving >= 0)
+            waiting[(size_t) numWaiting++] = moving;
+
+    while (numWaiting > 0)
+    {
+        const auto next = waiting[(size_t) --numWaiting];
+        if (next == by)
+            return true;
+        if (seen[(size_t) next])
+            continue;
+
+        seen[(size_t) next] = true;
+        for (const auto moving : lfosMoving (next))
+            if (moving >= 0 && ! seen[(size_t) moving] && numWaiting < (int) waiting.size())
+                waiting[(size_t) numWaiting++] = moving;
+    }
+
+    return false;
+}
+
+float Engine::lfoControlOffsetAt (int lfoTarget, const Movers& movers, float& smoothedController, int sample) noexcept
+{
     const auto& motion = movers.slots[motionSlot];
     const auto& velocity = movers.slots[velocitySlot];
     const auto& controller = movers.slots[midiSlot];
-    const auto target = (size_t) lfoRateTarget (lfo);
+    const auto target = (size_t) lfoTarget;
 
     // What every note shares: the LFO moving it, which has run through this sample already, and a MIDI controller.
     auto common = 0.0f;
@@ -497,9 +541,8 @@ float Engine::rateOffsetAt (int lfo, int sample) noexcept
 
     if (controller.isActive())
     {
-        auto& smoothed = smoothedRateControllers[(size_t) lfo];
-        smoothed += (controllerValues[(size_t) controller.controller].load (std::memory_order_relaxed) - smoothed) * controllerGlide;
-        common += scaleOf (controller) * smoothed;
+        smoothedController += (controllerValues[(size_t) controller.controller].load (std::memory_order_relaxed) - smoothedController) * controllerGlide;
+        common += scaleOf (controller) * smoothedController;
     }
 
     // Then the newest note's envelope and velocity.
@@ -530,7 +573,7 @@ float Engine::lfoOutput (int lfo, int sample, float phaseShift) const noexcept
         // Where the wave was that share of a cycle ago, shifted as it is for everything it moves.
         value = shiftedShapeValue ((int) state.shape->load(), lfoPhases[(size_t) lfo][(size_t) sample],
                                    lfoCycles[(size_t) lfo][(size_t) sample], (juce::uint32) (lfo * 77 + 1),
-                                   getLfoPhaseShift (lfo) - phaseShift);
+                                   lfoShifts[(size_t) lfo][(size_t) sample] - phaseShift);
     }
 
     // Scaled and placed by its amplitude and centre (or base): a share of the control's travel, from -0.5 to 0.5,
@@ -558,35 +601,55 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
     // the one it moves can follow it sample by sample. (A loop can't be set, but one caught while being changed would
     // be let go of.)
     for (int l = 0; l < numLfos; ++l)
+    {
         rateMovers[(size_t) l] = getMovers (lfoRateTarget (l));
-
-    const auto movingRate = [this] (int lfo)
-    {
-        const auto source = rateMovers[(size_t) lfo].slots[motionSlot].source;
-        return juce::isPositiveAndBelow (source, numLfos) ? source : -1;
-    };
-
-    std::array<int, numLfos> depths {};
-
-    for (int l = 0; l < numLfos; ++l)
-    {
-        auto depth = 0;
-        for (auto lfo = movingRate (l); lfo >= 0 && depth <= numLfos; lfo = movingRate (lfo))
-            ++depth;
-
-        if (depth > numLfos)
-        {
-            rateMovers[(size_t) l].slots[motionSlot].source = -1;
-            depth = 0;
-        }
-
-        depths[(size_t) l] = depth;
+        phaseMovers[(size_t) l] = getMovers (lfoPhaseTarget (l));
     }
 
-    for (int l = 0; l < numLfos; ++l)
-        lfoOrder[(size_t) l] = l;
+    // Each LFO after those moving its rate or phase: round after round, those whose movers have all run. A loop (which
+    // can't be set, but might be caught while being changed) is let go of, so the LFOs in it run as they're set.
+    const auto movingLfo = [] (Movers& movers) -> int&
+    {
+        return movers.slots[motionSlot].source;
+    };
 
-    std::stable_sort (lfoOrder.begin(), lfoOrder.end(), [&depths] (int a, int b) { return depths[(size_t) a] < depths[(size_t) b]; });
+    std::array<bool, numLfos> placed {};
+    int numPlaced = 0;
+
+    while (numPlaced < numLfos)
+    {
+        const auto before = numPlaced;
+
+        for (int l = 0; l < numLfos; ++l)
+        {
+            if (placed[(size_t) l])
+                continue;
+
+            auto ready = true;
+            for (auto* movers : { &rateMovers[(size_t) l], &phaseMovers[(size_t) l] })
+                if (const auto by = movingLfo (*movers); juce::isPositiveAndBelow (by, numLfos) && ! placed[(size_t) by])
+                    ready = false;
+
+            if (ready)
+            {
+                placed[(size_t) l] = true;
+                lfoOrder[(size_t) numPlaced++] = l;
+            }
+        }
+
+        if (numPlaced == before)
+        {
+            for (int l = 0; l < numLfos; ++l)
+            {
+                if (placed[(size_t) l])
+                    continue;
+
+                for (auto* movers : { &rateMovers[(size_t) l], &phaseMovers[(size_t) l] })
+                    if (const auto by = movingLfo (*movers); juce::isPositiveAndBelow (by, numLfos) && ! placed[(size_t) by])
+                        movingLfo (*movers) = -1;
+            }
+        }
+    }
 
     int done = 0;
 
@@ -637,8 +700,9 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
     for (int t = 0; t < numTargets; ++t)
     {
         // An LFO's rate was worked out as the LFO ran, from what moved it then.
-        const auto rate = isLfoRate (t);
-        const auto movers = rate ? rateMovers[(size_t) lfoOfRate (t)] : getMovers (t);
+        const auto rate = isLfoControl (t);
+        const auto movers = isLfoRate (t) ? rateMovers[(size_t) lfoOfRate (t)]
+                          : isLfoPhase (t) ? phaseMovers[(size_t) lfoOfPhase (t)] : getMovers (t);
         const auto& motion = movers.slots[motionSlot];
         const auto& velocity = movers.slots[velocitySlot];
         const auto& controller = movers.slots[midiSlot];
@@ -735,7 +799,11 @@ void Engine::process (const juce::MidiBuffer& midi, int numSamples)
     if (numSamples > 0)
     {
         for (int l = 0; l < numLfos; ++l)
-            lfoPhaseShown[(size_t) l].store (lfoPhases[(size_t) l][(size_t) numSamples - 1], std::memory_order_relaxed);
+        {
+            // Where it is along its wave as drawn (shifted by its Phase dial), its phase moved too.
+            const auto shown = lfoPhases[(size_t) l][(size_t) numSamples - 1] + lfoShifts[(size_t) l][(size_t) numSamples - 1] - getLfoPhaseShift (l);
+            lfoPhaseShown[(size_t) l].store (shown - std::floor (shown), std::memory_order_relaxed);
+        }
 
         for (int s = 0; s < numSources; ++s)
             sourceShown[(size_t) s].store (sourceValues[(size_t) s][(size_t) numSamples - 1], std::memory_order_relaxed);
@@ -773,22 +841,12 @@ void Engine::clearAssignment (int target, int slot)
 
 bool Engine::wouldLoop (int target, int source) const noexcept
 {
-    if (! isLfoRate (target) || ! juce::isPositiveAndBelow (source, numLfos))
+    if (! isLfoControl (target) || ! juce::isPositiveAndBelow (source, numLfos))
         return false;
 
-    // Back from the source through what moves each one's rate: reaching the LFO it would move closes a loop.
-    const auto movedLfo = lfoOfRate (target);
-    auto lfo = source;
-
-    for (int step = 0; step <= numLfos && lfo >= 0; ++step)
-    {
-        if (lfo == movedLfo)
-            return true;
-
-        lfo = lfoMovingRateOf (lfo);
-    }
-
-    return lfo >= 0;
+    // Back from the source through what moves each one's rate and phase: reaching the LFO it would move closes a loop.
+    const auto movedLfo = lfoOfControl (target);
+    return source == movedLfo || isMovedBy (source, movedLfo);
 }
 
 bool Engine::setAssignment (int target, const Assignment& assignment)

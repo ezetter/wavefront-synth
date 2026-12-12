@@ -228,6 +228,7 @@ void ModulationEditor::showAssignments()
         source.setItemEnabled (idOf (s), ! loops);
         source.changeItemText (idOf (s), getSourceName (s) + (! loops ? juce::String()
                                                               : isLfoRate (target) && lfoOfRate (target) == s ? "  (its own rate)"
+                                                              : isLfoPhase (target) && lfoOfPhase (target) == s ? "  (its own phase)"
                                                                                                              : "  (would loop back)"));
     }
 

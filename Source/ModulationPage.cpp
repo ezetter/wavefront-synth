@@ -635,9 +635,9 @@ private:
             const auto assignment = engine.getAssignment (target, slotOf (source));
             const auto loops = engine.wouldLoop (target, source);
 
-            // An LFO can't move its own rate, nor that of one moving its rate, however many LFOs round.
+            // An LFO can't move its own rate or phase, nor that of one moving it, however many LFOs round.
             if (loops)
-                name << (lfoOfRate (target) == source ? "  (its own rate)" : "  (would loop back)");
+                name << (lfoOfControl (target) != source ? "  (would loop back)" : isLfoRate (target) ? "  (its own rate)" : "  (its own phase)");
             else if (assignment.isActive() && assignment.source != source)
                 name << "  (instead of " << assignment.getShortName() << ")";
 
@@ -677,7 +677,8 @@ private:
         group ("Chorus", { chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMaster, chorusMix1, chorusMix2, chorusMix3, chorusMix4 });
         group ("Delay", { delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4 });
         group ("Reverb", { reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4 });
-        group ("LFOs", { lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate, lfo6Rate, lfo7Rate, lfo8Rate });
+        group ("LFOs", { lfo1Rate, lfo1Phase, lfo2Rate, lfo2Phase, lfo3Rate, lfo3Phase, lfo4Rate, lfo4Phase,
+                         lfo5Rate, lfo5Phase, lfo6Rate, lfo6Phase, lfo7Rate, lfo7Phase, lfo8Rate, lfo8Phase });
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add),
                             [safeThis = juce::Component::SafePointer<MovesList> (this), source] (int result)
@@ -729,6 +730,7 @@ ModulationPage::ModulationPage (WavefrontsProcessor& p) : processor (p)
         controls.centre = std::make_unique<Dial> (processor.parameters, Engine::lfoCentreID (l), "Centre", colour);
         controls.base = std::make_unique<Dial> (processor.parameters, Engine::lfoBaseID (l), "Base", colour);
         controls.phase = std::make_unique<Dial> (processor.parameters, Engine::lfoPhaseID (l), "Phase", colour);
+        controls.phase->setModulation (processor, lfoPhaseTarget (l));
         controls.unipolar->onStateChange = [this] { showLfoDials(); };
         controls.startOnPlay = std::make_unique<Switch> (processor.parameters, Engine::lfoStartOnPlayID (l), "Start on Play", colour);
         controls.startOnPlay->setTooltip ("Starts this LFO when the host starts playing: synced, lined up with the bar; "

@@ -1193,9 +1193,9 @@ namespace
             WavefrontsProcessor processor;
             processor.prepareToPlay (48000.0, 512);
             processor.setParameterValue (ParamIDs::position (0), 0.0f);
-            processor.setParameterValue (Engine::envelopeAttackID (0), 0.5f);      // a tenth of a second
+            processor.setParameterValue (Engine::envelopeAttackID (0), 0.5f);      // half a second
             processor.setParameterValue (Engine::envelopeSustainID (0), 1.0f);
-            processor.setParameterValue (Engine::envelopeReleaseID (0), 1.0f);     // ten seconds
+            processor.setParameterValue (Engine::envelopeReleaseID (0), 1.0f);     // a second
             processor.modulation.setAssignment (position1, { envelopeSource (0), 1.0f, 0.0f, false });
 
             juce::AudioBuffer<float> buffer (2, 512), small (2, 32);
@@ -1434,6 +1434,105 @@ namespace
                    && text (Engine::envelopeReleaseCurveID (3), 0.5f) == "Concave 50%",
                "the curves read " + text (Engine::envelopeAttackCurveID (0), 0.0f) + ", " + text (Engine::envelopeAttackCurveID (0), -0.4f)
                    + " and " + text (Engine::envelopeDecayCurveID (7), 1.0f));
+    }
+
+    /** An LFO's phase moved by another LFO: a stepped one makes it jump to another place in its cycle at each step;
+        a smooth one moving it back faster than it runs runs it backwards. An LFO can't move its own phase, nor that of
+        one moving it, through its rate or phase. */
+    void checkLfoPhaseMoved()
+    {
+        using namespace Modulation;
+
+        // What LFO 1 does over three seconds, block by block: its value, and how far along its wave it moved.
+        const auto run = [] (int moverShape, float moverRate, float range, bool inverted)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 256);
+            processor.setParameterValue (Engine::lfoShapeID (0), (float) sine);
+            processor.setParameterValue (Engine::lfoRateID (0), 0.5f);
+            processor.setParameterValue (Engine::lfoShapeID (1), (float) moverShape);
+            processor.setParameterValue (Engine::lfoRateID (1), moverRate);
+            const auto set = processor.modulation.setAssignment (lfoPhaseTarget (0), { 1, range, 0.0f, inverted });
+
+            juce::AudioBuffer<float> buffer (2, 256);
+            std::vector<float> values, steps;
+            auto last = -1.0f;
+
+            for (int b = 0; b < 3 * 48000 / 256; ++b)
+            {
+                juce::MidiBuffer midi;
+                processor.processBlock (buffer, midi);
+                values.push_back (processor.modulation.getSourceValue (0));
+
+                const auto phase = processor.modulation.getLfoPhase (0);
+                if (last >= 0.0f)
+                {
+                    auto step = phase - last;
+                    step -= std::round (step);
+                    steps.push_back (step);
+                }
+                last = phase;
+            }
+
+            return std::tuple { set, values, steps };
+        };
+
+        // Stepped: a square at 2 Hz at 50% moving the phase half a cycle at each step (at 100%, it would be a whole
+        // cycle, back where it was), so LFO 1 jumps to the other side of its wave four times a second.
+        {
+            const auto [set, values, steps] = run (square, 2.0f, 0.5f, false);
+            int jumps = 0, wide = 0;
+            for (const auto step : steps)
+                if (std::abs (step) > 0.4f)
+                    ++jumps;
+            for (size_t i = 1; i < values.size(); ++i)
+                if (std::abs (values[i] - values[i - 1]) > 0.3f)
+                    ++wide;
+
+            check (set && jumps >= 11 && jumps <= 13 && wide >= 6, "a square moving an LFO's phase made it jump " + juce::String (jumps) + " times in 3 s");
+        }
+
+        // Smooth: a saw at 2 Hz, inverted, moving the phase a whole cycle back each of its cycles, faster than LFO 1's
+        // half a cycle a second runs on, so it runs backwards; not inverted, it runs faster forwards.
+        {
+            const auto backwards = std::get<2> (run (saw, 2.0f, 1.0f, true));
+            const auto forwards = std::get<2> (run (saw, 2.0f, 1.0f, false));
+            const auto unmoved = std::get<2> (run (saw, 2.0f, 0.0f, false));
+            const auto share = [] (const std::vector<float>& steps, bool back)
+            {
+                int count = 0;
+                for (const auto step : steps)
+                    if (back ? step < 0.0f : step > 0.0f)
+                        ++count;
+                return (float) count / (float) steps.size();
+            };
+            const auto median = [] (std::vector<float> steps)
+            {
+                std::nth_element (steps.begin(), steps.begin() + (long) steps.size() / 2, steps.end());
+                return steps[steps.size() / 2] * 48000.0f / 256.0f;
+            };
+
+            check (share (backwards, true) > 0.9f && std::abs (median (backwards) + 1.5f) < 0.1f,
+                   "an inverted saw moving an LFO's phase ran it backwards " + juce::String (share (backwards, true) * 100.0f, 0)
+                       + "% of the time, at " + juce::String (median (backwards)) + " cycles a second");
+            check (std::abs (median (forwards) - 2.5f) < 0.1f && std::abs (median (unmoved) - 0.5f) < 0.02f,
+                   "a saw moving an LFO's phase ran it at " + juce::String (median (forwards)) + " cycles a second, and "
+                       + juce::String (median (unmoved)) + " at no range");
+        }
+
+        // No loops, through a rate or a phase.
+        {
+            WavefrontsProcessor processor;
+            auto& engine = processor.modulation;
+            check (engine.wouldLoop (lfoPhaseTarget (2), 2) && ! engine.setAssignment (lfoPhaseTarget (2), { 2, 0.5f, 0.0f, false }),
+                   "an LFO could move its own phase");
+            engine.setAssignment (lfoRateTarget (3), { 2, 0.5f, 0.0f, false });     // LFO 3 moves LFO 4's rate
+            engine.setAssignment (lfoPhaseTarget (4), { 3, 0.5f, 0.0f, false });    // LFO 4 moves LFO 5's phase
+            check (engine.wouldLoop (lfoPhaseTarget (2), 4) && engine.wouldLoop (lfoRateTarget (2), 4) && ! engine.wouldLoop (lfoPhaseTarget (2), 5),
+                   "an LFO could move the phase or rate of one moving it, round through a rate and a phase");
+            check (getTargetName (lfoPhaseTarget (7)) == "LFO 8 Phase" && juce::String (getParameterID (lfoPhaseTarget (0))) == Engine::lfoPhaseID (0),
+                   "an LFO's phase isn't named as a target, or isn't its Phase dial");
+        }
     }
 
     /** Some hosts send empty blocks between real ones, to pass on parameter changes. An envelope or LFO moving a
@@ -2964,6 +3063,7 @@ int main()
     checkEnvelopeRestarts();
     checkEnvelopeBase();
     checkEnvelopeCurves();
+    checkLfoPhaseMoved();
     checkLfoAmplitude();
     checkLfoPhase();
     checkTempoSync();

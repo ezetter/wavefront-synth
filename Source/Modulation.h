@@ -85,6 +85,7 @@ namespace Modulation
         delayTime, delayDivision, delayFeedback, delayMaster, delayMix1, delayMix2, delayMix3, delayMix4,
         reverbDelay, reverbSize, reverbDecay, reverbMaster, reverbMix1, reverbMix2, reverbMix3, reverbMix4,
         lfo1Rate, lfo2Rate, lfo3Rate, lfo4Rate, lfo5Rate, lfo6Rate, lfo7Rate, lfo8Rate,
+        lfo1Phase, lfo2Phase, lfo3Phase, lfo4Phase, lfo5Phase, lfo6Phase, lfo7Phase, lfo8Phase,
         numTargets
     };
 
@@ -104,6 +105,19 @@ namespace Modulation
     constexpr int lfoRateTarget (int lfo) noexcept          { return lfo1Rate + lfo; }
     constexpr bool isLfoRate (int target) noexcept          { return target >= lfo1Rate && target <= lfo8Rate; }
     constexpr int lfoOfRate (int rateTarget) noexcept       { return rateTarget - lfo1Rate; }
+
+    /** Each LFO's (numbered from 0) phase, as a target. Moving it shifts the LFO's wave along, as its Phase dial does,
+        but sample by sample, going round past either end: at 100% range, a whole cycle. A stepped LFO moving it makes
+        the wave jump to another place in its cycle at each step; a smooth one moving it speeds the wave up and slows
+        it down, or runs it backwards where it moves the phase back faster than the wave runs on. As with a rate, an
+        LFO can't move its own phase, nor that of one moving it, however many LFOs round. */
+    constexpr int lfoPhaseTarget (int lfo) noexcept         { return lfo1Phase + lfo; }
+    constexpr bool isLfoPhase (int target) noexcept         { return target >= lfo1Phase && target <= lfo8Phase; }
+    constexpr int lfoOfPhase (int phaseTarget) noexcept     { return phaseTarget - lfo1Phase; }
+
+    /** An LFO's rate or phase, which the LFOs run through sample by sample, and the LFO it's of. */
+    constexpr bool isLfoControl (int target) noexcept       { return isLfoRate (target) || isLfoPhase (target); }
+    constexpr int lfoOfControl (int target) noexcept        { return isLfoRate (target) ? lfoOfRate (target) : lfoOfPhase (target); }
 
     /** The parameter a target sets. */
     const char* getParameterID (int target);
@@ -125,6 +139,10 @@ namespace Modulation
     inline float applyOffset (int target, float position, float offset) noexcept
     {
         const auto moved = position + offset;
+
+        // A phase goes round.
+        if (isLfoPhase (target))
+            return moved - std::floor (moved);
 
         if (! isPosition (target))
             return juce::jlimit (0.0f, 1.0f, moved);
@@ -628,12 +646,15 @@ namespace Modulation
         void newestNoteEnded();
         void runSources (int start, int end);
 
-        /** The LFO moving an LFO's rate, or -1 if none does. */
-        int lfoMovingRateOf (int lfo) const noexcept;
+        /** The LFOs moving an LFO's rate and phase, each -1 if none does. */
+        std::array<int, 2> lfosMoving (int lfo) const noexcept;
 
-        /** How far an LFO's rate is moved at a sample of the block, from what's moving it this block, which has run
-            through that sample already. */
-        float rateOffsetAt (int lfo, int sample) noexcept;
+        /** Whether an LFO is moved, through its rate or phase, by another, however many LFOs round. */
+        bool isMovedBy (int lfo, int by) const noexcept;
+
+        /** How far an LFO's rate or phase is moved at a sample of the block, from what's moving it this block, which
+            has run through that sample already. */
+        float lfoControlOffsetAt (int target, const Movers&, float& smoothedController, int sample) noexcept;
 
         /** Where an LFO's wave is for a control: its wave shifted by a phase, at a sample of the block. As a share of
             the control's travel, before the range: -0.5 to 0.5, or 0 to 1 if it's unipolar. */
@@ -667,16 +688,17 @@ namespace Modulation
         std::array<int, numTargets> blockEnvelopes {};
         std::array<float, numTargets> blockEnvelopeScales {}, blockVelocityScales {};
 
-        // What moves each LFO's rate through the block, the order the LFOs run in, those moving others' rates first,
-        // and each one's MIDI controller, smoothed.
-        std::array<Movers, numLfos> rateMovers;
+        // What moves each LFO's rate and phase through the block, the order the LFOs run in, those moving others'
+        // first, and each one's MIDI controllers, smoothed.
+        std::array<Movers, numLfos> rateMovers, phaseMovers;
         std::array<int, numLfos> lfoOrder { 0, 1, 2, 3, 4, 5, 6, 7 };
-        std::array<float, numLfos> smoothedRateControllers {};
+        std::array<float, numLfos> smoothedRateControllers {}, smoothedPhaseControllers {};
         float controllerGlide = 0.0f;
 
         // The block just run: each LFO's phase and cycle, and each source's value, at every sample.
         std::array<std::vector<float>, numLfos> lfoPhases;
         std::array<std::vector<juce::uint32>, numLfos> lfoCycles;
+        std::array<std::vector<float>, numLfos> lfoShifts;     // how far each LFO's wave is shifted along, its phase moved
         std::array<std::vector<float>, numSources> sourceValues;
 
         std::array<std::vector<float>, numTargets> offsets, commonOffsets;
