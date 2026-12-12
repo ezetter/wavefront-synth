@@ -1535,6 +1535,69 @@ namespace
         }
     }
 
+    /** A position that jumps (an LFO whose phase a sample and hold moves, moving it) crossfades from where it was to
+        where it jumps to over a few milliseconds, so it doesn't click: the sound never steps from one sample to the
+        next by more than it does with the position held anywhere in the table. */
+    void checkPositionJumps()
+    {
+        using namespace Modulation;
+        const auto table = Wavetables::indexOf ("Harmonic Sweep");
+
+        const auto worstStep = [table] (bool jumping, float heldAt)
+        {
+            WavefrontsProcessor processor;
+            processor.prepareToPlay (48000.0, 512);
+            processor.setParameterValue (ParamIDs::shape1, (float) table);
+            processor.setParameterValue (ParamIDs::level2, 0.0f);
+            processor.setParameterValue (ParamIDs::position (0), heldAt);
+
+            if (jumping)
+            {
+                processor.setParameterValue (Engine::lfoShapeID (0), (float) sine);
+                processor.setParameterValue (Engine::lfoRateID (0), 0.1f);
+                processor.modulation.setAssignment (position1, { 0, 1.0f, 0.0f, false });
+                processor.setParameterValue (Engine::lfoShapeID (1), (float) sampleAndHold);
+                processor.setParameterValue (Engine::lfoRateID (1), 8.0f);
+                processor.modulation.setAssignment (lfoPhaseTarget (0), { 1, 1.0f, 0.0f, false });
+            }
+
+            for (int i = 0; i < 300 && Wavetables::tryGet (table) == nullptr; ++i)
+                juce::Thread::sleep (10);
+
+            juce::AudioBuffer<float> buffer (2, 512);
+            float last = 0.0f, worst = 0.0f;
+            int jumps = 0;
+
+            for (int b = 0; b < 3 * 48000 / 512; ++b)
+            {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    midi.addEvent (juce::MidiMessage::noteOn (1, 45, 1.0f), 0);
+                processor.processBlock (buffer, midi);
+
+                for (int i = 0; i < 512; ++i)
+                {
+                    const auto x = buffer.getSample (0, i);
+                    if (b >= 20)
+                        worst = juce::jmax (worst, std::abs (x - last));
+                    last = x;
+                }
+
+                jumps = processor.modulation.getJumps (position1);
+            }
+
+            return std::pair { worst, jumps };
+        };
+
+        auto held = 0.0f;
+        for (const auto at : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+            held = juce::jmax (held, worstStep (false, at).first);
+
+        const auto [jumped, jumps] = worstStep (true, 0.5f);
+        check (jumps > 10 && jumped < held * 1.05f, "a position jumping " + juce::String (jumps) + " times steps by up to " + juce::String (jumped)
+                                                       + " from sample to sample, against " + juce::String (held) + " held anywhere");
+    }
+
     /** Some hosts send empty blocks between real ones, to pass on parameter changes. An envelope or LFO moving a
         position still shows where it's moved it, rather than where the position's set, whatever the last block was. */
     void checkEmptyBlocks()
@@ -3064,6 +3127,7 @@ int main()
     checkEnvelopeBase();
     checkEnvelopeCurves();
     checkLfoPhaseMoved();
+    checkPositionJumps();
     checkLfoAmplitude();
     checkLfoPhase();
     checkTempoSync();

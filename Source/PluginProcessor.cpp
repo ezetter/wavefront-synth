@@ -112,6 +112,10 @@ namespace
             for (auto& own : envelopes)
                 own.start (true);
 
+            // A new note starts where its positions are, with nothing to crossfade from.
+            playedPositions.fill (-1.0f);
+            jumpFadeLeft.fill (0);
+
             // The note's filters start afresh, set as they are at its first sample.
             for (auto& stage : filters)
                 stage.prepare (getSampleRate(), {});
@@ -247,17 +251,40 @@ namespace
 
                     const auto position = Granularity::snap (valueOf (positionTarget), granularity);
 
-                    if (table.highest.empty())
+                    // A resynthesised table played as any other is read the way it's made to be, at the band limit
+                    // its own harmonics call for, and in tune however many cycles its waveforms hold.
+                    if (! table.highest.empty())
+                        steps[(size_t) osc] = increments[(size_t) osc] / Wavetables::cyclesIn (table);
+
+                    const auto readAt = [&] (float at)
                     {
-                        raw[(size_t) osc] = read (table, position, phases[(size_t) osc], levels[(size_t) osc]);
-                        continue;
+                        return table.highest.empty() ? read (table, at, phases[(size_t) osc], levels[(size_t) osc])
+                                                     : Wavetables::readFine (table, at, phases[(size_t) osc],
+                                                                             Wavetables::levelFor (table, at, steps[(size_t) osc]));
+                    };
+
+                    // A jump starts a crossfade from where it was, at the same place through the cycle, so the wave
+                    // carries on from where it was into the new place's rather than stepping between them.
+                    auto& played = playedPositions[(size_t) osc];
+                    auto& fadeLeft = jumpFadeLeft[(size_t) osc];
+                    const auto fadeLength = juce::jmax (1, juce::roundToInt (jumpFadeSeconds * getSampleRate()));
+
+                    if (played >= 0.0f && std::abs (position - played) > jumpSize)
+                    {
+                        // Jumping again in the middle of one, it fades from wherever it's mostly come to.
+                        jumpedFrom[(size_t) osc] = fadeLeft > fadeLength / 2 ? jumpedFrom[(size_t) osc] : played;
+                        fadeLeft = fadeLength;
                     }
 
-                    // A resynthesised table played as any other: read the way it's made to be, at the band limit
-                    // its own harmonics call for, and in tune however many cycles its waveforms hold.
-                    steps[(size_t) osc] = increments[(size_t) osc] / Wavetables::cyclesIn (table);
-                    raw[(size_t) osc] = Wavetables::readFine (table, position, phases[(size_t) osc],
-                                                              Wavetables::levelFor (table, position, steps[(size_t) osc]));
+                    played = position;
+                    raw[(size_t) osc] = readAt (position);
+
+                    if (fadeLeft > 0)
+                    {
+                        const auto from = (float) fadeLeft / (float) fadeLength;
+                        raw[(size_t) osc] += from * (readAt (jumpedFrom[(size_t) osc]) - raw[(size_t) osc]);
+                        --fadeLeft;
+                    }
                 }
 
                 for (size_t f = 0; f < filters.size(); ++f)
@@ -372,6 +399,14 @@ namespace
         std::array<double, numOscillators> phases {}, increments {}, frequencies {};
         std::array<int, numOscillators> levels {};
         std::array<float, numOscillators> shownTunes { 0.5f, 0.5f, 0.5f, 0.5f };
+
+        // Each oscillator's position as last played (or -1 before it's played), and when it jumps (an LFO stepping,
+        // or its phase moved suddenly), where it jumped from, crossfaded from to the new place over a few
+        // milliseconds so the jump doesn't click; and how many samples of that are left.
+        std::array<float, numOscillators> playedPositions { -1.0f, -1.0f, -1.0f, -1.0f }, jumpedFrom {};
+        std::array<int, numOscillators> jumpFadeLeft {};
+        static constexpr float jumpSize = 0.02f;            // further than this from one sample to the next is a jump
+        static constexpr double jumpFadeSeconds = 0.004;
 
         // Each oscillator's player of its table's sample.
         std::array<Replaying::Player, numOscillators> players;
