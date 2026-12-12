@@ -60,6 +60,7 @@ namespace Replaying
         {
             sampleRate = rate;
             noise.prepare (rate);
+            fadeLength = juce::jmax (1, juce::roundToInt (jumpFadeSeconds * rate));
         }
 
         /** Starts a note, with noise of its own. */
@@ -68,6 +69,8 @@ namespace Replaying
             lastPlace = -1.0;
             backwards = false;
             noise.start (seed);
+            lastPosition = -1.0f;
+            fadeLeft = 0;
         }
 
         /** The next sample. place is how far through the sample the oscillator's position stands, from 0 to 1;
@@ -95,6 +98,7 @@ namespace Replaying
 
             // Which way it's going through the sample: a leap (an LFO starting its sweep again) isn't a change of way.
             const auto leapt = lastWas < 0.0 || std::abs (moved) >= 0.25;
+            const auto phaseBefore = phase;
 
             if (! leapt && ! juce::exactlyEqual (moved, 0.0))
                 backwards = moved < 0.0;
@@ -129,12 +133,50 @@ namespace Replaying
 
             value *= now.level;
 
+            // A jump (through the sample, which may also start a slice afresh, or in the place read in the table)
+            // crossfades from the sound as it was, carrying on as it was going, into the new one over a few
+            // milliseconds, so it doesn't click. Jumping again in the middle of one, it fades from wherever it's
+            // mostly come to.
+            const auto signedIncrement = backwards && ! replay.pitched ? -increment : increment;
+
+            if (lastPosition >= 0.0f && (std::abs (moved) > (double) jumpSize || std::abs (position - lastPosition) > jumpSize))
+            {
+                if (fadeLeft <= fadeLength / 2)
+                {
+                    fadePosition = lastPosition;
+                    fadeLevel = lastLevel;
+                    fadePhase = phaseBefore;
+                    fadeIncrement = lastIncrement;
+                }
+
+                fadeLeft = fadeLength;
+            }
+
+            if (fadeLeft > 0)
+            {
+                const auto was = fadeLevel * Wavetables::readBest (table, fadePosition, fadePhase,
+                                                                     Wavetables::levelFor (table, fadePosition, std::abs (fadeIncrement)));
+                value += (float) fadeLeft / (float) fadeLength * (was - value);
+                fadePhase += fadeIncrement;
+                fadePhase -= std::floor (fadePhase);
+                --fadeLeft;
+            }
+
+            lastPosition = position;
+            lastLevel = now.level;
+            lastIncrement = signedIncrement;
+
             // On through the cycle. Slices of a sound with no pitch are stretches of the sound itself, so going back
             // through the sample they're read backwards too, as the sample would be.
-            phase += backwards && ! replay.pitched ? -increment : increment;
+            phase += signedIncrement;
             phase -= std::floor (phase);
             return value;
         }
+
+        /** Further than this through the sample, or in the table, from one sample to the next is a jump (any steady
+            sweep, even an LFO's fastest, moves less); and how long the crossfade from where it was takes. */
+        static constexpr float jumpSize = 0.02f;
+        static constexpr double jumpFadeSeconds = 0.004;
 
     private:
         double sampleRate = 44100.0, root = 261.6255653005986;
@@ -142,6 +184,12 @@ namespace Replaying
         double lastPlace = -1.0;
         bool backwards = false;
         Noise noise;
+
+        // The place in the table, loudness and step through the cycle last played, and a crossfade from a jump: from
+        // where, how loud, its own place through the cycle and step, and how many samples of it are left.
+        float lastPosition = -1.0f, lastLevel = 0.0f, fadePosition = 0.0f, fadeLevel = 0.0f;
+        double lastIncrement = 0.0, fadePhase = 0.0, fadeIncrement = 0.0;
+        int fadeLength = 176, fadeLeft = 0;
     };
 
     //==================================================================================================================

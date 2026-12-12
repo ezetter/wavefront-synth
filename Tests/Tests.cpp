@@ -2688,6 +2688,34 @@ static void checkResynthesis()
         return out;
     };
 
+    // A position jumping about the sample (a sample and hold on it) crossfades from where it was, so it doesn't
+    // click: the sound never steps from one sample to the next by more than it does held at any place in the sample.
+    {
+        const auto worstStep = [] (const std::vector<float>& out)
+        {
+            auto worst = 0.0f;
+            for (size_t i = (size_t) (0.1 * rate); i < (size_t) (0.55 * rate); ++i)
+                worst = juce::jmax (worst, std::abs (out[i] - out[i - 1]));
+            return worst;
+        };
+
+        auto held = 0.0f;
+        for (int at = 0; at <= 20; ++at)
+            held = juce::jmax (held, worstStep (playing ([at] (WavefrontsProcessor& processor)
+                                                         { processor.setParameterValue (ParamIDs::position1, (float) at / 20.0f); }, 57, 1.0, 0.6)));
+
+        const auto jumping = worstStep (playing ([] (WavefrontsProcessor& processor)
+        {
+            processor.setParameterValue (ParamIDs::position1, 0.5f);
+            processor.setParameterValue (Modulation::Engine::lfoShapeID (0), (float) Modulation::sampleAndHold);
+            processor.setParameterValue (Modulation::Engine::lfoRateID (0), 20.0f);
+            processor.modulation.setAssignment (Modulation::positionTarget (0), { 0, 1.0f, 0.0f, false });
+        }, 57, 1.0, 0.6));
+
+        check (jumping < held * 1.1f, "a sample-following position jumping about steps by up to " + juce::String (jumping)
+                                          + " from sample to sample, against " + juce::String (held) + " held anywhere");
+    }
+
     // Nothing goes through the sample by itself. With its position held still, a note holds that moment of the
     // sample for as long as its key's held, and fades when it's let go.
     {
